@@ -91,6 +91,9 @@ pub const GUITARES: &[&str] = &[
     "clean_electric_guitar",
     "distorted_electric_guitar",
 ];
+/// Les pianos : le stem `piano` du démixage à six stems tient aussi le
+/// piano électrique (Rhodes, Wurlitzer).
+pub const PIANOS: &[&str] = &["acoustic_piano", "electric_piano"];
 /// La voix chantée (« voice » : chœurs et voix du vocabulaire MT3).
 pub const VOIX: &[&str] = &["voice"];
 /// Jetons générés entre deux lectures (voir [`Muscriptor::segment`]).

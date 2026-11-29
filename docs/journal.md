@@ -7959,3 +7959,34 @@ filtres au plus) ; le retour le mène vers le profil du stem de guitare,
 guitare directe synthétique. Le Mustang fait l'ampli (saturation comprise) ;
 l'égaliseur rapproche le timbre. Pas fait : estimer la saturation du disque.
 
+## Pratiquer : la partition de piano — 29 nov. 2026
+
+Demande de François : les partitions de piano, comme la guitare et la voix.
+
+**Transcription.** Le stem « piano » du démixage à six stems passe par
+MuScriptor, restreint aux groupes `acoustic_piano` et `electric_piano`
+(`muscriptor::PIANOS` : le stem tient aussi le Rhodes) ; Basic Pitch en
+repli (`Reglages::piano`, la0 à do8, réglages par défaut, sans banc).
+
+**Les deux mains** (`transcription::piano`). Le modèle ne dit pas quelle
+main joue. Accord par accord (attaques à 35 ms près), l'accord trié est
+coupé en deux, la gauche en dessous, au point le moins cher : chaque main
+près de son centre glissant (départ sol4 et do3, moyenne exponentielle 0,3),
+dans une dixième, sous cinq doigts, un peu de préférence pour le do central
+comme frontière ; les centres restent à une quinte l'un de l'autre. Au-delà
+de cinq notes dans une main, on retire les plus faibles puis celles du
+milieu (la basse et la mélodie restent). Chaque main est quantifiée à part
+(`quantifier_accords`) : une basse tenue sous la mélodie garde sa durée. Les
+rangs des notes restent ceux de la liste entière.
+
+Sur le stem de « Love Foolosophy » (Rhodes ; 553 notes en 30 s) : 408 à
+droite, 145 à gauche ; à l'œil (`examples/piano_mains.rs`), la basse et ses
+quintes à gauche, les accords de trois à cinq notes à droite. Pas encore
+de banc contre une partition publiée.
+
+**Partition.** `mesures` est ici `{droite, gauche}` ; l'alphaTex écrit
+une piste à deux portées (`\tuning piano`, clé de sol puis clé de fa),
+qu'alphaTab accole. Sections, métriques et synchro sur la première portée
+seulement ; le curseur suit la main droite. Un cinquième bouton « Piano »
+dans « Votre partie » tient encore sur une ligne (test de fumée).
+

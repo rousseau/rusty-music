@@ -1991,7 +1991,7 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
   await expect(page.locator('#bloc-partitions [data-partition="guitar"]')).toBeVisible();
   await expect(page.locator('#bloc-partitions [data-partition="vocals"] .partition-ligne__etat')).toHaveText("prête");
 
-  // Quatre instruments dans le segment : il tient dans le rail, sans
+  // Cinq instruments dans le segment : il tient dans le rail, sans
   // déborder ni passer à la ligne.
   const segment = await page.locator("#instruments").evaluate((el) => ({
     deborde: el.scrollWidth > el.clientWidth + 1,
@@ -2048,6 +2048,45 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
   // La voix ne passe pas par MuScriptor.
   expect(await appels(page, "transcrire")).toContainEqual(expect.objectContaining({ instrument: "vocals", qualite: false }));
   if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-voix.png" });
+});
+
+test("Partition de piano : deux portées accolées, main droite en clé de sol, main gauche en clé de fa", async ({ page }) => {
+  await guitareEtVoixTranscrites(page);
+  await pratiquerAlbum(page, 0);
+  await expect(page.locator('#bloc-partitions [data-partition="piano"] .partition-ligne__etat')).toHaveText("prête");
+  await page.click('#instruments [data-instrument="piano"]');
+  await expect(page.locator('#instruments [data-instrument="piano"]')).toHaveClass(/segment--actif/);
+  await expect(page.locator('#instruments [data-instrument="bass"]')).not.toHaveClass(/segment--actif/);
+  await expect(page.locator("#notations")).toBeHidden();
+  await expect(page.locator("#partition-rendu .at-surface")).toBeVisible();
+  const piano = () =>
+    page.evaluate(async () => {
+      const { partition } = await import("./js/pratiquer.js");
+      const piste = partition.api?.score?.tracks[0];
+      if (!piste || piste.name !== "Piano") return null;
+      const notes = (staff) =>
+        staff.bars[0].voices[0].beats.map((b) => b.notes.map((n) => `${n.realValue}${n.isTieDestination ? "~" : ""}`).join(" ") || "r");
+      return {
+        portees: piste.staves.length,
+        cles: piste.staves.map((s) => s.bars[0].clef),
+        tablature: piste.staves.some((s) => s.showTablature),
+        mesures: piste.staves.map((s) => s.bars.length),
+        transposition: piste.staves.map((s) => s.displayTranspositionPitch),
+        droite: notes(piste.staves[0]),
+        gauche: notes(piste.staves[1]),
+        sousTitre: partition.api.score.subTitle,
+      };
+    });
+  await expect.poll(piano).toMatchObject({ portees: 2, tablature: false, mesures: [8, 8] });
+  const p = await piano();
+  // alphaTab : Clef.G2 = 4, Clef.F4 = 3.
+  expect(p.cles).toEqual([4, 3]);
+  expect(p.transposition.every((t) => t === 0)).toBe(true);
+  expect(p.droite).toEqual(["60 64 67", "60~ 64~ 67~", "72", "r"]);
+  expect(p.gauche).toEqual(["36"]);
+  expect(p.sousTitre).toContain("MuScriptor), mains devinées");
+  expect(await appels(page, "transcrire")).toContainEqual(expect.objectContaining({ instrument: "piano", qualite: true }));
+  if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-piano.png" });
 });
 
 test("E4 : jouer la batterie transcrite sur sa batterie MIDI, chaque note jugée sur la partition", async ({ page }) => {

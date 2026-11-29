@@ -16,7 +16,9 @@
 //! La guitare et la voix suivent le même chemin, à deux écarts près : la
 //! guitare garde ses accords ([`guitare`] : un doigté par accord sur six
 //! cordes, puis [`quantification::quantifier_accords`]), la voix n'a pas de
-//! tablature (une note à la fois, sur une portée en clé de sol).
+//! tablature (une note à la fois, sur une portée en clé de sol). Le piano
+//! garde ses accords et se partage entre deux mains ([`piano`] : clé de sol à
+//! droite, clé de fa à gauche, chaque main quantifiée à part).
 //!
 //! Mode qualité : [`muscriptor`] — MuScriptor (Kyutai × Mirelo) porté en Burn,
 //! à la place de Basic Pitch à l'étape 1.
@@ -35,6 +37,7 @@ pub mod madmom;
 pub mod monophonie;
 pub mod muscriptor;
 pub mod paroles;
+pub mod piano;
 pub mod porte;
 pub mod positions;
 pub mod quantification;

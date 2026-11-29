@@ -118,6 +118,16 @@ impl Reglages {
         }
     }
 
+    /// Un piano : du la0 (27,5 Hz) au do8. Réglages par défaut de Basic
+    /// Pitch, sans banc pour l'instant.
+    pub fn piano() -> Self {
+        Self {
+            freq_min: Some(26.0),
+            freq_max: Some(4200.0),
+            ..Self::default()
+        }
+    }
+
     /// Une voix chantée : du mi2 d'une basse au do6 d'une soprano.
     pub fn voix() -> Self {
         Self {

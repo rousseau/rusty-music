@@ -257,6 +257,7 @@
           <button class="segment" data-instrument="drums">Batterie</button>
           <button class="segment" data-instrument="guitar">Guitare</button>
           <button class="segment" data-instrument="vocals">Voix</button>
+          <button class="segment" data-instrument="piano">Piano</button>
         </div>
         <!-- Basse et guitare : notation au-dessus de la tablature (comme les
              livres publiés) ou tablature seule. -->
@@ -375,6 +376,15 @@
         </div>
         <progress class="jauge partition-ligne__jauge" data-partition-jauge="vocals" hidden max="1" value="0"
                   aria-label="Calcul de la partition de voix"></progress>
+        <!-- Piano (stem « piano » du démixage à six stems) : MuScriptor,
+             deux portées, mains devinées. -->
+        <div class="partition-ligne" data-partition="piano">
+          <span class="partition-ligne__nom">Piano</span>
+          <span class="partition-ligne__etat"></span>
+          <button class="bouton bouton--mince partition-ligne__action"></button>
+        </div>
+        <progress class="jauge partition-ligne__jauge" data-partition-jauge="piano" hidden max="1" value="0"
+                  aria-label="Calcul de la partition de piano"></progress>
       </div>
 
       <!-- Modes Pratiquer et Créer : le démixage vit dans le rail, là où on cherche une

@@ -119,8 +119,10 @@ function texGrille(p, titre, instrument) {
       ? `\\track "Guitare" \\staff {tabs} \\tuning (E4 B3 G3 D3 A2 E2)`
       : instrument === "vocals"
         ? `\\track "Voix" \\staff {score} \\tuning voice \\displaytranspose 0`
-        : `\\track "Basse" \\staff {tabs} \\tuning (G2 D2 A1 E1)`;
-  const note = batterie ? `"Hi-Hat (closed)".4` : instrument === "vocals" ? "r.4" : instrument === "guitar" ? "0.6.4" : "0.4.4";
+        : instrument === "piano"
+          ? `\\track "Piano" \\instrument acousticgrandpiano \\staff {score} \\tuning piano \\displaytranspose 0`
+          : `\\track "Basse" \\staff {tabs} \\tuning (G2 D2 A1 E1)`;
+  const note = batterie ? `"Hi-Hat (closed)".4` : instrument === "vocals" || instrument === "piano" ? "r.4" : instrument === "guitar" ? "0.6.4" : "0.4.4";
   const tete =
     `\\title "${guillemets(titre)}" \\subtitle "Grille mesurée — prototype, sans transcription"` +
     ` \\tempo ${tempoDe(p)}\n${piste}\n`;
@@ -281,19 +283,24 @@ function texVoix(mesures, titre, p, modele, paroles = [], source = null) {
   });
 }
 
-/// Le corps commun à la guitare et à la voix : mesures, sections, synchro,
+/// Le corps commun à la guitare, à la voix et au piano : mesures, sections, synchro,
 /// silences et liaisons ; `ecrire(jeux, durée, lie, rang de la note, évènement)` donne le temps alphaTex
 /// d'une note ou d'un accord (`null` : un silence). `partition.temps` est
 /// rempli comme pour la basse, pour le curseur.
-function corpsMelodique(mesures, p, ecrire) {
+///
+/// `cle` : la clé de la portée ; `maitre` faux pour une seconde portée (la
+/// main gauche du piano) : sections, métriques et synchro sont celles des
+/// mesures, déjà posées par la première, et `partition.temps` reste le sien.
+function corpsMelodique(mesures, p, ecrire, { cle = "G2", maitre = true } = {}) {
   let precedente = 0;
-  const sections = marquesSections(mesures.map((m) => m.debut_s));
+  const sections = maitre ? marquesSections(mesures.map((m) => m.debut_s)) : mesures.map(() => "");
+  const temps0 = partition.temps;
   partition.temps = [];
   const corps = mesures.map((m, i) => {
-    let t = (i === 0 ? "\\clef G2 " : "") + sections[i] + (m.temps !== precedente ? `\\ts (${m.temps} 4) ` : "");
+    let t = (i === 0 ? `\\clef ${cle} ` : "") + sections[i] + (maitre && m.temps !== precedente ? `\\ts (${m.temps} 4) ` : "");
     precedente = m.temps;
     const fin = mesures[i + 1]?.debut_s ?? Infinity;
-    t += syncTemps(i, m.debut_s, fin, p.temps);
+    if (maitre) t += syncTemps(i, m.debut_s, fin, p.temps);
     const temps = [];
     const carte = [];
     let curseur = 0;
@@ -314,7 +321,33 @@ function corpsMelodique(mesures, p, ecrire) {
     partition.temps.push(carte);
     return t + temps.join(" ");
   });
+  if (!maitre) partition.temps = temps0;
   return corps.join(" |\n") + " |";
+}
+
+/// L'alphaTex d'un piano transcrit (`transcription::piano`) : deux portées
+/// d'une même piste, accolées — main droite en clé de sol, main gauche en clé
+/// de fa —, chacune en une voix d'accords plaqués. `\\tuning piano` : des
+/// hauteurs, pas des frettes ; une liaison s'écrit `C4{t}`.
+function texPiano(mesures, titre, p, modele) {
+  const guillemets = (x) => String(x).replace(/["\\]/g, " ");
+  const tete =
+    `\\title "${guillemets(titre)}" \\subtitle "Transcription automatique (${modele === "muscriptor-medium" ? "MuScriptor" : "Basic Pitch"}), mains devinées — à vérifier à l'oreille"` +
+    ` \\tempo ${tempoDe(p)}\n` +
+    `\\track "Piano" \\instrument acousticgrandpiano\n`;
+  const ecrire = (jeux, d, lie) => {
+    const n = jeux.map((j) => `${nomMidi(j.hauteur)}${lie ? "{t}" : ""}`);
+    return n.length === 1 ? `${n[0]}.${d}` : `(${n.join(" ")}).${d}`;
+  };
+  const portee = "\\staff {score} \\tuning piano \\displaytranspose 0\n";
+  return (
+    tete +
+    portee +
+    corpsMelodique(mesures?.droite ?? [], p, ecrire) +
+    "\n" +
+    portee +
+    corpsMelodique(mesures?.gauche ?? [], p, ecrire, { cle: "F4", maitre: false })
+  );
 }
 
 /// Notation de la basse : « score+tabs » (défaut, décidé le 10 oct. —
@@ -451,13 +484,13 @@ function decouperAuxTemps(debut, fin) {
 /// part que du bouton « Calculer » du bloc Partitions.
 const transcriptions = new Map();
 /// Les instruments qui ont une partition, dans l'ordre du rail.
-const INSTRUMENTS = ["bass", "drums", "guitar", "vocals"];
+const INSTRUMENTS = ["bass", "drums", "guitar", "vocals", "piano"];
 function transcription(instrument, lancer = false) {
   const id = edition.source?.id;
   if (id === undefined || !INSTRUMENTS.includes(instrument)) return null;
-  // Basse et guitare par MuScriptor (29 oct. : la qualité prime) ; la
+  // Basse, guitare et piano par MuScriptor (29 oct. : la qualité prime) ; la
   // batterie par ADTOF, la voix par pYIN (26 nov.), en quelques secondes.
-  const qualite = instrument === "bass" || instrument === "guitar";
+  const qualite = parMuscriptor(instrument);
   const cle = cleTranscription(id, instrument, qualite);
   if (!transcriptions.has(cle)) {
     if (!lancer && !enCache(id, instrument, qualite)) return null;
@@ -482,6 +515,11 @@ function transcription(instrument, lancer = false) {
     if (edition.usage === "pratiquer") majCoach();
   }
   return transcriptions.get(cle);
+}
+
+/// Les instruments transcrits par MuScriptor (une minute environ).
+function parMuscriptor(instrument) {
+  return instrument === "bass" || instrument === "guitar" || instrument === "piano";
 }
 
 /// Une partition par morceau, instrument, transcripteur — et, pour la basse,
@@ -571,7 +609,7 @@ function majBlocPartitions() {
     } else {
       // Le bouton « Calculer » dit déjà l'état : la ligne garde la durée
       // (basse) et tient sur une ligne dans le rail (V6).
-      const lente = instrument === "bass" || instrument === "guitar";
+      const lente = parMuscriptor(instrument);
       etat.textContent = lente ? "≈ 1 min" : "";
       etat.title = lente ? "À calculer : environ une minute" : "";
       action.textContent = "Calculer";
@@ -605,7 +643,7 @@ async function calculerPartition(instrument) {
   const tr = transcription(instrument);
   // La basse passe par MuScriptor : conditions acceptées et poids présents,
   // sinon le panneau qui les règle — il lance le calcul une fois prêt.
-  const qualite = instrument === "bass" || instrument === "guitar";
+  const qualite = parMuscriptor(instrument);
   if (qualite) {
     muscriptorPour = instrument;
     if (!(await muscriptorPret())) return;
@@ -883,7 +921,7 @@ async function montrerPartition() {
   const message = !p
     ? `Pulsation en cours de calcul… La partition se pose sur les mesures du morceau. ${aidePartie()}`
     : !instrument
-      ? "Ce morceau n'a ni basse, ni batterie, ni guitare, ni voix séparées."
+      ? "Ce morceau n'a ni basse, ni batterie, ni guitare, ni voix, ni piano séparés."
       : null;
   // L'état vide du centre porte l'aide de la partie (Règle 12 : pas d'aide de
   // plus d'une ligne dans le rail).
@@ -933,7 +971,9 @@ async function montrerPartition() {
             ? texGuitare(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele)
             : instrument === "vocals"
               ? texVoix(tr.pret.mesures, titre, p, tr.pret.modele, tr.pret.paroles, tr.pret.source_paroles)
-              : texTablature(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele);
+              : instrument === "piano"
+                ? texPiano(tr.pret.mesures, titre, p, tr.pret.modele)
+                : texTablature(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele);
       await partition.chargement;
       // Un appel plus récent a pris la main pendant l'attente : c'est lui
       // qui charge.

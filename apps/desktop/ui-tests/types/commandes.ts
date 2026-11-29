@@ -942,6 +942,8 @@ export const commands = {
 	 *  - « drums » : ADTOF, cinq pièces ;
 	 *  - « guitar » : le même transcripteur que la basse, mais les accords
 	 *    gardés, un doigté par accord sur six cordes (`guitare`) ;
+	 *  - « piano » : le même transcripteur que la guitare, accords gardés, les
+	 *    deux mains devinées (`transcription::piano`), une portée chacune ;
 	 *  - « vocals » : pYIN sur le stem (`transcription::voix` : MuScriptor
 	 *    laissait la moitié du chant sans note), une note à la fois, sans
 	 *    tablature.

@@ -278,6 +278,8 @@ pub(crate) fn transcriptions_en_cache(etat: State<Etat>, id: i64) -> Result<Vec<
         "drums",
         "guitar",
         "guitar-muscriptor",
+        "piano",
+        "piano-muscriptor",
         "vocals",
         "vocals-muscriptor",
     ]
@@ -345,6 +347,8 @@ pub(crate) fn telecharger_muscriptor(
 /// - « drums » : ADTOF, cinq pièces ;
 /// - « guitar » : le même transcripteur que la basse, mais les accords
 ///   gardés, un doigté par accord sur six cordes (`guitare`) ;
+/// - « piano » : le même transcripteur que la guitare, accords gardés, les
+///   deux mains devinées (`transcription::piano`), une portée chacune ;
 /// - « vocals » : pYIN sur le stem (`transcription::voix` : MuScriptor
 ///   laissait la moitié du chant sans note), une note à la fois, sans
 ///   tablature.
@@ -377,10 +381,10 @@ fn transcrire_brut(
     basses: Option<tablature::Basses>,
 ) -> Result<VueTranscription, String> {
     use rusty_music_transcription::{
-        basic_pitch, batterie, guitare, monophonie, muscriptor, porte, quantification,
+        basic_pitch, batterie, guitare, monophonie, muscriptor, piano, porte, quantification,
     };
     let basses = basses.unwrap_or_default();
-    if !["bass", "drums", "guitar", "vocals"].contains(&instrument.as_str()) {
+    if !["bass", "drums", "guitar", "piano", "vocals"].contains(&instrument.as_str()) {
         return Err(format!(
             "transcription de « {instrument} » pas encore disponible"
         ));
@@ -422,6 +426,14 @@ fn transcrire_brut(
         let metrique = pulsation.metrique().unwrap_or(4);
         t.mesures = if instrument == "guitar" {
             let mesures = quantification::quantifier_accords(
+                &t.notes,
+                &pulsation.temps,
+                &pulsation.premiers_temps,
+                metrique,
+            );
+            serde_json::to_value(&mesures).map_err(echec)?
+        } else if instrument == "piano" {
+            let mesures = piano::quantifier(
                 &t.notes,
                 &pulsation.temps,
                 &pulsation.premiers_temps,
@@ -589,6 +601,7 @@ fn transcrire_brut(
                     rusty_music_editor::SR,
                     match instrument.as_str() {
                         "guitar" => muscriptor::GUITARES,
+                        "piano" => muscriptor::PIANOS,
                         "vocals" => muscriptor::VOIX,
                         _ => muscriptor::BASSES,
                     },
@@ -618,6 +631,7 @@ fn transcrire_brut(
             .map_err(echec)?;
         let reglages = match instrument.as_str() {
             "guitar" => basic_pitch::Reglages::guitare(),
+            "piano" => basic_pitch::Reglages::piano(),
             "vocals" => basic_pitch::Reglages::voix(),
             _ => basic_pitch::Reglages::basse(),
         };
@@ -647,7 +661,20 @@ fn transcrire_brut(
                 &pulsation.premiers_temps,
                 metrique,
             );
+            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
             (notes, hauteurs, accordage.to_vec(), mesures)
+        }
+        "piano" => {
+            let notes = piano::preparer(brutes);
+            let hauteurs = notes.iter().map(|n| n.hauteur).collect();
+            let mesures = piano::quantifier(
+                &notes,
+                &pulsation.temps,
+                &pulsation.premiers_temps,
+                metrique,
+            );
+            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
+            (notes, hauteurs, Vec::new(), mesures)
         }
         "vocals" => {
             let notes = monophonie::monophonique(brutes);
@@ -658,6 +685,7 @@ fn transcrire_brut(
                 &pulsation.premiers_temps,
                 metrique,
             );
+            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
             (notes, hauteurs, Vec::new(), mesures)
         }
         _ => {
@@ -671,13 +699,17 @@ fn transcrire_brut(
                 &pulsation.premiers_temps,
                 metrique,
             );
+            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
             (notes, hauteurs, accordage.cordes, mesures)
         }
     };
     tracing::info!(
         ms = debut.elapsed().as_millis() as u64,
         notes = notes.len(),
-        mesures = mesures.len(),
+        mesures = mesures
+            .as_array()
+            .or_else(|| mesures["droite"].as_array())
+            .map_or(0, Vec::len),
         "transcription"
     );
     let vue = VueTranscription {
@@ -686,7 +718,7 @@ fn transcrire_brut(
         modele: modele.into(),
         notes,
         coups: Vec::new(),
-        mesures: serde_json::to_value(&mesures).map_err(echec)?,
+        mesures,
         accordage,
         choix: choix.filter(|_| est_basse),
         doigtes: VERSION_DOIGTES,

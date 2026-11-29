@@ -177,10 +177,28 @@ async function guitareEtVoixTranscrites(page) {
     };
     window.__FIXTURES__.stems_existants = (a) =>
       ["drums", "bass", "other", "vocals", "guitar", "piano"].map((n) => [n, `/stems/${a.path.split("/").pop()}/${n}.wav`]);
-    window.__FIXTURES__.transcriptions_en_cache = ["guitar-muscriptor", "vocals"];
+    window.__FIXTURES__.transcriptions_en_cache = ["guitar-muscriptor", "vocals", "piano-muscriptor"];
     const jeu = (hauteur, corde, frette) => ({ hauteur, corde, frette });
     const silence = (seiziemes) => ({ seiziemes, jeu: null, lie: false, confiance: 1, note: null });
     window.__FIXTURES__.transcrire = (a) => {
+      if (a.instrument === "piano") {
+        // Main droite : un accord do-mi-sol lié par-dessus le temps, puis
+        // une noire ; main gauche : une ronde de do2.
+        const mesure = (m, evenements) => ({ debut_s: 0.5 + 2 * m, temps: 4, evenements });
+        const droite = Array.from({ length: 8 }, (_, m) =>
+          mesure(m, [
+            { seiziemes: 4, jeu: jeu(60, null, null), accord: [jeu(64, null, null), jeu(67, null, null)], lie: false, confiance: 1, note: 2 * m + 1 },
+            { seiziemes: 4, jeu: jeu(60, null, null), accord: [jeu(64, null, null), jeu(67, null, null)], lie: true, confiance: 1, note: 2 * m + 1 },
+            { seiziemes: 4, jeu: jeu(72, null, null), lie: false, confiance: 1, note: 2 * m + 1 },
+            silence(4),
+          ]));
+        const gauche = Array.from({ length: 8 }, (_, m) =>
+          mesure(m, [{ seiziemes: 16, jeu: jeu(36, null, null), lie: false, confiance: 1, note: 2 * m }]));
+        return {
+          version: 6, instrument: "piano", modele: "muscriptor-medium", notes: [], coups: [], mesures: { droite, gauche },
+          accordage: [], choix: null, doigtes: 6, basses: "quatre", hauteurs: [], grille: 4, sans_effet: 0,
+        };
+      }
       const guitare = a.instrument === "guitar";
       const mesures = Array.from({ length: 8 }, (_, m) => ({
         debut_s: 0.5 + 2 * m,
