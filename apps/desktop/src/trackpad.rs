@@ -16,6 +16,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Le nom de l'événement Tauri.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) const EVENEMENT: &str = "scratch-phase";
 
 /// Vrai quand le scratch est armé côté moteur : sinon, le moniteur se tait.
@@ -55,6 +56,7 @@ pub(crate) enum PhaseInertie {
 /// La charge de `scratch-phase`.
 #[derive(serde::Serialize, Clone, Debug)]
 #[cfg_attr(test, derive(specta::Type))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct PhaseTrackpad {
     pub(crate) doigts: Option<PhaseDoigts>,
     pub(crate) inertie: Option<PhaseInertie>,
