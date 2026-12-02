@@ -565,12 +565,28 @@ pub(crate) fn tampon_borne(trames: u32) -> Option<cpal::BufferSize> {
         })
 }
 
+/// L'erreur signalée par cpal veut-elle dire que le flux est mort ?
+///
+/// **Pas un sous-débit.** `BufferUnderrun` n'est qu'un craquement : le flux
+/// continue de jouer. CoreAudio n'en signale presque jamais, mais ALSA et
+/// PipeWire si, dès que le processeur est saturé — 17 en une nuit d'analyse
+/// sur un iMac 2014 sous Linux. Chacun déclarait la sortie perdue : la
+/// lecture suivante rouvrait tout, et l'ouverture abandonnait au passage le
+/// mode scratch armé.
+fn sortie_perdue_par(e: &cpal::StreamError) -> bool {
+    !matches!(e, cpal::StreamError::BufferUnderrun)
+}
+
 fn ouvrir_sortie() -> Result<(MixerDeviceSink, Arc<AtomicBool>)> {
     let perdue = Arc::new(AtomicBool::new(false));
     let essai = |tampon: Option<cpal::BufferSize>| {
         let signal = Arc::clone(&perdue);
         DeviceSinkBuilder::from_default_device().and_then(|b| {
             let b = b.with_error_callback(move |e| {
+                if !sortie_perdue_par(&e) {
+                    tracing::warn!(erreur = %e, "flux audio : craquement, le flux continue");
+                    return;
+                }
                 tracing::warn!(erreur = %e, "flux audio en erreur");
                 signal.store(true, Ordering::Release);
             });
@@ -1413,6 +1429,14 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un sous-débit n'est pas une sortie morte ; un périphérique disparu, si.
+    #[test]
+    fn sous_debit_ne_perd_pas_la_sortie() {
+        assert!(!sortie_perdue_par(&cpal::StreamError::BufferUnderrun));
+        assert!(sortie_perdue_par(&cpal::StreamError::DeviceNotAvailable));
+        assert!(sortie_perdue_par(&cpal::StreamError::StreamInvalidated));
+    }
 
     /// Ouvre réellement la sortie audio : ignoré par défaut, une machine sans
     /// périphérique de sortie (CI) échouerait.
