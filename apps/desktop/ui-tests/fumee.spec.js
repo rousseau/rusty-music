@@ -1075,9 +1075,12 @@ test("vinyle : les phases du trackpad tiennent le disque, le lâchent et écarte
   expect(v.length).toBeGreaterThan(3);
   expect(v.every((x) => x !== null && Math.abs(x) < 0.05)).toBe(true);
   // Les doigts bougent : la main fait tourner le disque, en arrière. Le
-  // déplacement vient avec la phase ; la molette de la page est ignorée.
+  // déplacement vient avec la phase ; la molette de la page est ignorée,
+  // même longtemps après la dernière phase (des doigts immobiles n'en
+  // émettent pas ; une CI lente aussi passait les 400 ms).
   await emettre(evenements.scratch_phase.debut);
   n = await depuis();
+  await page.waitForTimeout(450);
   for (let i = 0; i < 4; i++) await page.mouse.wheel(-80, 0);
   await page.waitForTimeout(80);
   expect((await apres(n)).every((x) => x === null || Math.abs(x) < 0.05)).toBe(true);

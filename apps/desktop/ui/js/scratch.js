@@ -44,9 +44,10 @@ const IMMOBILE_MS = 40;
 /// en suivant l'inertie du trackpad.
 const INERTIE_SUITE = 5;
 /// Tant que les phases natives arrivent (sous macOS, depuis moins que ce
-/// délai), les deltas de l'événement `wheel` de la page sont ignorés : ceux
-/// du trackpad arrivent avec leur phase (`scratch-phase`). Passé ce délai
-/// sans phase, une molette de souris redevient une main.
+/// délai, ou doigts posés et inertie tant qu'ils durent), les deltas de
+/// l'événement `wheel` de la page sont ignorés : ceux du trackpad arrivent
+/// avec leur phase (`scratch-phase`). Passé ce délai sans phase, une molette
+/// de souris redevient une main.
 const PHASES_RECENTES_MS = 400;
 
 const etat = {
@@ -168,7 +169,10 @@ function surMolette(e) {
   const ph = etat.phases;
   etat.pointeur = { x: e.clientX, y: e.clientY };
   // Les phases natives arrivent : les deltas du trackpad viennent avec elles.
-  if (t - ph.recue < PHASES_RECENTES_MS) {
+  // Doigts posés ou inertie annoncés, aussi longtemps qu'ils durent : des
+  // doigts immobiles n'émettent rien, et après un long arrêt le premier delta
+  // de la page peut devancer sa phase, qui passe par le moteur.
+  if (ph.doigts || ph.inertie || t - ph.recue < PHASES_RECENTES_MS) {
     etat.releve.ignores += 1;
     return;
   }
