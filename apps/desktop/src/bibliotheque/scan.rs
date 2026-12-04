@@ -40,6 +40,9 @@ pub(crate) fn demarrer_surveillance(app: &tauri::AppHandle, root: &Path) {
         match Library::open(&db) {
             Ok(lib) => rusty_music_core::watch::boucle(&lib, rx, |c| {
                 tracing::info!(?c, "surveillance : bibliothèque modifiée");
+                if c.ajoutes > 0 {
+                    programmer_analyse(&app);
+                }
                 let _ = app.emit(
                     "bibliotheque-modifiee",
                     serde_json::json!({
@@ -53,6 +56,64 @@ pub(crate) fn demarrer_surveillance(app: &tauri::AppHandle, root: &Path) {
         }
         tracing::info!(root = %root.display(), "surveillance arrêtée");
     });
+}
+
+/// Après un ajout vu par la surveillance, l'analyse attend ce calme : un
+/// album copié arrive en plusieurs regroupements, on l'analyse une fois.
+const CALME_AVANT_ANALYSE: std::time::Duration = Duration::from_secs(20);
+
+/// Dernier ajout vu par la surveillance, et un fil d'attente déjà lancé.
+static DERNIER_AJOUT: Mutex<Option<Instant>> = Mutex::new(None);
+static ANALYSE_PROGRAMMEE: AtomicBool = AtomicBool::new(false);
+
+/// Programme l'analyse des morceaux que la surveillance vient d'ajouter,
+/// quand les ajouts se sont calmés ([`CALME_AVANT_ANALYSE`]).
+///
+/// `start_analysis` n'est pas enchaînée au **scan** : sur une bibliothèque
+/// neuve elle dure des heures et l'utilisateur choisit son moment. Un ajout
+/// au dossier surveillé, lui, se compte en albums : ses passes ne prennent
+/// que ce qui manque (quelques secondes à une minute par album), et le
+/// morceau rejoint la carte et la normalisation sans geste, comme dans Plex.
+fn programmer_analyse(app: &tauri::AppHandle) {
+    *verrou(&DERNIER_AJOUT) = Some(Instant::now());
+    if ANALYSE_PROGRAMMEE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let calme = verrou(&DERNIER_AJOUT).is_none_or(|t| t.elapsed() >= CALME_AVANT_ANALYSE);
+            if calme {
+                break;
+            }
+        }
+        // Un ajout arrivé après ce point programme une nouvelle attente ; un
+        // ajout arrivé juste avant est déjà en base, donc pris par les passes.
+        ANALYSE_PROGRAMMEE.store(false, Ordering::Release);
+        analyser_ajouts(&app);
+    });
+}
+
+/// Loudness, descripteurs, puis empreintes et carte : les passes des
+/// boutons de la Bibliothèque, l'une après l'autre (elles se partagent les
+/// cœurs), chacune limitée à ce qui manque. Une passe déjà en cours (lancée
+/// à la main) est attendue puis laissée telle quelle.
+fn analyser_ajouts(app: &tauri::AppHandle) {
+    tracing::info!("surveillance : analyse des morceaux ajoutés");
+    let etat = app.state::<Etat>();
+    let attendre = |en_cours: &dyn Fn() -> bool| {
+        while en_cours() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    };
+    let _ = start_loudness(app.clone(), app.state::<Etat>(), None);
+    attendre(&|| verrou(&etat.loudness).en_cours);
+    let _ = start_descripteurs(app.clone(), app.state::<Etat>(), None);
+    attendre(&|| verrou(&etat.descripteurs).en_cours);
+    let _ = start_analysis(app.clone(), app.state::<Etat>(), false);
+    attendre(&|| verrou(&etat.analyse).en_cours);
+    tracing::info!("surveillance : morceaux ajoutés analysés");
 }
 
 /// Oublie une racine **et les morceaux qui en dépendent**.
