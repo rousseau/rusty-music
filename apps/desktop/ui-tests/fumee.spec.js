@@ -1089,21 +1089,33 @@ test("vinyle : les phases du trackpad tiennent le disque, le lâchent et écarte
     await page.waitForTimeout(16);
   }
   await expect.poll(async () => (await appels(page, "scratch_main")).some((a) => a.vitesse !== null && a.vitesse < 0)).toBe(true);
-  // Levés : la main lâche le disque, le moteur reprend.
-  await emettre(evenements.scratch_phase.fin);
+  // Levés : la main lâche le disque, le moteur reprend. Puis l'inertie de
+  // macOS : ses deltas ne reprennent pas le disque, qu'ils viennent avec leur
+  // phase ou par la molette de la page, même arrivés avant l'annonce de
+  // l'inertie (la cause du « il repart deux fois »). Sur un Mac, ces deltas
+  // suivent la levée de quelques millisecondes : tout part d'un bloc, dans
+  // la page — d'un appel à l'autre, une CI lente laissait passer plus que
+  // `PHASES_RECENTES_MS` et la molette redevenait une main.
+  const { x, y } = await pochette.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height * 0.15 };
+  });
+  n = await page.evaluate(({ ph, x, y }) => {
+    const emettre = (p) => window.__EMETTRE__("scratch-phase",
+      { ...p, t_ms: performance.timeOrigin + performance.now() });
+    const molette = (dx) => document.elementFromPoint(x, y).dispatchEvent(new WheelEvent("wheel",
+      { deltaX: dx, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    emettre(ph.fin);
+    const n = window.__APPELS__.filter((a) => a.cmd === "scratch_main").length;
+    for (let i = 0; i < 3; i++) molette(40 - i * 6);
+    emettre(ph.inertie);
+    for (let i = 0; i < 5; i++) {
+      emettre(ph.inertieSuite);
+      molette(20);
+    }
+    return n;
+  }, { ph: evenements.scratch_phase, x, y });
   await expect(pochette).not.toHaveClass(/scratch--main/);
-  n = await depuis();
-  await expect.poll(async () => (await apres(n)).includes(null)).toBe(true);
-  // L'inertie de macOS : ses deltas ne reprennent pas le disque, qu'ils
-  // viennent avec leur phase ou par la molette de la page, même arrivés
-  // avant l'annonce de l'inertie (la cause du « il repart deux fois »).
-  n = await depuis();
-  for (let i = 0; i < 3; i++) await page.mouse.wheel(40 - i * 6, 0);
-  await emettre(evenements.scratch_phase.inertie);
-  for (let i = 0; i < 5; i++) {
-    await emettre(evenements.scratch_phase.inertieSuite);
-    await page.mouse.wheel(20, 0);
-  }
   await page.waitForTimeout(150);
   v = await apres(n);
   expect(v.length).toBeGreaterThan(2);
