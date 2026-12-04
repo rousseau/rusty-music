@@ -5,24 +5,26 @@
 //! pochette) s'affiche dans le centre de contrôle et sur l'écran verrouillé, et
 //! les touches média, les AirPods et le centre de contrôle pilotent le lecteur —
 //! sans l'autorisation « Surveillance des saisies » que demandent les raccourcis
-//! globaux (`enregistrer_touches_media`, gardés en repli ailleurs). Branché par
+//! globaux (`enregistrer_touches_media`, gardés en repli ailleurs). Sous Linux,
+//! la même chose par MPRIS (D-Bus) : GNOME, KDE… y envoient les touches média,
+//! que les raccourcis globaux ne reçoivent pas sous Wayland. Branché par
 //! `souvlaki` (MIT), qui enveloppe `MPNowPlayingInfoCenter` et
-//! `MPRemoteCommandCenter`.
+//! `MPRemoteCommandCenter` sur macOS, `org.mpris.MediaPlayer2` sous Linux.
 //!
 //! Deux moitiés :
 //!
 //! - **ce qu'il faut annoncer** : [`Annonce::decider`], pure — compare ce que le
 //!   lecteur fait à ce que le système sait déjà et rend les actions à faire.
 //!   Compilée et testée partout ;
-//! - **l'annonce elle-même** : macOS seulement, sur le fil principal.
+//! - **l'annonce elle-même** : macOS et Linux, sur le fil principal.
 //!
 //! `souvlaki` pose le temps écoulé mais **pas la vitesse de lecture** : le
 //! système n'avance donc pas la barre tout seul, et la position est ré-annoncée
 //! chaque seconde pendant la lecture.
 
-// Hors macOS, `Annonce::decider` et ce qui l'entoure ne servent qu'aux tests :
-// la CI (`clippy -D warnings`, Linux) y verrait du code mort.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Ailleurs (Windows), `Annonce::decider` et ce qui l'entoure ne servent
+// qu'aux tests : clippy y verrait du code mort.
+#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -141,14 +143,15 @@ pub fn url_fichier(chemin: &Path) -> String {
     url
 }
 
-#[cfg(target_os = "macos")]
-pub use macos::{annoncer, demarrer};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use natif::{annoncer, demarrer};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use autres::{annoncer, demarrer};
 
-/// Ailleurs que sur macOS : rien à annoncer, les raccourcis globaux restent.
-#[cfg(not(target_os = "macos"))]
+/// Ailleurs que sur macOS et Linux : rien à annoncer, les raccourcis globaux
+/// restent.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod autres {
     use super::Annonce;
     use crate::Etat;
@@ -160,8 +163,8 @@ mod autres {
     pub fn annoncer(_app: &tauri::AppHandle, _etat: &Etat, _annonce: &mut Annonce) {}
 }
 
-#[cfg(target_os = "macos")]
-mod macos {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod natif {
     use std::path::Path;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -326,7 +329,8 @@ mod macos {
     }
 
     /// Dit au système où en est le lecteur. Appelé par le fil de fond ; les appels
-    /// à `souvlaki` partent sur le fil principal.
+    /// à `souvlaki` partent sur le fil principal (exigé sur macOS ; sous Linux,
+    /// ils ne font que poster au fil D-Bus de `souvlaki`).
     pub fn annoncer(app: &AppHandle, etat: &Etat, annonce: &mut Annonce) {
         let (courant, en_pause, position) = {
             let p = verrou(&etat.player);

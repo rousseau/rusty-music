@@ -56,10 +56,20 @@ tokio = { version = "1", features = ["rt", "fs"] }
 tiny_http = "0.12"
 
 # « En cours de lecture » de macOS (centre de contrôle, AirPods, écran verrouillé)
-# et commandes à distance — voir `src/systeme_media.rs`. macOS seulement : les
-# autres plateformes gardent les raccourcis globaux (`global-hotkey`). Licence MIT.
+# et MPRIS sous Linux (touches média de GNOME, KDE…), commandes à distance
+# comprises — voir `src/systeme_media.rs`. Windows garde les raccourcis globaux
+# (`global-hotkey`). Licence MIT. Sous Linux, par `dbus` (déjà dans le graphe
+# par tao, même version) ; s'y ajoute `dbus-crossroads` (MIT OU Apache-2.0).
+[target.'cfg(target_os = "macos")'.dependencies.souvlaki]
+version = "0.8"
+default-features = false
+
+[target.'cfg(target_os = "linux")'.dependencies.souvlaki]
+version = "0.8"
+default-features = false
+features = ["use_dbus"]
+
 [target.'cfg(target_os = "macos")'.dependencies]
-souvlaki = { version = "0.8", default-features = false }
 # V28 : compter les cœurs de performance (`sysctlbyname`) et donner aux fils
 # de transposition la classe « initiée par l'utilisateur » (`pthread_set_qos_
 # class_self_np`). Déjà dans le graphe (tokio, cpal…), mêmes version et

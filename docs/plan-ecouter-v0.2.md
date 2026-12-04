@@ -274,7 +274,10 @@ d'un échec silencieux si elle était refusée ; rien dans le centre de contrôl
   fichiers les plus récents seulement) et passée en URL `file://`
   **percent-encodée** — le dossier de données contient une espace.
 - Appels à `souvlaki` sur le fil principal (`run_on_main_thread`).
-- `souvlaki` 0.8.3, MIT, **macOS seulement** (dépendance conditionnelle) ;
+- `souvlaki` 0.8.3, MIT, macOS et, depuis le 4 déc. 2026, **Linux par MPRIS**
+  (`use_dbus` ; `dbus` déjà dans le graphe par tao, s'y ajoute
+  `dbus-crossroads`) : sous GNOME Wayland, les raccourcis globaux ne reçoivent
+  pas les touches média, que GNOME envoie au lecteur MPRIS ;
   `cargo deny check` : licences, interdictions, sources et avis de sécurité OK.
   7 tests.
 
