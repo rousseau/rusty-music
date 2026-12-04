@@ -122,8 +122,15 @@ fn analyser(chemin: &Path, mode: ebur128::Mode) -> Result<ebur128::EbuR128> {
 /// infinie — pas une mesure, au même titre qu'un tempo sur du silence
 /// (`descripteurs::analyser_fenetres`). Le morceau joue alors sans
 /// normalisation plutôt qu'avec une valeur inventée.
+#[cfg(test)]
 fn mesurer(chemin: &Path) -> Result<(f64, f64)> {
     let etat = analyser(chemin, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK)?;
+    mesure_de(&etat, chemin)
+}
+
+/// La loudness intégrée et le pic vrai (dBTP) d'un état déjà nourri de tout
+/// le morceau.
+fn mesure_de(etat: &ebur128::EbuR128, chemin: &Path) -> Result<(f64, f64)> {
     let integrated_lufs = etat.loudness_global().map_err(erreur_ebur128)?;
     if !integrated_lufs.is_finite() {
         return Err(Error::Parsing(format!(
@@ -148,13 +155,76 @@ fn mesurer(chemin: &Path) -> Result<(f64, f64)> {
     Ok((integrated_lufs, true_peak_dbtp))
 }
 
-/// Mesure la loudness des morceaux en attente, puis recalcule la loudness
-/// d'album des albums touchés.
+/// Une unité de travail : les pistes en attente d'un même album (ou une
+/// piste sans album, seule). `complet` : elles sont toutes les pistes de
+/// l'album, qui se combine alors sans rien redécoder.
+struct Groupe {
+    album: String,
+    album_artist: String,
+    pistes: Vec<(i64, PathBuf)>,
+    complet: bool,
+}
+
+/// Ce qu'un travailleur rend au fil qui écrit.
+enum Resultat {
+    Piste {
+        id: i64,
+        chemin: PathBuf,
+        mesure: Option<(f64, f64)>,
+    },
+    Album {
+        album: String,
+        album_artist: String,
+        integrated_lufs: f64,
+        pistes: usize,
+    },
+}
+
+/// Décode et mesure une piste ; l'état `ebur128` est rendu avec la mesure
+/// (`None` si le décodage a échoué), pour la combinaison d'album.
+fn mesurer_piste(chemin: &Path) -> (Option<ebur128::EbuR128>, Option<(f64, f64)>) {
+    // Un décodage qui panique (fichier hasardeux) ne doit pas emporter toute
+    // la passe — voir `crate::panique`.
+    let etat = match crate::panique::sans_panique(|| {
+        analyser(chemin, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK)
+    }) {
+        Ok(r) => r,
+        Err(message) => Err(Error::Panique {
+            path: chemin.to_path_buf(),
+            message,
+        }),
+    };
+    let etat = match etat {
+        Ok(e) => e,
+        Err(e) => {
+            warn!(path = %chemin.display(), error = %e, "loudness impossible");
+            return (None, None);
+        }
+    };
+    match mesure_de(&etat, chemin) {
+        Ok(m) => (Some(etat), Some(m)),
+        Err(e) => {
+            warn!(path = %chemin.display(), error = %e, "loudness impossible");
+            // Silencieux : pas de mesure, mais il compte dans le programme
+            // de l'album, comme dans `recalculer_album`.
+            (Some(etat), None)
+        }
+    }
+}
+
+/// Mesure la loudness des morceaux en attente, puis celle des albums touchés.
 ///
 /// Même architecture que `rusty_music_analysis::passe::descripteurs` : un
 /// curseur atomique et un bassin de travailleurs décodent et mesurent (aucun
 /// n'ouvre la base), un fil unique écrit au fil de l'eau et se reprend —
 /// `pending_loudness` ne rend que ce qui manque.
+///
+/// **Un travailleur prend un album entier** et garde les états `ebur128` de
+/// ses pistes : quand elles sont toutes à mesurer (première passe, album
+/// ajouté), l'album se combine sans redécoder. Sinon (une piste ajoutée à un
+/// album déjà mesuré, album coupé par `limite`), [`recalculer_album`] le
+/// redécode après coup. Sur la première passe d'une bibliothèque de
+/// 42 000 morceaux, ce redécodage, sur un seul fil, prenait 6 h 38.
 pub fn actualiser(
     lib: &Library,
     limite: i64,
@@ -169,83 +239,152 @@ pub fn actualiser(
     if pistes.is_empty() {
         return Ok(bilan);
     }
-
     let total = pistes.len();
-    let file: Vec<(i64, PathBuf)> = pistes
-        .iter()
-        .map(|p| (p.id, PathBuf::from(&p.path)))
-        .collect();
-    // Pour retrouver, une fois la mesure écrite, à quel album une piste
-    // appartient (album vide = pas d'album, pas de gain d'album pour elle).
-    let cles: HashMap<i64, (String, String)> = pistes
-        .iter()
-        .map(|p| (p.id, (p.album.clone(), p.album_artist.clone())))
-        .collect();
-    let curseur = AtomicUsize::new(0);
-    let (tx, rx) = mpsc::sync_channel::<(i64, Option<(f64, f64)>)>(travailleurs.max(1) * 2);
 
+    // `pending_loudness` trie par album : ses pistes se suivent.
+    let mut groupes: Vec<Groupe> = Vec::new();
+    for p in &pistes {
+        let piste = (p.id, PathBuf::from(&p.path));
+        match groupes.last_mut() {
+            Some(g)
+                if !p.album.is_empty()
+                    && g.album == p.album
+                    && g.album_artist == p.album_artist =>
+            {
+                g.pistes.push(piste)
+            }
+            _ => groupes.push(Groupe {
+                album: p.album.clone(),
+                album_artist: p.album_artist.clone(),
+                pistes: vec![piste],
+                complet: false,
+            }),
+        }
+    }
+    for g in groupes.iter_mut().filter(|g| !g.album.is_empty()) {
+        let ids: std::collections::HashSet<i64> = g.pistes.iter().map(|(id, _)| *id).collect();
+        g.complet = lib
+            .pistes_de_lalbum(&g.album, &g.album_artist)?
+            .iter()
+            .all(|(id, _)| ids.contains(id));
+    }
+
+    let curseur = AtomicUsize::new(0);
+    let (tx, rx) = mpsc::sync_channel::<Resultat>(travailleurs.max(1) * 2);
     let mut albums_touches: std::collections::HashSet<(String, String)> =
         std::collections::HashSet::new();
 
     std::thread::scope(|pool| {
         for _ in 0..travailleurs.max(1) {
             let tx = tx.clone();
-            let (curseur, file) = (&curseur, &file);
+            let (curseur, groupes) = (&curseur, &groupes);
             pool.spawn(move || loop {
                 let i = curseur.fetch_add(1, Ordering::Relaxed);
-                let Some((id, chemin)) = file.get(i) else {
+                let Some(g) = groupes.get(i) else {
                     break;
                 };
-                // Un décodage qui panique (fichier hasardeux) ne doit pas
-                // emporter toute la passe — voir `crate::panique`.
-                let issue = match crate::panique::sans_panique(|| mesurer(chemin)) {
-                    Ok(r) => r,
-                    Err(message) => Err(Error::Panique {
-                        path: chemin.clone(),
-                        message,
-                    }),
-                };
-                let mesure = match issue {
-                    Ok(m) => Some(m),
-                    Err(e) => {
-                        warn!(path = %chemin.display(), error = %e, "loudness impossible");
-                        None
+                let mut etats = Vec::new();
+                let mut une_mesure = false;
+                for (id, chemin) in &g.pistes {
+                    let (etat, mesure) = mesurer_piste(chemin);
+                    une_mesure |= mesure.is_some();
+                    if g.complet {
+                        etats.extend(etat);
                     }
-                };
-                if tx.send((*id, mesure)).is_err() {
-                    break;
+                    let r = Resultat::Piste {
+                        id: *id,
+                        chemin: chemin.clone(),
+                        mesure,
+                    };
+                    if tx.send(r).is_err() {
+                        return;
+                    }
+                }
+                // Comme `recalculer_album` : seulement si une piste au moins
+                // a été mesurée.
+                if !g.complet || !une_mesure || etats.is_empty() {
+                    continue;
+                }
+                match ebur128::EbuR128::loudness_global_multiple(etats.iter()) {
+                    Ok(lufs) if lufs.is_finite() => {
+                        let r = Resultat::Album {
+                            album: g.album.clone(),
+                            album_artist: g.album_artist.clone(),
+                            integrated_lufs: lufs,
+                            pistes: etats.len(),
+                        };
+                        if tx.send(r).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => warn!(album = g.album, error = %e, "loudness d'album impossible"),
                 }
             });
         }
         drop(tx);
 
+        let complets: std::collections::HashSet<(&str, &str)> = groupes
+            .iter()
+            .filter(|g| g.complet)
+            .map(|g| (g.album.as_str(), g.album_artist.as_str()))
+            .collect();
+        let album_de: HashMap<i64, (&str, &str)> = pistes
+            .iter()
+            .map(|p| (p.id, (p.album.as_str(), p.album_artist.as_str())))
+            .collect();
         let mut vus = 0usize;
-        for (id, mesure) in rx {
-            match mesure {
-                Some((integrated_lufs, true_peak_dbtp)) => {
-                    match lib.save_loudness(id, integrated_lufs, true_peak_dbtp, VERSION_LOUDNESS) {
-                        Ok(()) => {
-                            bilan.mesures += 1;
-                            if let Some((album, album_artist)) = cles.get(&id) {
-                                if !album.is_empty() {
-                                    albums_touches.insert((album.clone(), album_artist.clone()));
-                                }
+        for r in rx {
+            match r {
+                Resultat::Piste {
+                    id,
+                    mesure: Some((integrated_lufs, true_peak_dbtp)),
+                    ..
+                } => match lib.save_loudness(id, integrated_lufs, true_peak_dbtp, VERSION_LOUDNESS)
+                {
+                    Ok(()) => {
+                        bilan.mesures += 1;
+                        if let Some(&cle) = album_de.get(&id) {
+                            if !cle.0.is_empty() && !complets.contains(&cle) {
+                                albums_touches.insert((cle.0.to_owned(), cle.1.to_owned()));
                             }
                         }
+                    }
+                    Err(e) => {
+                        warn!(id, error = %e, "écriture loudness impossible");
+                        bilan.echecs += 1;
+                    }
+                },
+                Resultat::Piste {
+                    chemin,
+                    mesure: None,
+                    ..
+                } => {
+                    bilan.echecs += 1;
+                    let _ = lib.enregistrer_echec_scan(
+                        &chemin,
+                        "décodage impossible pendant la mesure de loudness",
+                    );
+                }
+                Resultat::Album {
+                    album,
+                    album_artist,
+                    integrated_lufs,
+                    pistes,
+                } => {
+                    match lib.save_album_loudness(
+                        &album,
+                        &album_artist,
+                        integrated_lufs,
+                        pistes,
+                        VERSION_LOUDNESS,
+                    ) {
+                        Ok(()) => bilan.albums += 1,
                         Err(e) => {
-                            warn!(id, error = %e, "écriture loudness impossible");
-                            bilan.echecs += 1;
+                            warn!(album, album_artist, error = %e, "loudness d'album impossible")
                         }
                     }
-                }
-                None => {
-                    bilan.echecs += 1;
-                    if let Some((_, chemin)) = file.iter().find(|(i, _)| *i == id) {
-                        let _ = lib.enregistrer_echec_scan(
-                            chemin,
-                            "décodage impossible pendant la mesure de loudness",
-                        );
-                    }
+                    continue;
                 }
             }
             vus += 1;
@@ -272,9 +411,8 @@ pub fn actualiser(
 /// **Redécode toutes les pistes de l'album**, y compris celles déjà mesurées
 /// avant cette passe : la combinaison exacte demande des états `EbuR128`
 /// vivants, qu'on ne conserve pas entre deux passes (voir la décision de ne
-/// stocker que la mesure brute par piste, pas un gain figé). Le coût reste
-/// proportionnel à la taille d'un album, pas à la bibliothèque — ne
-/// s'exécute que pour les albums qu'`actualiser` vient de toucher.
+/// stocker que la mesure brute par piste, pas un gain figé). Seulement pour
+/// les albums dont `actualiser` n'avait pas toutes les pistes en main.
 fn recalculer_album(lib: &Library, album: &str, album_artist: &str) -> Result<bool> {
     let pistes = lib.pistes_de_lalbum(album, album_artist)?;
     let mut etats = Vec::with_capacity(pistes.len());
@@ -444,7 +582,35 @@ mod tests {
             .unwrap();
         assert!(lufs1 != lufs2 && (g_piste_1 - g1).abs() > 1e-6);
 
-        let _ = std::fs::remove_file(&p1);
-        let _ = std::fs::remove_file(&p2);
+        // Combiné dans la passe, sans redécoder : la même valeur que
+        // `recalculer_album`, qui redécode tout l'album.
+        assert!(recalculer_album(&lib, "Album test", "Artiste test").unwrap());
+        let g1_redecode = lib
+            .gain_lecture(&p1, ModeGain::Album, CIBLE_LUFS)
+            .unwrap()
+            .unwrap();
+        assert!((g1 - g1_redecode).abs() < 1e-9, "{g1} ≠ {g1_redecode}");
+
+        // Une piste ajoutée à l'album déjà mesuré : seule elle est à
+        // mesurer, l'album se recalcule en redécodant les trois.
+        let p3 = wav_sinus("album-3.wav", 1000.0, 44_100, 2.0, 0.8);
+        lib.upsert(&TrackMeta {
+            path: p3.clone(),
+            album: Some("Album test".into()),
+            album_artist: Some("Artiste test".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let bilan = actualiser(&lib, i64::MAX, 2, |_, _| {}).unwrap();
+        assert_eq!((bilan.demandes, bilan.mesures, bilan.albums), (1, 1, 1));
+        let g1_trois = lib
+            .gain_lecture(&p1, ModeGain::Album, CIBLE_LUFS)
+            .unwrap()
+            .unwrap();
+        assert!((g1_trois - g1).abs() > 1e-3, "l'album a changé de loudness");
+
+        for p in [&p1, &p2, &p3] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
