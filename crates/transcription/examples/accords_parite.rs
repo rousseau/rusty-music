@@ -12,8 +12,10 @@ fn main() {
     let (entree, sortie) = (&args[1], &args[2]);
     let octets = std::fs::read(entree).expect("entrée lisible");
     let mono: Vec<f32> = octets
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     let debut = std::time::Instant::now();
     let (trames, c) = cqt::caracteristiques(&mono);
