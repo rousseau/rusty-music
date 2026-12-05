@@ -30,8 +30,8 @@ cmake requis) ; Ollama reste un choix (`crates/lama/src/ollama.rs`).
 - Démixage : HTDemucs via `demucs-core` (Burn, pas d'export ONNX :
   `docs/module3-demixage.md`) ; BS-RoFormer « SW » porté en Burn, `.ckpt`
   d'origine téléchargé à la source, jamais redistribué (`docs/module3-roformer.md`).
-- Par `ort` (ONNX Runtime) : AERO (« HD », `crates/superres`), Basic Pitch et
-  ADTOF (`crates/transcription`). Beat This! par `rten`. MuScriptor et
+- Par `ort` (ONNX Runtime) : AERO (« HD », `crates/superres`), Basic Pitch,
+  ADTOF et ChordMini (accords, `crates/transcription`). Beat This! par `rten`. MuScriptor et
   all-in-one portés en Burn.
 - Interface : HTML/CSS/JS + WebGL dans **Tauri**. `rerun` = diagnostic de dev
   seulement. Le moteur expose ses données en JSON ou binaire.
@@ -83,7 +83,7 @@ crates/analysis/      Explorer : empreintes CLAP, projection 2D, descripteurs
 crates/carto/         Explorer : tuiles vectorielles (MVT / PMTiles)
 crates/osm/           import d'un plan OpenStreetMap (jamais lié à l'app)
 crates/editor/        Pratiquer, Créer : démixage, pulsation, étirement, greffe
-crates/transcription/ Pratiquer : basse, batterie, sections
+crates/transcription/ Pratiquer : basse, batterie, guitare, voix, piano, accords, sections
 crates/superres/      super-résolution AERO (bouton « HD »)
 crates/cli/           binaire `rusty-music`
 apps/desktop/         application Tauri (ui/ : HTML/CSS/JS)
@@ -121,7 +121,7 @@ migration (`db::schema::migrations`, `PRAGMA user_version`). Pièges : README.
   (réseau, routage), `docs/carto-anneau.md`, `docs/frise-filiations.md`,
   `docs/nommage-familles.md`, `docs/recherche-llm-playlist.md` (Lama),
   `docs/recherche-lama-sans-ollama.md` (Lama sans Ollama).
-- **Pratiquer, Créer** : `docs/ui-spec-editeur.md` (l'établi, décision 13), `docs/plan-editer-pratique-creation.md`
+- **Pratiquer, Créer** : `docs/ui-spec-editeur.md` (l'établi, décision 13), `docs/plan-editer-pratique-creation.md`, `docs/plan-accords.md` (accords, diagrammes et doigtés de guitare)
   et `docs/recherche-editer-pratique-creation.md`, `docs/module3-demixage.md`,
   `docs/module3-roformer.md` ; coach de pratique (jeu comparé à la
   référence) : `docs/recherche-coach-pratique.md`.

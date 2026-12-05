@@ -3,7 +3,7 @@
 //! guitare, voix ; MuScriptor), doigtés, corrections de la transcription et export.
 
 use super::*;
-use rusty_music_transcription::corrections;
+use rusty_music_transcription::{accords, corrections};
 
 /// Lance les stems après un décompte de métronome (Pratiquer) : la musique
 /// part de `debut`, en secondes du morceau, et `clics` donne chaque clic
@@ -77,6 +77,15 @@ pub(crate) struct VueTranscription {
     /// D'où viennent ces paroles : « lrc », « tags », « lrclib ».
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_paroles: Option<String>,
+    /// Guitare : la forme d'accord retenue par le doigté pour chaque segment
+    /// des accords du morceau ([`VueAccords`]), au même rang — le diagramme
+    /// à montrer ; vide si les accords n'ont pas guidé le doigté.
+    #[serde(default)]
+    formes: Vec<Option<accords::formes::Forme>>,
+    /// Version des accords qui ont guidé le doigté ([`VERSION_ACCORDS`]) ;
+    /// 0 : aucun.
+    #[serde(default)]
+    accords: u32,
 }
 
 /// Le cache des paroles d'un morceau, dans le dossier de ses stems.
@@ -410,8 +419,13 @@ fn transcrire_brut(
         .and_then(|o| serde_json::from_slice::<VueTranscription>(&o).ok())
         .filter(a_jour)
     {
-        let doigtes_a_jour = instrument != "bass"
-            || (t.doigtes == VERSION_DOIGTES && t.basses == basses && t.choix == choix);
+        let doigtes_a_jour = match instrument.as_str() {
+            "bass" => t.doigtes == VERSION_DOIGTES && t.basses == basses && t.choix == choix,
+            // Le doigté de la guitare suit les accords : reposé quand ils
+            // arrivent (poids téléchargés depuis), sans retranscrire.
+            "guitar" => t.accords == VERSION_ACCORDS || !accords::POIDS.present(),
+            _ => true,
+        };
         if doigtes_a_jour && t.grille == VERSION_MESURES {
             return Ok(t);
         }
@@ -425,6 +439,13 @@ fn transcrire_brut(
         )?;
         let metrique = pulsation.metrique().unwrap_or(4);
         t.mesures = if instrument == "guitar" {
+            if !doigtes_a_jour {
+                if let Some(segments) = accords_pour_guitare(etat, id) {
+                    t.formes =
+                        guitare::poser_selon_accords(&mut t.notes, &guitare::STANDARD, &segments);
+                    t.accords = VERSION_ACCORDS;
+                }
+            }
             let mesures = quantification::quantifier_accords(
                 &t.notes,
                 &pulsation.temps,
@@ -553,6 +574,8 @@ fn transcrire_brut(
             sans_effet: 0,
             paroles: Vec::new(),
             source_paroles: None,
+            formes: Vec::new(),
+            accords: 0,
         };
         if let Ok(o) = serde_json::to_vec(&vue) {
             if let Err(e) = std::fs::write(&cache, o) {
@@ -649,11 +672,19 @@ fn transcrire_brut(
     } else {
         "basic-pitch"
     };
+    let mut formes = Vec::new();
+    let mut version_accords = 0;
     let (notes, hauteurs, accordage, mesures) = match instrument.as_str() {
         "guitar" => {
             let accordage = guitare::STANDARD;
             let mut notes = guitare::preparer(brutes, &accordage);
-            guitare::poser(&mut notes, &accordage);
+            match accords_pour_guitare(etat, id) {
+                Some(segments) => {
+                    formes = guitare::poser_selon_accords(&mut notes, &accordage, &segments);
+                    version_accords = VERSION_ACCORDS;
+                }
+                None => guitare::poser(&mut notes, &accordage),
+            }
             let hauteurs = notes.iter().map(|n| n.hauteur).collect();
             let mesures = quantification::quantifier_accords(
                 &notes,
@@ -729,6 +760,8 @@ fn transcrire_brut(
         sans_effet: 0,
         paroles: Vec::new(),
         source_paroles: None,
+        formes,
+        accords: version_accords,
     };
     if let Ok(o) = serde_json::to_vec(&vue) {
         if let Err(e) = std::fs::write(&cache, o) {
@@ -736,6 +769,117 @@ fn transcrire_brut(
                 "transcription : cache non écrit ({}) : {e}",
                 cache.display()
             );
+        }
+    }
+    Ok(vue)
+}
+
+/// Version des accords en cache ([`FICHIER_ACCORDS`]) : la changer les fait
+/// recalculer, et reposer les doigtés de guitare qu'ils guident.
+pub(crate) const VERSION_ACCORDS: u32 = 1;
+/// Le cache des accords d'un morceau, dans le dossier de ses stems.
+const FICHIER_ACCORDS: &str = "accords.json";
+
+/// Les accords d'un morceau, tels que l'interface les consomme : un segment
+/// par accord tenu (sur les temps de la pulsation), et pour chacun la forme
+/// de guitare par défaut (ouverte, ou la plus basse sur le manche).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct VueAccords {
+    version: u32,
+    modele: String,
+    segments: Vec<accords::Segment>,
+    formes: Vec<Option<accords::formes::Forme>>,
+}
+
+/// Les accords du morceau `id` (`transcription::accords`, ChordMini) :
+/// posés au-dessus des partitions de guitare, de basse, de voix et de piano,
+/// et diagrammes de guitare. Calculés sur les stems sans la voix ni la
+/// batterie, une fois (quelques secondes ; 17 Mo de poids téléchargés la
+/// première fois), puis en cache à côté des stems.
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn accords(etat: State<Etat>, id: i64) -> Result<VueAccords, String> {
+    accords_du_morceau(&etat, id)
+}
+
+/// Les segments d'accords pour guider le doigté de la guitare ; `None` si
+/// les accords ne sont pas calculables (poids absents, hors ligne) : le
+/// doigté se pose alors sans eux.
+fn accords_pour_guitare(etat: &State<Etat>, id: i64) -> Option<Vec<accords::Segment>> {
+    accords_du_morceau(etat, id)
+        .map(|v| v.segments)
+        .inspect_err(|e| tracing::warn!("accords : doigté de guitare sans eux ({e})"))
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+fn accords_du_morceau(etat: &State<Etat>, id: i64) -> Result<VueAccords, String> {
+    let chemin = chemin_du_morceau(etat, id)?;
+    let source = PathBuf::from(&chemin);
+    let dossier = dossier_stems(etat, &source);
+    let cache = dossier.join(FICHIER_ACCORDS);
+    if let Some(v) = std::fs::read(&cache)
+        .ok()
+        .and_then(|o| serde_json::from_slice::<VueAccords>(&o).ok())
+        .filter(|v| v.version == VERSION_ACCORDS)
+    {
+        return Ok(v);
+    }
+    // Tout sauf la voix (sa mélodie brouille l'harmonie) et la batterie.
+    let stems: Vec<PathBuf> = stems_du_dossier(&dossier)
+        .into_iter()
+        .filter(|(n, _)| n != "vocals" && n != "drums")
+        .map(|(_, p)| p)
+        .collect();
+    if stems.is_empty() {
+        return Err("pas de stems séparés pour ce morceau".into());
+    }
+    let pulsation = pulsation_de(
+        etat,
+        &source,
+        &dossier.join(rusty_music_editor::pulsation::FICHIER_CACHE),
+        rusty_music_editor::pulsation::Modele::Complet,
+    )?;
+    let debut = std::time::Instant::now();
+    // La moyenne des canaux, comme `librosa.load` sur lequel le réseau a
+    // appris (il est sensible au gain), et la somme des stems.
+    let mut mono: Vec<f32> = Vec::new();
+    for p in &stems {
+        let s = rusty_music_editor::decode::stereo(p).map_err(echec)?;
+        if mono.len() < s.gauche.len() {
+            mono.resize(s.gauche.len(), 0.0);
+        }
+        for (m, (g, d)) in mono.iter_mut().zip(s.gauche.iter().zip(&s.droite)) {
+            *m += 0.5 * (g + d);
+        }
+    }
+    accords::POIDS.telecharger(|_, _| {}).map_err(echec)?;
+    let segments = accords::Reconnaisseur::charger_installe()
+        .and_then(|mut r| r.accords(&mono, rusty_music_editor::SR, &pulsation.temps))
+        .map_err(echec)?;
+    let formes = segments
+        .iter()
+        .map(|s| {
+            s.accord
+                .as_ref()
+                .and_then(|a| accords::formes::formes(a).into_iter().next())
+        })
+        .collect();
+    tracing::info!(
+        ms = debut.elapsed().as_millis() as u64,
+        segments = segments.len(),
+        "accords"
+    );
+    let vue = VueAccords {
+        version: VERSION_ACCORDS,
+        modele: "chordmini-2e1d".into(),
+        segments,
+        formes,
+    };
+    if let Ok(o) = serde_json::to_vec(&vue) {
+        if let Err(e) = std::fs::write(&cache, o) {
+            tracing::warn!("accords : cache non écrit ({}) : {e}", cache.display());
         }
     }
     Ok(vue)
@@ -991,6 +1135,8 @@ mod tests {
             sans_effet: 0,
             paroles: Vec::new(),
             source_paroles: None,
+            formes: Vec::new(),
+            accords: 0,
         }
     }
 

@@ -182,6 +182,97 @@ function decouperDuree(seiziemes) {
   return morceaux;
 }
 
+/// Les accords à poser sur la partition, mesure par mesure (`accords` du
+/// moteur, ChordMini) : `[{ pos, nom, segment }]`, `pos` en doubles croches
+/// depuis le début de la mesure. Un accord qui commence va sur le temps le
+/// plus proche de son début ; en tête de chaque ligne
+/// ([`MESURES_PAR_LIGNE`]), l'accord tenu est rappelé, comme sur une grille
+/// publiée. Un segment sans accord (silence, batterie seule) n'écrit rien.
+function chiffrage(mesures, p, acc) {
+  const segs = acc?.segments ?? [];
+  const parMesure = mesures.map(() => []);
+  if (!segs.length || !mesures.length) return parMesure;
+  const T = p.temps ?? [];
+  const tenu = (t) => segs.find((s) => s.debut_s <= t + 1e-3 && t + 1e-3 < s.fin_s);
+  const poserMarque = (i, pos, s) => {
+    const liste = parMesure[i];
+    const k = liste.findIndex((x) => x.pos === pos);
+    const marque = { pos, nom: s.nom, segment: segs.indexOf(s) };
+    if (k >= 0) liste[k] = marque;
+    else liste.push(marque);
+  };
+  for (const s of segs) {
+    if (!s.nom) continue;
+    let i = -1;
+    for (let k = 0; k < mesures.length && mesures[k].debut_s <= s.debut_s + 1e-3; k++) i = k;
+    if (i < 0) continue;
+    const m = mesures[i];
+    const fin = mesures[i + 1]?.debut_s ?? Infinity;
+    const temps = T.filter((t) => t >= m.debut_s - 1e-3 && t < fin - 1e-3);
+    let b = 0;
+    temps.forEach((t, j) => {
+      if (Math.abs(t - s.debut_s) < Math.abs(temps[b] - s.debut_s)) b = j;
+    });
+    poserMarque(i, Math.min(b, m.temps - 1) * 4, s);
+  }
+  mesures.forEach((m, i) => {
+    if (i % MESURES_PAR_LIGNE === 0 && !parMesure[i].some((x) => x.pos === 0)) {
+      const s = tenu(m.debut_s);
+      if (s?.nom) poserMarque(i, 0, s);
+    }
+    parMesure[i].sort((a, b) => a.pos - b.pos);
+  });
+  return parMesure;
+}
+
+/// Pose le nom d'accord sur un temps alphaTex (`ch`, propriété du temps,
+/// après la durée) ; un temps pointé a déjà ses accolades (`.2{d}`).
+function avecAccord(tex, nom) {
+  const guillemets = String(nom).replace(/["\\]/g, " ");
+  return tex.endsWith("}") ? `${tex.slice(0, -1)} ch "${guillemets}"}` : `${tex}{ch "${guillemets}"}`;
+}
+
+/// Les marques d'accord d'une mesure, posées au fil de ses temps : `poser`
+/// rend le temps alphaTex avec l'accord qui commence pendant lui (le
+/// dernier, s'il y en a deux).
+function marqueur(marques = []) {
+  let k = 0;
+  return (tex, debut, longueur) => {
+    let nom = null;
+    while (k < marques.length && marques[k].pos < debut + longueur) nom = marques[k++].nom;
+    return nom ? avecAccord(tex, nom) : tex;
+  };
+}
+
+/// Les diagrammes des accords de guitare (`\chord`), un par nom : la forme
+/// que le doigté a retenue (`formes` de la transcription, au rang des
+/// segments), sinon la forme par défaut du moteur. Frettes de la corde
+/// aiguë à la grave, `x` étouffée ; au-delà de la 4e case, le diagramme
+/// commence à la position de la main.
+function texDiagrammes(acc, formesTranscrites) {
+  const segs = acc?.segments ?? [];
+  const alignees = formesTranscrites?.length === segs.length ? formesTranscrites : null;
+  const vus = new Map();
+  segs.forEach((s, k) => {
+    const f = alignees?.[k] ?? acc.formes?.[k];
+    if (s.nom && f && !vus.has(s.nom)) vus.set(s.nom, f);
+  });
+  let tex = "";
+  for (const [nom, f] of vus) {
+    const frettes = [...f.frettes].reverse();
+    const appuyees = frettes.filter((x) => x !== null && x > 0);
+    const position = appuyees.length ? Math.min(...appuyees) : 0;
+    const options = [];
+    if (Math.max(0, ...appuyees) > 4) options.push(`firstfret ${position}`);
+    if (f.barre) options.push(`barre ${f.barre}`);
+    tex +=
+      `\\chord ("${String(nom).replace(/["\\]/g, " ")}" ${frettes.map((x) => (x === null ? "x" : x)).join(" ")})` +
+      (options.length ? ` {${options.join(" ")}}` : "") +
+      "\n";
+  }
+  return tex;
+}
+
 /// L'alphaTex d'une basse transcrite : les mesures quantifiées par le moteur
 /// (`crates/transcription`, `quantification::Mesure`) — frettes, silences,
 /// liaisons (`-.corde.durée`) quand une durée se découpe ou franchit une barre.
@@ -191,7 +282,7 @@ function decouperDuree(seiziemes) {
 /// la hauteur des stems — les mêmes frettes à toute transposition ; le
 /// bandeau du coach dit l'accordage à utiliser avec elle (`accordage.js`).
 /// La partition en notes montre de même les notes du morceau.
-function texTablature(mesures, titre, p, accordage, modele) {
+function texTablature(mesures, titre, p, accordage, modele, acc = null) {
   const guillemets = (x) => String(x).replace(/["\\]/g, " ");
   // Pas de silences multimesures : regrouper huit mesures de silence en une
   // casserait la largeur égale des mesures, et le curseur y filerait.
@@ -206,6 +297,7 @@ function texTablature(mesures, titre, p, accordage, modele) {
     (edition.notation === "tabs" ? "" : "\\clef F4\n");
   let precedente = 0;
   const sections = marquesSections(mesures.map((m) => m.debut_s));
+  const chiffre = chiffrage(mesures, p, acc);
   partition.temps = [];
   const corps = mesures.map((m, i) => {
     let t = sections[i] + (m.temps !== precedente ? `\\ts (${m.temps} 4) ` : "");
@@ -216,8 +308,9 @@ function texTablature(mesures, titre, p, accordage, modele) {
     // Chaque temps alphaTex, dans l'ordre : sa note, son début et sa durée.
     const carte = [];
     let curseur = 0;
+    const accorder = marqueur(chiffre[i]);
     const poser = (tex, d, note) => {
-      temps.push(tex);
+      temps.push(accorder(tex, curseur, SEIZIEMES_TEX.get(d)));
       carte.push({ note: note ?? null, debut: curseur, seiziemes: SEIZIEMES_TEX.get(d) });
       curseur += SEIZIEMES_TEX.get(d);
     };
@@ -242,20 +335,31 @@ function texTablature(mesures, titre, p, accordage, modele) {
 /// accords en tablature six cordes, avec la notation au-dessus (clé de sol,
 /// une octave au-dessus du son, comme toute partition de guitare). Corde 0 du
 /// moteur = mi grave = corde 6 de l'alphaTex. Accordage standard.
-function texGuitare(mesures, titre, p, accordage, modele) {
+function texGuitare(mesures, titre, p, accordage, modele, acc = null, formes = null) {
   const guillemets = (x) => String(x).replace(/["\\]/g, " ");
   const cordes = accordage?.length ? [...accordage].reverse() : [64, 59, 55, 50, 45, 40];
-  const portee = edition.notation === "tabs" ? "\\staff {tabs}" : "\\staff {score tabs}";
+  const grille = edition.notation === "grille";
+  const portee = grille ? "\\staff {slash}" : edition.notation === "tabs" ? "\\staff {tabs}" : "\\staff {score tabs}";
   const tete =
-    `\\title "${guillemets(titre)}" \\subtitle "Transcription automatique (${modele === "muscriptor-medium" ? "MuScriptor" : "Basic Pitch"}) — à vérifier à l'oreille"` +
+    `\\title "${guillemets(titre)}" \\subtitle "${grille ? "Grille d'accords (ChordMini), un temps par barre" : `Transcription automatique (${modele === "muscriptor-medium" ? "MuScriptor" : "Basic Pitch"})`} — à vérifier à l'oreille"` +
     ` \\tempo ${tempoDe(p)}\n` +
-    `\\track "Guitare" ${portee} \\tuning (${cordes.map(nomMidi).join(" ")}) \\displaytranspose 12\n`;
+    `\\track "Guitare" ${portee} \\tuning (${cordes.map(nomMidi).join(" ")}) \\displaytranspose 12\n` +
+    texDiagrammes(acc, formes);
+  if (grille) {
+    // Une barre oblique par temps, l'accord au-dessus : le rythme de la
+    // main droite reste à l'oreille.
+    const temps = mesures.map((m) => ({
+      ...m,
+      evenements: Array.from({ length: m.temps }, () => ({ seiziemes: 4, jeu: { hauteur: 40, corde: 0, frette: 0 }, lie: false })),
+    }));
+    return tete + corpsMelodique(temps, p, (jeux, d) => `0.6.${d}`, { acc });
+  }
   return tete + corpsMelodique(mesures, p, (jeux, d, lie) => {
     const places = jeux.filter((j) => j.corde !== null && j.frette !== null);
     if (!places.length) return null;
     const note = (j) => (lie ? `-.${cordes.length - j.corde}` : `${j.frette}.${cordes.length - j.corde}`);
     return places.length === 1 ? `${note(places[0])}.${d}` : `(${places.map(note).join(" ")}).${d}`;
-  });
+  }, { acc });
 }
 
 /// L'alphaTex d'une voix transcrite : une note à la fois, sur une portée en
@@ -263,7 +367,7 @@ function texGuitare(mesures, titre, p, accordage, modele) {
 /// frettes ; une liaison s'y écrit `C4{t}`). `\\displaytranspose 0` : sans
 /// programme, alphaTab prend la piste pour une guitare et l'écrirait une
 /// octave plus haut.
-function texVoix(mesures, titre, p, modele, paroles = [], source = null) {
+function texVoix(mesures, titre, p, modele, paroles = [], source = null, acc = null) {
   const guillemets = (x) => String(x).replace(/["\\]/g, " ");
   // Les syllabes des paroles, par rang de note (`transcription::paroles`).
   const syllabes = new Map(paroles.map((s) => [s.note, s.texte]));
@@ -280,7 +384,7 @@ function texVoix(mesures, titre, p, modele, paroles = [], source = null) {
       .filter(Boolean)
       .join(" ");
     return `${nomMidi(jeux[0].hauteur)}${effets ? `{${effets}}` : ""}.${d}`;
-  });
+  }, { acc });
 }
 
 /// Le corps commun à la guitare, à la voix et au piano : mesures, sections, synchro,
@@ -291,9 +395,10 @@ function texVoix(mesures, titre, p, modele, paroles = [], source = null) {
 /// `cle` : la clé de la portée ; `maitre` faux pour une seconde portée (la
 /// main gauche du piano) : sections, métriques et synchro sont celles des
 /// mesures, déjà posées par la première, et `partition.temps` reste le sien.
-function corpsMelodique(mesures, p, ecrire, { cle = "G2", maitre = true } = {}) {
+function corpsMelodique(mesures, p, ecrire, { cle = "G2", maitre = true, acc = null } = {}) {
   let precedente = 0;
   const sections = maitre ? marquesSections(mesures.map((m) => m.debut_s)) : mesures.map(() => "");
+  const chiffre = chiffrage(mesures, p, maitre ? acc : null);
   const temps0 = partition.temps;
   partition.temps = [];
   const corps = mesures.map((m, i) => {
@@ -304,8 +409,9 @@ function corpsMelodique(mesures, p, ecrire, { cle = "G2", maitre = true } = {}) 
     const temps = [];
     const carte = [];
     let curseur = 0;
+    const accorder = marqueur(chiffre[i]);
     const poser = (tex, d, note) => {
-      temps.push(tex);
+      temps.push(accorder(tex, curseur, SEIZIEMES_TEX.get(d)));
       carte.push({ note: note ?? null, debut: curseur, seiziemes: SEIZIEMES_TEX.get(d) });
       curseur += SEIZIEMES_TEX.get(d);
     };
@@ -329,7 +435,7 @@ function corpsMelodique(mesures, p, ecrire, { cle = "G2", maitre = true } = {}) 
 /// d'une même piste, accolées — main droite en clé de sol, main gauche en clé
 /// de fa —, chacune en une voix d'accords plaqués. `\\tuning piano` : des
 /// hauteurs, pas des frettes ; une liaison s'écrit `C4{t}`.
-function texPiano(mesures, titre, p, modele) {
+function texPiano(mesures, titre, p, modele, acc = null) {
   const guillemets = (x) => String(x).replace(/["\\]/g, " ");
   const tete =
     `\\title "${guillemets(titre)}" \\subtitle "Transcription automatique (${modele === "muscriptor-medium" ? "MuScriptor" : "Basic Pitch"}), mains devinées — à vérifier à l'oreille"` +
@@ -343,7 +449,7 @@ function texPiano(mesures, titre, p, modele) {
   return (
     tete +
     portee +
-    corpsMelodique(mesures?.droite ?? [], p, ecrire) +
+    corpsMelodique(mesures?.droite ?? [], p, ecrire, { acc }) +
     "\n" +
     portee +
     corpsMelodique(mesures?.gauche ?? [], p, ecrire, { cle: "F4", maitre: false })
@@ -358,7 +464,8 @@ function texPiano(mesures, titre, p, modele) {
 /// `memoire-pratique.js`).
 edition.notation = (() => {
   try {
-    return localStorage.getItem("notation-basse") === "tabs" ? "tabs" : "score+tabs";
+    const n = localStorage.getItem("notation-basse");
+    return n === "tabs" || n === "grille" ? n : "score+tabs";
   } catch {
     return "score+tabs";
   }
@@ -520,6 +627,45 @@ function transcription(instrument, lancer = false) {
 /// Les instruments transcrits par MuScriptor (une minute environ).
 function parMuscriptor(instrument) {
   return instrument === "bass" || instrument === "guitar" || instrument === "piano";
+}
+
+/// Les accords du morceau ouvert (`accords` du moteur, ChordMini) : une
+/// fois par morceau, en cache côté moteur — quelques secondes, et 17 Mo de
+/// poids la première fois. Sans eux (hors ligne, pas de stems), les
+/// partitions restent sans accords.
+const accordsMorceaux = new Map();
+function accordsDuMorceau() {
+  const id = edition.source?.id;
+  if (id === undefined) return null;
+  if (!accordsMorceaux.has(id)) {
+    const entree = { pret: null, erreur: null };
+    entree.promesse = invoke("accords", { id })
+      .then((a) => {
+        entree.pret = a;
+      })
+      .catch((e) => {
+        entree.erreur = String(e);
+        console.warn("accords", e);
+      })
+      .finally(() => {
+        if (edition.usage === "pratiquer" && edition.source?.id === id) montrerPartition();
+      });
+    accordsMorceaux.set(id, entree);
+  }
+  return accordsMorceaux.get(id);
+}
+
+/// Les mesures de la pulsation, vides, de la forme de `quantification::Mesure`
+/// : la grille d'accords de la guitare s'y pose sans transcription.
+function mesuresDeLaPulsation(p) {
+  const P = p.premiers_temps ?? [];
+  const T = p.temps ?? [];
+  return P.map((debut, i) => {
+    const fin = P[i + 1] ?? Infinity;
+    let n = T.filter((t) => t >= debut - 1e-3 && t < fin - 1e-3).length;
+    if (i + 1 >= P.length) n = p.metrique ?? 4;
+    return { debut_s: debut, temps: Math.max(1, Math.min(n, 12)), evenements: [] };
+  });
 }
 
 /// Une partition par morceau, instrument, transcripteur — et, pour la basse,
@@ -957,23 +1103,33 @@ async function montrerPartition() {
     // La révision change à chaque correction (E2) : la partie se redessine.
     // V37 : l'accordage en fait partie ; la hauteur des stems, non.
     const accord = instrument === "bass" ? (tr?.pret?.accordage ?? []).join(",") : "";
-    const cle = `${edition.source?.id ?? ""}:${instrument}:${tr?.pret ? `transcrit${tr.revision ?? 0}` : "grille"}:${edition.notation}:${tr?.qualite ? "qualite" : "rapide"}:${basses}:${edition.sections?.length ?? 0}:${accord}`;
+    // Les accords du morceau, au-dessus de toute partie sauf la batterie :
+    // demandés dès qu'une transcription existe, ou que la grille d'accords
+    // de la guitare est choisie (elle n'attend aucune transcription).
+    const grilleAccords = instrument === "guitar" && edition.notation === "grille";
+    const acc = instrument !== "drums" && (tr || grilleAccords) ? accordsDuMorceau() : null;
+    const accords = acc?.pret ? `accords${acc.pret.version}` : "";
+    const cle = `${edition.source?.id ?? ""}:${instrument}:${tr?.pret ? `transcrit${tr.revision ?? 0}` : "grille"}:${edition.notation}:${tr?.qualite ? "qualite" : "rapide"}:${basses}:${edition.sections?.length ?? 0}:${accord}:${accords}`;
     if (partition.source !== cle) {
       partition.source = cle;
       const titre = txt(edition.source?.title, "?");
       partition.temps = null;
       partition.batterie = null;
-      const tex = !tr?.pret
-        ? texGrille(p, titre, instrument)
-        : instrument === "drums"
-          ? texBatterie(tr.pret.mesures, titre, p, tr.pret.coups)
-          : instrument === "guitar"
-            ? texGuitare(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele)
-            : instrument === "vocals"
-              ? texVoix(tr.pret.mesures, titre, p, tr.pret.modele, tr.pret.paroles, tr.pret.source_paroles)
-              : instrument === "piano"
-                ? texPiano(tr.pret.mesures, titre, p, tr.pret.modele)
-                : texTablature(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele);
+      const a = acc?.pret ?? null;
+      const tex =
+        grilleAccords && a
+          ? texGuitare(tr?.pret?.mesures ?? mesuresDeLaPulsation(p), titre, p, null, null, a, tr?.pret?.formes)
+          : !tr?.pret
+            ? texGrille(p, titre, instrument)
+            : instrument === "drums"
+              ? texBatterie(tr.pret.mesures, titre, p, tr.pret.coups)
+              : instrument === "guitar"
+                ? texGuitare(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele, a, tr.pret.formes)
+                : instrument === "vocals"
+                  ? texVoix(tr.pret.mesures, titre, p, tr.pret.modele, tr.pret.paroles, tr.pret.source_paroles, a)
+                  : instrument === "piano"
+                    ? texPiano(tr.pret.mesures, titre, p, tr.pret.modele, a)
+                    : texTablature(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele, a);
       await partition.chargement;
       // Un appel plus récent a pris la main pendant l'attente : c'est lui
       // qui charge.
@@ -1028,6 +1184,7 @@ function chargerPartition(api, tex, cle, transcription = null) {
       imp.initFromString(tex, api.settings);
       const score = imp.readScore();
       silencesInvisibles(score);
+      sansDiagrammeVide(score);
       mesuresEgales(score);
       if (transcription) marquerCorrigees(score, transcription, partition.temps);
       api.renderScore(score);
@@ -1051,6 +1208,16 @@ function mesuresEgales(score) {
     t.defaultSystemsLayout = MESURES_PAR_LIGNE;
     t.systemsLayout = [];
   }
+}
+
+/// Un accord nommé sans être déclaré (`{ch "Am"}` sur la basse, la voix, le
+/// piano) n'a pas de frettes : son nom reste au-dessus de la portée, sans
+/// diagramme vide.
+function sansDiagrammeVide(score) {
+  for (const piste of score.tracks)
+    for (const portee of piste.staves)
+      for (const accord of portee.chords?.values?.() ?? [])
+        if (!accord.strings?.length) accord.showDiagram = false;
 }
 
 /// Les silences des voix secondaires (les pieds, en batterie) restent dans le
@@ -1117,8 +1284,12 @@ function majUsage() {
   for (const b of document.querySelectorAll("#decomptes [data-decompte]")) {
     b.classList.toggle("segment--actif", Number(b.dataset.decompte) === edition.decompte);
   }
+  // La grille d'accords n'est qu'à la guitare ; la basse la lit en
+  // partition + tab.
+  const notation = edition.notation === "grille" && instrument !== "guitar" ? "score+tabs" : edition.notation;
   for (const b of document.querySelectorAll("#notations [data-notation]")) {
-    b.classList.toggle("segment--actif", b.dataset.notation === edition.notation);
+    b.classList.toggle("segment--actif", b.dataset.notation === notation);
+    if (b.dataset.notation === "grille") b.hidden = instrument !== "guitar";
   }
   etabli.classList.toggle("etabli--pratiquer", pratiquer);
   // 24 nov. : en Pratiquer, la hauteur du centre va à la partition — les

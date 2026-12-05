@@ -26,9 +26,13 @@
 //! La batterie : [`batterie`] — ADTOF (Zehren et al.), poids convertis en ONNX,
 //! spectrogramme ([`madmom`]) et choix des pics réécrits d'après madmom.
 //!
+//! Les accords : [`accords`] — ChordMini par ONNX Runtime, sur une CQT de
+//! librosa refaite en Rust ; leurs formes de guitare guident le doigté.
+//!
 //! Les sections : [`sections`] — all-in-one (Kim et Nam) porté en Burn, sur
 //! les quatre stems du démixage.
 
+pub mod accords;
 pub mod basic_pitch;
 pub mod batterie;
 pub mod corrections;

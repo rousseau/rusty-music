@@ -19,6 +19,7 @@
 //! | Beat This! complet | `beat_this.onnx` | téléchargé (83 Mo) |
 //! | all-in-one (sections) | `allinone-harmonix-fold*.safetensors` | embarqués (et téléchargeables) — V25 |
 //! | AERO (« HD ») | `aero-11025-44100.onnx` | téléchargé |
+//! | ChordMini (accords) | `chordmini_chordnet.onnx` | téléchargé au premier usage (17 Mo) |
 //! | MuScriptor | `muscriptor-medium.safetensors` | téléchargé (jeton Hugging Face) |
 //! | Gemma 4 E4B (Lama) | `gemma-4-E4B-it-Q4_0.gguf` | téléchargé |
 //!

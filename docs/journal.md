@@ -7990,3 +7990,32 @@ qu'alphaTab accole. Sections, métriques et synchro sur la première portée
 seulement ; le curseur suit la main droite. Un cinquième bouton « Piano »
 dans « Votre partie » tient encore sur une ligne (test de fumée).
 
+
+## Pratiquer : les accords sur les partitions — 5 déc. 2026
+
+Constat à l'essai de « Do Nothing » (The Smile) : les doigtés de guitare
+ne sont pas ceux du guitariste. Le doigté ne voyait que les notes
+transcrites, souvent incomplètes ; rien ne le poussait vers la forme que
+plaque un guitariste. Plan et détail : `docs/plan-accords.md`.
+
+**Détection.** ChordMini (ChordNet « 2E1D », MIT), par l'export ONNX de
+`musetric/chordmini-onnx`, exécuté par `ort` comme Basic Pitch. La CQT de
+librosa sur laquelle le réseau a appris est refaite en Rust
+(`accords/cqt.rs`) : sous-échantillonnage d'avance, octave par octave une
+TFD de 512 points projetée sur des filtres de Hann normés en L1, creusés à
+1 %, division par deux par un RIF de Kaiser (comme l'hôte de référence de
+l'export, au lieu de soxr). Parité sur un signal d'accords synthétiques :
+écart moyen 1e-4 en log, maximum 0,06 ; 80 ms pour 20 s. Le réseau lui-même
+n'a pas pu tourner ici (poids téléchargés à la source dans l'application) :
+l'essai réel reste à faire.
+
+**Doigtés.** Formes CAGED pour 14 natures, chacune vérifiée note à note par
+un test. Un doigté qui tombe dans une forme de l'accord coûte 2 de moins.
+Exemple du test : si3 et ré4 seuls, sans accord, si à vide et ré en 7e case
+sur sol ; sous un sol majeur, le barré en 3e case.
+
+**Partitions.** Noms d'accords sur les quatre parties sauf la batterie,
+diagrammes pour la guitare, et un bouton « Grille » (barres obliques).
+alphaTab crée seul un accord nommé sans être déclaré : sur la basse, la voix
+et le piano, `sansDiagrammeVide` lui retire son diagramme vide. Un temps
+pointé a déjà ses accolades (`.2{d}`) : le nom s'y ajoute (`.2{d ch "Am"}`).
