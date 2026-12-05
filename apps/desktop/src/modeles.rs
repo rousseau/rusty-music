@@ -141,6 +141,14 @@ fn catalogue() -> Vec<Entree> {
             remarque: None,
         },
         Entree {
+            id: "chordmini",
+            libelle: "ChordMini",
+            usage: "Accords sur les partitions, diagrammes de guitare",
+            fichiers: vec![tr(tr::accords::POIDS)],
+            au_demarrage: false,
+            remarque: None,
+        },
+        Entree {
             id: "all-in-one",
             libelle: "All-in-one",
             usage: "Sections d'un morceau (couplet, refrain…)",

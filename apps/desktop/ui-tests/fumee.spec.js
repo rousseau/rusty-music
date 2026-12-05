@@ -2053,6 +2053,42 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
   if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-voix.png" });
 });
 
+test("Accords : leur nom sur la guitare et la voix, diagrammes à la guitare, grille en barres obliques", async ({ page }) => {
+  await guitareEtVoixTranscrites(page);
+  await pratiquerAlbum(page, 0);
+  await page.click('#instruments [data-instrument="guitar"]');
+  await expect(page.locator("#partition-rendu .at-surface")).toBeVisible();
+  // Les accords de la réponse figée : do, puis la mineur.
+  const accords = () =>
+    page.evaluate(async () => {
+      const { partition } = await import("./js/pratiquer.js");
+      const staff = partition.api?.score?.tracks[0].staves[0];
+      if (!staff) return null;
+      const noms = [];
+      for (const bar of staff.bars) for (const b of bar.voices[0].beats) if (b.chord) noms.push(b.chord.name);
+      return {
+        noms,
+        diagrammes: [...staff.chords.values()].filter((c) => c.showDiagram && c.strings.length === 6).map((c) => c.name),
+        barres: staff.showSlash,
+      };
+    });
+  await expect.poll(accords).toMatchObject({ noms: ["C", "Am"], diagrammes: ["C", "Am"], barres: false });
+  expect(await appels(page, "accords")).not.toHaveLength(0);
+
+  // La grille : une barre oblique par temps, les mêmes accords.
+  await expect(page.locator('#notations [data-notation="grille"]')).toBeVisible();
+  await page.click('#notations [data-notation="grille"]');
+  await expect.poll(accords).toMatchObject({ noms: ["C", "Am"], barres: true });
+
+  // La voix : le nom seul, sans diagramme ; pas de grille hors de la guitare.
+  await page.click('#instruments [data-instrument="vocals"]');
+  await expect.poll(accords).toMatchObject({ noms: ["C", "Am"], diagrammes: [] });
+  await page.click('#instruments [data-instrument="guitar"]');
+  await page.click('#notations [data-notation="score+tabs"]');
+  await page.click('#instruments [data-instrument="bass"]').catch(() => {});
+  await expect(page.locator('#notations [data-notation="grille"]')).toBeHidden();
+});
+
 test("Partition de piano : deux portées accolées, main droite en clé de sol, main gauche en clé de fa", async ({ page }) => {
   await guitareEtVoixTranscrites(page);
   await pratiquerAlbum(page, 0);

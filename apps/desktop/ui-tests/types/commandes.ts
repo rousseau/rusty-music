@@ -953,6 +953,14 @@ export const commands = {
 	 */
 	transcrire: (id: number, instrument: string, qualite: boolean | null, basses: Basses_Deserialize | null) => __TAURI_INVOKE<VueTranscription_Serialize>("transcrire", { id, instrument, qualite, basses }),
 	/**
+	 *  Les accords du morceau `id` (`transcription::accords`, ChordMini) :
+	 *  posés au-dessus des partitions de guitare, de basse, de voix et de piano,
+	 *  et diagrammes de guitare. Calculés sur les stems sans la voix ni la
+	 *  batterie, une fois (quelques secondes ; 17 Mo de poids téléchargés la
+	 *  première fois), puis en cache à côté des stems.
+	 */
+	accords: (id: number) => __TAURI_INVOKE<VueAccords_Serialize>("accords", { id }),
+	/**
 	 *  Corrige une note de la basse transcrite du morceau `id` (E2) : corde
 	 *  imposée, octave, note supprimée, ajoutée, ou rétablie telle que transcrite.
 	 *  Gardée dans la mémoire de Pratiquer ; rend la transcription corrigée.
@@ -1607,6 +1615,15 @@ export type Accord = {
 	cents_corde: number | null,
 	/**  Probabilité de voisement de pYIN. */
 	confiance: number | null,
+};
+
+/**
+ *  Un accord : fondamentale (classe de hauteur, 0 = do) et nature. Côté
+ *  TypeScript « AccordChiffre » : `Accord` y est déjà celui de l'accordeur.
+ */
+export type AccordChiffre = {
+	fondamentale: number,
+	nature: Nature,
 };
 
 /**
@@ -3501,6 +3518,32 @@ export type FiltresPlaylist_Serialize = {
 	ecoute: NiveauEcoute | null,
 };
 
+/**
+ *  Une forme d'accord : la frette de chaque corde, de la grave (mi2) à
+ *  l'aiguë (mi4) ; `None` : corde étouffée.
+ */
+export type Forme = Forme_Serialize | Forme_Deserialize;
+
+/**
+ *  Une forme d'accord : la frette de chaque corde, de la grave (mi2) à
+ *  l'aiguë (mi4) ; `None` : corde étouffée.
+ */
+export type Forme_Deserialize = {
+	frettes: [(number | null), (number | null), (number | null), (number | null), (number | null), (number | null)],
+	/**  Frette du barré, s'il y en a un. */
+	barre?: number | null,
+};
+
+/**
+ *  Une forme d'accord : la frette de chaque corde, de la grave (mi2) à
+ *  l'aiguë (mi4) ; `None` : corde étouffée.
+ */
+export type Forme_Serialize = {
+	frettes: [(number | null), (number | null), (number | null), (number | null), (number | null), (number | null)],
+	/**  Frette du barré, s'il y en a un. */
+	barre: number | null,
+};
+
 /**  Un coup reçu de la batterie. */
 export type Frappe = Frappe_Serialize | Frappe_Deserialize;
 
@@ -4272,6 +4315,12 @@ export type Motif =
 "derriere" | 
 /**  Le disque pose la pièce hors de la grille, le jeu non (ou l'inverse). */
 "grille" | "swing" | "velocite" | "accents";
+
+/**
+ *  La nature d'un accord, dans l'ordre du vocabulaire de ChordMini
+ *  (`idx2voca_chord`).
+ */
+export type Nature = "min" | "maj" | "dim" | "aug" | "min6" | "maj6" | "min7" | "minmaj7" | "maj7" | "sept" | "dim7" | "hdim7" | "sus2" | "sus4";
 
 /**
  *  Ce que la playlist demande de l'historique d'écoute (table `ecoute`, voir
@@ -5434,6 +5483,36 @@ export type Section = {
 	etiquette: string,
 };
 
+/**
+ *  Un accord tenu de `debut_s` à `fin_s` ; `accord` vide : sans accord
+ *  (silence, batterie seule) ou inconnu du vocabulaire.
+ */
+export type Segment = Segment_Serialize | Segment_Deserialize;
+
+/**
+ *  Un accord tenu de `debut_s` à `fin_s` ; `accord` vide : sans accord
+ *  (silence, batterie seule) ou inconnu du vocabulaire.
+ */
+export type Segment_Deserialize = {
+	debut_s: number | null,
+	fin_s: number | null,
+	accord?: AccordChiffre | null,
+	/**  Le nom à afficher (« Am7 ») ; vide sans accord. */
+	nom: string,
+};
+
+/**
+ *  Un accord tenu de `debut_s` à `fin_s` ; `accord` vide : sans accord
+ *  (silence, batterie seule) ou inconnu du vocabulaire.
+ */
+export type Segment_Serialize = {
+	debut_s: number | null,
+	fin_s: number | null,
+	accord: AccordChiffre | null,
+	/**  Le nom à afficher (« Am7 ») ; vide sans accord. */
+	nom: string,
+};
+
 /**  Une sortie récente, telle qu'elle paraît dans le fil du mode Découvrir. */
 export type SortieFil = SortieFil_Serialize | SortieFil_Deserialize;
 
@@ -5821,6 +5900,37 @@ export type VueAccordeur_Serialize = {
 	/**  Le canal écouté, compté depuis 0. */
 	canal: number,
 	erreur: string | null,
+};
+
+/**
+ *  Les accords d'un morceau, tels que l'interface les consomme : un segment
+ *  par accord tenu (sur les temps de la pulsation), et pour chacun la forme
+ *  de guitare par défaut (ouverte, ou la plus basse sur le manche).
+ */
+export type VueAccords = VueAccords_Serialize | VueAccords_Deserialize;
+
+/**
+ *  Les accords d'un morceau, tels que l'interface les consomme : un segment
+ *  par accord tenu (sur les temps de la pulsation), et pour chacun la forme
+ *  de guitare par défaut (ouverte, ou la plus basse sur le manche).
+ */
+export type VueAccords_Deserialize = {
+	version: number,
+	modele: string,
+	segments: Segment_Deserialize[],
+	formes: (Forme_Deserialize | null)[],
+};
+
+/**
+ *  Les accords d'un morceau, tels que l'interface les consomme : un segment
+ *  par accord tenu (sur les temps de la pulsation), et pour chacun la forme
+ *  de guitare par défaut (ouverte, ou la plus basse sur le manche).
+ */
+export type VueAccords_Serialize = {
+	version: number,
+	modele: string,
+	segments: Segment_Serialize[],
+	formes: (Forme_Serialize | null)[],
 };
 
 /**  Ce que l'armement a trouvé : combien de notes le stem confirme. */
@@ -6227,6 +6337,17 @@ export type VueTranscription_Deserialize = {
 	paroles?: Syllabe[],
 	/**  D'où viennent ces paroles : « lrc », « tags », « lrclib ». */
 	source_paroles?: string | null,
+	/**
+	 *  Guitare : la forme d'accord retenue par le doigté pour chaque segment
+	 *  des accords du morceau ([`VueAccords`]), au même rang — le diagramme
+	 *  à montrer ; vide si les accords n'ont pas guidé le doigté.
+	 */
+	formes?: (Forme_Deserialize | null)[],
+	/**
+	 *  Version des accords qui ont guidé le doigté ([`VERSION_ACCORDS`]) ;
+	 *  0 : aucun.
+	 */
+	accords?: number,
 };
 
 /**
@@ -6280,5 +6401,16 @@ export type VueTranscription_Serialize = {
 	paroles?: Syllabe[],
 	/**  D'où viennent ces paroles : « lrc », « tags », « lrclib ». */
 	source_paroles?: string,
+	/**
+	 *  Guitare : la forme d'accord retenue par le doigté pour chaque segment
+	 *  des accords du morceau ([`VueAccords`]), au même rang — le diagramme
+	 *  à montrer ; vide si les accords n'ont pas guidé le doigté.
+	 */
+	formes: (Forme_Serialize | null)[],
+	/**
+	 *  Version des accords qui ont guidé le doigté ([`VERSION_ACCORDS`]) ;
+	 *  0 : aucun.
+	 */
+	accords: number,
 };
 

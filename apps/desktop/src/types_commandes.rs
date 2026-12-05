@@ -170,6 +170,7 @@ fn exporter_les_types_des_commandes() {
             subdiviser_famille,
             // V49 : la transcription de Pratiquer.
             transcrire,
+            pratiquer::accords,
             corriger_transcription,
             pratique_accordage,
             // V47 : l'établi, Pratiquer et Créer.

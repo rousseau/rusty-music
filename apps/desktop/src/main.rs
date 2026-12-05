@@ -1131,6 +1131,7 @@ fn main() {
             pratique_preparation,
             pulsation,
             transcrire,
+            pratiquer::accords,
             corriger_transcription,
             pratique_accordage,
             exporter_partie,
