@@ -1141,6 +1141,7 @@ fn main() {
             muscriptor_jeton_present,
             telecharger_muscriptor,
             transcriptions_en_cache,
+            ensemble_du_morceau,
             stems_state,
             stem_spectre,
             chercher_greffon,

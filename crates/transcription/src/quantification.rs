@@ -58,7 +58,7 @@ pub struct Mesure {
 
 /// Indice fractionnaire de temps à l'instant `t`, par interpolation linéaire
 /// entre les temps détectés (et prolongement aux bords).
-fn indice(temps: &[f32], t: f32) -> f32 {
+pub(crate) fn indice(temps: &[f32], t: f32) -> f32 {
     let n = temps.len();
     let i = temps.partition_point(|&x| x <= t);
     let k = i.saturating_sub(1).min(n - 2);

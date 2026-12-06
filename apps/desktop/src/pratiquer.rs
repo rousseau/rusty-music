@@ -294,6 +294,81 @@ pub(crate) fn transcriptions_en_cache(etat: State<Etat>, id: i64) -> Result<Vec<
     .collect())
 }
 
+/// Ce que les partitions d'un morceau disent ensemble (6 déc.,
+/// `transcription::ensemble`) : la tonalité commune, armure de toutes les
+/// partitions, et les accords, écrits au-dessus des portées.
+#[derive(serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct VueEnsemble {
+    tonalite: rusty_music_transcription::ensemble::Tonalite,
+    accords: Vec<rusty_music_transcription::ensemble::AccordMorceau>,
+    /// Les parties qui y ont contribué (« bass », « guitar »…).
+    parties: Vec<String>,
+}
+
+/// La tonalité et les accords d'un morceau, d'après ses partitions déjà
+/// calculées (rien n'est transcrit ici) ; `None` sans partition à hauteurs.
+/// Quelques millisecondes : recalculé à chaque partition nouvelle.
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn ensemble_du_morceau(
+    etat: State<Etat>,
+    id: i64,
+) -> Result<Option<VueEnsemble>, String> {
+    use rusty_music_transcription::ensemble::{accords, tonalite, Partie, Role};
+    let chemin = chemin_du_morceau(&etat, id)?;
+    let source = PathBuf::from(&chemin);
+    let dossier = dossier_stems(&etat, &source);
+    let lire = |cle: &str| {
+        std::fs::read(dossier.join(format!("transcription-{cle}.json")))
+            .ok()
+            .and_then(|o| serde_json::from_slice::<VueTranscription>(&o).ok())
+            .filter(a_jour)
+    };
+    // MuScriptor d'abord (celui que l'interface demande), Basic Pitch sinon.
+    let mut vues: Vec<(String, Role, VueTranscription)> = Vec::new();
+    for (instrument, role) in [
+        ("bass", Role::Basse),
+        ("guitar", Role::Harmonie),
+        ("piano", Role::Harmonie),
+        ("vocals", Role::Melodie),
+    ] {
+        if let Some(v) = lire(&format!("{instrument}-muscriptor")).or_else(|| lire(instrument)) {
+            vues.push((instrument.to_string(), role, v));
+        }
+    }
+    if vues.is_empty() {
+        return Ok(None);
+    }
+    let parties: Vec<Partie> = vues
+        .iter()
+        .map(|(_, role, v)| Partie {
+            notes: &v.notes,
+            role: *role,
+        })
+        .collect();
+    let Some(t) = tonalite(&parties) else {
+        return Ok(None);
+    };
+    let pulsation = pulsation_de(
+        &etat,
+        &source,
+        &dossier.join(rusty_music_editor::pulsation::FICHIER_CACHE),
+        rusty_music_editor::pulsation::Modele::Complet,
+    )?;
+    let a = accords(
+        &parties,
+        &pulsation.temps,
+        &pulsation.premiers_temps,
+        t.armure,
+    );
+    Ok(Some(VueEnsemble {
+        tonalite: t,
+        accords: a,
+        parties: vues.into_iter().map(|(i, _, _)| i).collect(),
+    }))
+}
+
 /// Vrai si les poids de MuScriptor sont sur la machine (dossier des modèles
 /// ou cache Hugging Face) : l'utilisateur doit les télécharger lui-même,
 /// après avoir accepté leurs conditions d'usage sur Hugging Face.

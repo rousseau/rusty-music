@@ -8032,3 +8032,60 @@ tels quels, et la mémoire d'écoute suit le même journal.
   MacBook (page d'accueil calculée à la demande) : 8 rangées, 1 playlist.
   L'iPhone en montre Playlists, Derniers ajouts, Au hasard et quatre autres
   rangées au plus ; « Funk Luciole » s'y joue depuis le Mac.
+
+## Pratiquer : l'armure et les accords tirés de toutes les partitions — 6 déc. 2026
+
+Lues ensemble, les partitions d'un morceau se contredisent là où elles se
+trompent. Sur deux morceaux de rock transcrits en entier (cinq parties) :
+25 à 38 % des notes de la voix hors de la gamme, 22 à 36 % à un demi-ton
+de l'accord en cours (pYIN qui hésite entre deux demi-tons) ; 13 à 44 % des
+notes de basse hors de l'harmonie de la guitare et du piano ; 72 notes
+identiques entre guitare et piano (fuite d'un stem dans l'autre) ; la
+batterie 17 à 22 ms en avance sur la grille, basse et guitare 8 ms en
+retard.
+
+Premier usage de cet ensemble (`crates/transcription/src/ensemble.rs`) :
+- **tonalité** : profils de Krumhansl–Kessler sur l'histogramme des classes
+  de hauteur de toutes les parties, pondéré par la durée ; l'armure de la
+  majeure (ou de la relative majeure) va sur toutes les partitions, et les
+  notes s'écrivent dans ses altérations (ré♯ en mi majeur, mi♭ en do
+  mineur) ;
+- **accords** à chaque temps de la pulsation : chroma pondéré (harmonie 1,
+  basse 0,6, mélodie 0,25), la basse vote pour la fondamentale, gabarits
+  maj, m, 7, m7, 5, sus4, dim et « pas d'accord », lissage de Viterbi ;
+  écrits au-dessus de la portée principale (`{ch "C#m"}` d'alphaTex, la
+  note coupée et liée là où l'accord change).
+
+L'interface y gagne un seul bouton, « Calculer les partitions », pour tous
+les instruments détectés (batterie et voix sans attendre les conditions de
+MuScriptor).
+
+**Banc contre Isophonics** (`experiments/ensemble/`, 30 morceaux de la
+bibliothèque : 27 Beatles, 3 Queen ; démixage SW, pulsation et
+transcription de l'application ; `mir_eval`, décalage cherché à ±3 s) :
+
+| | tonalité | root | majmin | thirds |
+|---|---|---|---|---|
+| sans pénalités, 30 morceaux | 0,687 | 0,748 | 0,443 | 0,679 |
+| pénalités, 10 morceaux de réglage | 0,520 | 0,830 | 0,815 | 0,813 |
+| pénalités, 20 morceaux non vus | 0,770 | 0,729 | 0,695 | 0,696 |
+| pénalités, 30 morceaux | 0,687 | 0,763 | 0,735 | 0,735 |
+
+- Les accords de quinte (« A5 ») et sus4 gagnaient trop souvent : faux en
+  `majmin`. Une pénalité par qualité (5 : 0,15 ; sus4 : 0,12 ; dim : 0,05 ;
+  7 et m7 : 0,04), réglée sur 10 morceaux, tient sur les 20 autres (majmin
+  0,416 → 0,695). Les autres réglages (poids, bonus de basse, coût de
+  changement, seuil du silence) sont plats.
+- Tonalité : Krumhansl–Kessler reste le meilleur (Temperley 0,607, Albrecht
+  0,610) ; poids par partie, tonalité tirée des accords ou bonus du dernier
+  accord n'aident pas. Les erreurs sont surtout quinte, relative ou
+  homonyme sur les morceaux du medley d'*Abbey Road*, plus une
+  incohérence d'Isophonics (« Across the Universe » : keylab en ré, ses
+  propres accords en ré♭).
+- « Another One Bites the Dust » (root 0,18, fa mineur pour mi mineur) :
+  notre fichier est sans doute une autre version, accordée un demi-ton
+  plus haut.
+
+Pistes ouvertes, non faites : recaler la voix d'un demi-ton sur l'accord,
+une grille de temps commune, retirer la fuite guitare/piano, signaler les
+notes suspectes.

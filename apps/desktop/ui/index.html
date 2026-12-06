@@ -291,11 +291,16 @@
       </div>
 
       <!-- Modes Pratiquer et Créer : les partitions du morceau, une ligne par instrument
-           séparé — état (à calculer, en cours, prête) et le geste qui va
-           avec. Rien ne se calcule sans « Calculer » (demande du 24 oct. :
-           la partition apparaissait sans qu'on sache d'où). -->
+           séparé — état (à calculer, en attente, en cours, prête) et
+           « Afficher ». Rien ne se calcule sans « Calculer » (demande du
+           24 oct. : la partition apparaissait sans qu'on sache d'où) ; un
+           seul bouton calcule tous les instruments détectés (6 déc. : pas de
+           choix instrument par instrument, et l'analyse conjointe, armure et
+           accords, veut toutes les parties). -->
       <div class="bloc" id="bloc-partitions" hidden>
         <p class="rail__titre">Partitions</p>
+        <button class="bouton bouton--mince" id="partitions-calculer" hidden
+                style="margin-bottom:8px">Calculer les partitions</button>
         <div class="partition-ligne" data-partition="bass">
           <span class="partition-ligne__nom">Basse</span>
           <span class="partition-ligne__etat"></span>

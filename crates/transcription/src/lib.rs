@@ -32,6 +32,7 @@
 pub mod basic_pitch;
 pub mod batterie;
 pub mod corrections;
+pub mod ensemble;
 pub mod guitare;
 pub mod madmom;
 pub mod monophonie;

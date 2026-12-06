@@ -674,6 +674,8 @@ const fixtures = {
   pulsation: { temps: [0.5, 1.0, 1.5, 2.0], premiers_temps: [0.5], bpm: 120, metrique: 4 },
   tempo_cible: { bpm: 120, nettete: 3 },
   transcriptions_en_cache: [],
+  // 6 déc. : sans partition à hauteurs, ni tonalité ni accords.
+  ensemble_du_morceau: null,
   // La mémoire de Pratiquer (E1) : une base par chemin, dans l'état partagé.
   pratique_accordage: null,
   pratique_memoire: (a, e) => (e.pratique ?? {})[a.path] ?? null,

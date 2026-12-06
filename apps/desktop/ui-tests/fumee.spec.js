@@ -811,7 +811,10 @@ test("V6 : en Pratiquer, chaque ligne des Partitions tient sur une ligne à 1 40
   // Basse, batterie, voix (pas de guitare : démixage à quatre stems).
   const lignes = page.locator("#bloc-partitions .partition-ligne:visible");
   await expect(lignes).toHaveCount(3);
-  await expect(lignes.first().locator(".partition-ligne__action")).toHaveText("Calculer");
+  // 6 déc. : un seul bouton calcule tout ; les lignes disent l'état.
+  await expect(page.locator("#partitions-calculer")).toHaveText("Calculer les partitions");
+  await expect(lignes.first().locator(".partition-ligne__etat")).toHaveText("à calculer");
+  await expect(lignes.first().locator(".partition-ligne__action")).toBeHidden();
   // Une ligne : nom, état et bouton sur la même rangée, aucun ne passe à la ligne.
   const hauteurs = await lignes.evaluateAll((els) => els.map((l) => {
     const r = l.getBoundingClientRect().height;
@@ -1999,7 +2002,7 @@ test("E2 : corriger une note de la partition, en ajouter une, exporter la partie
   await expect(barre).toBeHidden();
 });
 
-test("Partitions de guitare et de voix : accords en tablature six cordes, voix en clé de sol avec ses paroles", async ({ page }) => {
+test("Partitions de guitare et de voix : accords en tablature six cordes, voix en clé de sol avec ses paroles, armure et accords de l'ensemble", async ({ page }) => {
   await guitareEtVoixTranscrites(page);
   await pratiquerAlbum(page, 0);
   // Le bloc Partitions a une ligne par stem transcriptible, prête d'emblée.
@@ -2028,9 +2031,13 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
         transposition: staff.displayTranspositionPitch,
         accord: beats[0].notes.map((n) => `${n.fret}.${n.string}`).sort(),
         seule: beats[1].notes.map((n) => n.realValue),
+        armure: staff.bars[0].keySignature,
+        accords: beats.map((b) => b.chord?.name ?? ""),
       };
     });
-  await expect.poll(guitare).toMatchObject({ nom: "Guitare", cordes: 6, transposition: -12, seule: [48] });
+  // 6 déc. : l'armure et les accords de l'ensemble du morceau.
+  await expect.poll(guitare).toMatchObject({ nom: "Guitare", cordes: 6, transposition: -12, seule: [48], armure: 4 });
+  expect((await guitare()).accords).toEqual(["E", "C#m", ""]);
   // Mi majeur ouvert, frette.corde ; alphaTab compte ses cordes depuis la
   // grave (1 = mi grave), à l'inverse de l'alphaTex.
   expect((await guitare()).accord).toEqual(["0.1", "1.4", "2.2", "2.3"]);
@@ -2050,6 +2057,8 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
         notes: beats.map((b) => b.notes.map((n) => `${n.realValue}${n.isDead ? "x" : ""}${n.isTieDestination ? "~" : ""}`).join("") || "r"),
         paroles: beats.map((b) => b.lyrics?.join("") ?? ""),
         sousTitre: partition.api.score.subTitle,
+        armure: staff.bars[0].keySignature,
+        accords: beats.map((b) => b.chord?.name ?? ""),
       };
     });
   await expect.poll(voix).toMatchObject({ nom: "Voix", tablature: false });
@@ -2059,6 +2068,8 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
   expect(v.notes).toEqual(["64", "64~", "67", "67x"]);
   // Les paroles sous leurs notes, et leur source dans le sous-titre.
   expect(v.paroles).toEqual(["Back", "", "in", ""]);
+  expect(v.armure).toBe(4);
+  expect(v.accords).toEqual(["E", "", "C#m", ""]);
   expect(v.sousTitre).toContain("(pYIN), paroles : LRCLIB, × : chanté crié");
   // La voix ne passe pas par MuScriptor.
   expect(await appels(page, "transcrire")).toContainEqual(expect.objectContaining({ instrument: "vocals", qualite: false }));
@@ -2257,12 +2268,12 @@ test("E4 : jouer la batterie transcrite sur sa batterie MIDI, chaque note jugée
   // pour la batterie.
   await expect(page.locator("#coach-accordeur")).toBeVisible();
   const transcrire = page.locator("#coach-transcrire");
-  await expect(transcrire).toHaveText("transcrire la basse pour jouer avec");
+  await expect(transcrire).toHaveText("calculer les partitions pour jouer avec");
   await transcrire.click();
   await expect(page.locator("#muscriptor-conditions")).toBeVisible();
 });
 
-test("V34 : la batterie sans partition, la barre du coach offre de la transcrire", async ({ page }) => {
+test("V34 : la batterie sans partition, la barre du coach offre de calculer les partitions", async ({ page }) => {
   await batterieTranscrite(page);
   // Les mesures sont là, la partition pas encore calculée.
   await page.evaluate(() => {
@@ -2276,9 +2287,12 @@ test("V34 : la batterie sans partition, la barre du coach offre de la transcrire
   await expect(page.locator("#coach-basculer")).toBeHidden();
   await expect(page.locator("#coach-calibrer")).toBeHidden();
   const transcrire = page.locator("#coach-transcrire");
-  await expect(transcrire).toHaveText("transcrire la batterie pour jouer avec");
+  await expect(transcrire).toHaveText("calculer les partitions pour jouer avec");
   await transcrire.click();
-  await expect.poll(() => appels(page, "transcrire").then((a) => a.at(-1)?.instrument)).toBe("drums");
+  // 6 déc. : toutes les partitions ; la batterie et la voix sans attendre
+  // MuScriptor, dont les conditions s'affichent pour la basse.
+  await expect.poll(() => appels(page, "transcrire").then((a) => a.map((x) => x.instrument))).toEqual(["drums", "vocals"]);
+  await expect(page.locator("#muscriptor-conditions")).toBeVisible();
   // Rien n'écoute avant que la partition soit là.
   expect(await appels(page, "coach_ecouter")).toEqual([]);
 });

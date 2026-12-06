@@ -124,7 +124,8 @@ migration (`db::schema::migrations`, `PRAGMA user_version`). Pièges : README.
 - **Pratiquer, Créer** : `docs/ui-spec-editeur.md` (l'établi, décision 13), `docs/plan-editer-pratique-creation.md`
   et `docs/recherche-editer-pratique-creation.md`, `docs/module3-demixage.md`,
   `docs/module3-roformer.md` ; coach de pratique (jeu comparé à la
-  référence) : `docs/recherche-coach-pratique.md`.
+  référence) : `docs/recherche-coach-pratique.md` ; armure et accords tirés
+  de toutes les partitions (`ensemble.rs`) : banc `experiments/ensemble/`.
 - **enrichissement** : `docs/data-sources.md`, `docs/enrichissement-lecteur.md`,
   `docs/popularite.md` ; croiser tags, sources en ligne et empreintes :
   `docs/recherche-enrichissement-croise.md`.

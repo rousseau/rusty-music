@@ -1153,6 +1153,12 @@ export const commands = {
 	 */
 	transcriptions_en_cache: (id: number) => __TAURI_INVOKE<string[]>("transcriptions_en_cache", { id }),
 	/**
+	 *  La tonalité et les accords d'un morceau, d'après ses partitions déjà
+	 *  calculées (rien n'est transcrit ici) ; `None` sans partition à hauteurs.
+	 *  Quelques millisecondes : recalculé à chaque partition nouvelle.
+	 */
+	ensemble_du_morceau: (id: number) => __TAURI_INVOKE<VueEnsemble | null>("ensemble_du_morceau", { id }),
+	/**
 	 *  Vrai si les poids de MuScriptor sont sur la machine (dossier des modèles
 	 *  ou cache Hugging Face) : l'utilisateur doit les télécharger lui-même,
 	 *  après avoir accepté leurs conditions d'usage sur Hugging Face.
@@ -1607,6 +1613,22 @@ export type Accord = {
 	cents_corde: number | null,
 	/**  Probabilité de voisement de pYIN. */
 	confiance: number | null,
+};
+
+/**  Un accord du morceau, de son temps de départ au suivant. */
+export type AccordMorceau = {
+	debut_s: number | null,
+	fin_s: number | null,
+	/**  Classe de hauteur de la fondamentale. */
+	fondamentale: number,
+	/**  Le nom, épelé selon l'armure (« C#m », « Eb7 », « A5 »). */
+	nom: string,
+	/**
+	 *  La mesure où il commence (rang dans les premiers temps) et la double
+	 *  croche dans la mesure.
+	 */
+	mesure: number,
+	seizieme: number,
 };
 
 /**
@@ -5586,6 +5608,17 @@ export type TempoCible_Serialize = {
 	nettete: number | null,
 };
 
+/**  La tonalité commune. */
+export type Tonalite = {
+	/**  Classe de hauteur de la tonique (0 = do). */
+	tonique: number,
+	mineur: boolean,
+	/**  L'armure : dièses (> 0) ou bémols (< 0), de −6 à 6. */
+	armure: number,
+	/**  Corrélation au profil retenu : moins de 0,6, peu sûre. */
+	confiance: number | null,
+};
+
 /**
  *  Résumé d'un morceau tel que servi à l'interface.
  * 
@@ -5924,6 +5957,18 @@ export type VueEcoute_Serialize = {
 	profil: Profil_Serialize,
 	/**  La latence calibrée de ce périphérique, si elle l'a été. */
 	latence_ms: number | null,
+};
+
+/**
+ *  Ce que les partitions d'un morceau disent ensemble (6 déc.,
+ *  `transcription::ensemble`) : la tonalité commune, armure de toutes les
+ *  partitions, et les accords, écrits au-dessus des portées.
+ */
+export type VueEnsemble = {
+	tonalite: Tonalite,
+	accords: AccordMorceau[],
+	/**  Les parties qui y ont contribué (« bass », « guitar »…). */
+	parties: string[],
 };
 
 /**  Ce que l'interface sonde de la préparation. */
