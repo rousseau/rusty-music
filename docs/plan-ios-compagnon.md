@@ -623,6 +623,120 @@ l'écoute tant que l'app est ouverte dès qu'un iPhone est appairé.
   lancement ; le nom `.local` sur le Wi-Fi de la maison ; Tailscale hors de
   la maison ; les deux sens, app au premier plan puis revenue d'arrière-plan.
 
+## Bibliothèque distante · **L** — **à faire** (plan du 6 déc. 2026)
+
+**L'idée** : depuis l'iPhone, parcourir et écouter **toute** la bibliothèque
+d'un ordinateur qui fait tourner rusty_music : ce Mac, ou l'iMac, passé
+**sous Linux** (sa propre bibliothèque, rusty_music installé), pas seulement
+la valise. « Mac » ci-dessous veut dire l'ordinateur qui sert. La valise reste ce
+qu'on emporte sans réseau ; la bibliothèque distante est ce qu'on atteint
+quand le Mac répond, à la maison ou par Tailscale.
+
+**Constaté dans le code.** L'essentiel du canal existe (étape 4B) :
+- serveur HTTP `tiny_http` du bureau (`apps/desktop/src/wifi.rs`), jeton,
+  routes passage, valise, fichier, journal ; client `ureq` côté iPhone
+  (`rusty_music_valise::appairage::Client`), donc hors de l'ATS d'iOS : le
+  HTTP en clair vers une adresse Tailscale passe ;
+- adresses déjà essayées dans l'ordre : nom `.local`, route par défaut,
+  Tailscale ;
+- `valise::preparer` écrit une base réduite et des pochettes (600 px) pour
+  une sélection d'albums, sans recopier l'audio ;
+- le serveur ne sert que les fichiers **d'une valise** (`fichier_valise`) ;
+  il vit dans l'app de bureau et ne tourne que fenêtre ouverte ;
+- un seul Mac appairé (`appairage.json`), appairage déposé **au câble** par
+  `devicectl` : il faut Xcode, donc macOS — **impossible depuis l'iMac sous
+  Linux** ;
+- nom et adresses de l'appairage lus par `scutil` (`nom_du_mac`,
+  `adresses` dans `wifi.rs`) : propre à macOS ; la recherche des adresses
+  par socket UDP, elle, marche partout ;
+- le lecteur décode toute la piste avant de jouer (V8, `suite.md`) : un
+  flux progressif n'apporterait rien tant que cela ne change pas.
+
+### Ce qu'il faut faire
+
+**1. Le catalogue · M.** Le Mac prépare une base réduite de toute la
+bibliothèque, sans audio : `valise::preparer` sur une sélection « tout »,
+avec des **vignettes** (200 px au lieu de 600 : 2 000 albums × 80 Ko
+feraient 160 Mo ; à 200 px, une quinzaine). Servie par
+`GET /catalogue`, avec une version (horodatage de la dernière
+`bibliotheque-modifiee`) : l'iPhone ne la retélécharge que si elle a changé.
+Préparée à la demande, gardée dans les données de l'app jusqu'au prochain
+changement. Une première version recopie tout le catalogue ; la différence
+(albums ajoutés, retirés) seulement si la taille ou la durée le demandent.
+
+**2. Les écrans · M.** Sur l'iPhone, une entrée « Bibliothèque de <Mac> »
+au-dessus des valises, montrée seulement quand le Mac répond (sinon grisée,
+avec la date du dernier catalogue : on peut parcourir, pas jouer). Mêmes
+écrans qu'une valise (albums, album, lecteur, file), plus une **recherche**
+(artiste, album, titre), indispensable au-delà de quelques centaines
+d'albums. Pas de carte, pas de Lama : le calcul reste au Mac.
+
+**3. La lecture par cache · M.** Toucher un morceau le télécharge **en
+entier** dans `Caches/distant/` (fichier provisoire puis renommage, comme la
+valise), puis le joue ; le suivant de la file part dès que le premier sonne.
+Route `POST /fichier` élargie : tout chemin **sous une racine de la
+bibliothèque** (contrôle `chemin_sur` + appartenance à `roots`), plus
+seulement ceux d'une valise. Cache borné (5 Go par défaut, réglable), les
+plus anciennement joués partent d'abord ; marqué `isExcludedFromBackup`.
+Un geste « Garder » met l'album dans la prochaine valise (règle « gardés »
+du mode Valise, qui existe). Les écoutes suivent le journal existant
+(étape 6), versé au Mac qui possède le morceau.
+
+Ordres de grandeur à mesurer : MP3 de 8 Mo en Wi-Fi local, sous la seconde ;
+par Tailscale en 4G (≈ 20 Mb/s), 3 à 4 s avant le premier son. Si c'est trop,
+la piste suivante préchargée masque l'attente dès le deuxième morceau ; la
+lecture progressive (V15) redeviendrait alors utile.
+
+**4. Plusieurs Mac · S.** `appairage.json` devient une liste d'appairages
+(un par Mac, chacun son jeton) ; le passage et la valise restent liés au Mac
+qui les a envoyés. Lecture de l'ancien format au premier lancement.
+
+**5. Appairer sans câble · M** — **obligatoire pour l'iMac.** Le Mac affiche un **QR code** (bloc iPhone
+du mode Valise) qui porte nom, port, adresses et jeton ; l'iPhone le lit par
+la caméra (`AVCaptureMetadataOutput` en `objc2`, ou le scanner de
+`VisionKit` ; `NSCameraUsageDescription`). Seule voie depuis Linux
+(ni Xcode ni `devicectl`) ; le câble reste possible depuis macOS.
+Sous Linux, le nom vient de `hostname` (ou `/etc/hostname`), et le nom
+`.local` n'est annoncé que si **avahi-daemon** tourne (`systemctl status
+avahi-daemon`) ; sans lui, l'iPhone passe à l'adresse locale puis à
+Tailscale (`tailscale ip -4`), qui suffisent. `nom_du_mac` et `adresses`
+gagnent une branche `cfg(target_os = "linux")`.
+
+**6. Servir sans fenêtre · S à M.** Pour l'iMac sous Linux allumé en permanence :
+sortir le serveur de `apps/desktop/src/wifi.rs` vers `crates/valise`
+(il ne dépend que du cœur, du jeton et de `tiny_http`), et l'exposer par
+`rusty-music servir` dans la CLI, lancé au démarrage par un service
+**systemd utilisateur** (`~/.config/systemd/user/rusty-music-servir.service`,
+`loginctl enable-linger` pour tourner sans session ouverte) sous Linux, par
+un agent launchd sur un Mac. Pare-feu de l'iMac (`ufw`) : ouvrir 47391 sur
+l'interface locale et `tailscale0` seulement. L'app de bureau reprend le même serveur. Un seul
+des deux à la fois sur le port 47391 : le second qui démarre le dit et
+s'efface.
+
+### Options écartées
+
+| Option | Pourquoi pas |
+|---|---|
+| Flux progressif (HTTP Range, décodage au fil de l'eau) | le lecteur décode la piste entière avant de jouer ; à reprendre avec V15 |
+| Partage SMB / Fichiers d'iOS | pas de métadonnées ni d'écoutes ; l'app ne lit pas un partage réseau sans le monter |
+| Serveur Subsonic ou DLNA tiers | un autre catalogue que le nôtre ; les écoutes ne reviennent pas |
+| Exposer le port hors de Tailscale | jeton en clair ; Tailscale chiffre déjà le trafic |
+
+### Sécurité
+
+Le jeton ouvre désormais **toute** la bibliothèque, plus une seule valise.
+Il reste en clair sur le réseau local ; hors de la maison, seul Tailscale
+(chiffré) est essayé. « Oublier l'iPhone » révoque toujours le jeton. Les
+chemins servis restent contrôlés (pas de `..`, sous une racine connue).
+
+### Ordre
+
+1, 3, 2 sans recherche (un Mac, appairé au câble) : c'est une première
+version utilisable depuis ce Mac. Puis la recherche, 4 et 5 (l'iMac
+appairé par QR code, branche Linux du nom et des adresses), et 6 pour que
+l'iMac serve sans qu'on y ouvre l'app. À vérifier d'abord : que le serveur
+Wi-Fi de l'app de bureau compile et démarre sous Linux tel quel.
+
 ## Distribution
 
 - **Usage personnel** : compilation par Xcode sur son propre iPhone. Avec un
@@ -660,6 +774,7 @@ l'écoute tant que l'app est ouverte dès qu'un iPhone est appairé.
 | 7 | Rotation | M | 3, 6 | remplacement avec reprise des écoutes ; reste la différence |
 | 4B | Synchronisation Wi-Fi | M | 6 | **faite** (3 nov.) : appairage, passage, valise par différence ; à essayer sur l'iPhone |
 | — | Passage de la lecture Mac ↔ iPhone | S puis M | 4A (option A), 4B (option B) | A **fait** (2 nov.), B **fait** (3 nov.) ; les deux à essayer sur l'iPhone |
+| — | Bibliothèque distante (catalogue, cache de lecture, plusieurs ordinateurs, QR code, serveur sans fenêtre) | L | 4B | **à faire** (plan du 6 déc.) ; l'iMac, sous Linux, demande le QR code |
 
 Une **v1 utilisable** = 0, 1, 2, 4A, 5, 6, avec deux règles seulement
 (« récents » et « peu écoutés ») réglées en ligne de commande. Les thèmes,
@@ -680,3 +795,6 @@ le panneau de préparation, la rotation et le Wi-Fi viennent ensuite.
    entier ».
 6. ~~Distribution au-delà de l'usage personnel~~ — écartée : usage personnel
    seulement (compte gratuit à 7 jours ou Developer Program à 1 an).
+7. Bibliothèque distante : taille du cache de lecture (5 Go proposés) ;
+   accès hors de la maison par Tailscale dès la première version ou plus
+   tard ; vignettes du catalogue à 200 px suffisantes à l'écran ou non.
