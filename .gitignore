@@ -55,3 +55,6 @@ experiments/popularite/echantillon.json
 node_modules/
 test-results/
 playwright-report/
+
+# Sorties de debug et essais (règle commune de ~/Exp/CLAUDE.md)
+/scratch/
