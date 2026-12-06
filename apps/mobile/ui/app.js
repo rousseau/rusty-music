@@ -206,7 +206,10 @@ function afficherAlbums() {
     contenu.append(champ, liste);
     remplirAlbums(liste);
   } else {
-    remplirAlbums(contenu);
+    // Dans un conteneur à part : remplirAlbums vide ce qu'il remplit, pas la bascule.
+    const liste = el('div');
+    contenu.append(liste);
+    remplirAlbums(liste);
   }
   window.scrollTo(0, etat.defilement || 0);
 }
