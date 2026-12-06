@@ -26,6 +26,7 @@ const etat = {
   recherche: '',        // filtre des albums du catalogue
   selections: null,     // playlists et rangées de l'ordinateur ouvert
   playlist: null,       // playlist affichée dans l'écran « playlist »
+  vue: 'selection',     // vue du catalogue : selection | playlists | az
 };
 
 function el(balise, classe, texte) {
@@ -167,12 +168,12 @@ function rubrique(a) {
   return /[A-Z]/.test(i) ? i : '#';
 }
 
-/** « iPhone · MacBook Pro · iMac » en tête des albums : un mot par source,
- *  de la taille d'une rubrique ; un toucher passe de l'une à l'autre. */
+/** « iPhone · MacBook Pro · iMac » en tête des albums : une pastille par
+ *  source, sur une ligne ; un toucher passe de l'une à l'autre. */
 function bascule() {
   const b = el('div', 'bascule');
   const choix = (texte, actif, aller) => {
-    const c = el('button', 'regle bascule__choix', texte);
+    const c = el('button', 'bascule__choix', texte);
     if (actif) {
       c.classList.add('bascule__choix--actif');
       c.setAttribute('aria-current', 'true');
@@ -197,39 +198,66 @@ function bascule() {
   return b;
 }
 
+/** Les vues du catalogue d'un ordinateur, sous la bascule : la sélection
+ *  (derniers ajouts, au hasard, rangées du Mac), ses playlists, tout de A à Z. */
+function vues() {
+  const s = etat.selections;
+  const liste = [['selection', 'Sélection']];
+  if (s && s.playlists.length) liste.push(['playlists', 'Playlists']);
+  liste.push(['az', 'A–Z']);
+  if (!liste.some(([id]) => id === etat.vue)) etat.vue = 'selection';
+  const b = el('div', 'vues');
+  for (const [id, texte] of liste) {
+    const c = el('button', 'vues__choix', texte);
+    if (id === etat.vue) {
+      c.classList.add('vues__choix--actif');
+      c.setAttribute('aria-current', 'true');
+    } else {
+      c.onclick = () => { etat.vue = id; etat.defilement = 0; afficherAlbums(); };
+    }
+    b.append(c);
+  }
+  return b;
+}
+
 function afficherAlbums() {
   etat.ecran = 'albums';
   retour(null);
+  montrerIndex(null);
   const contenu = $('contenu');
   contenu.replaceChildren();
-  if (etat.bibs.length) {
-    contenu.append(bascule());
-  }
-  if (etat.distante) {
-    const champ = el('input', etat.bibs.length ? 'recherche recherche--pleine' : 'recherche');
-    champ.type = 'search';
-    champ.placeholder = 'Artiste, album';
-    champ.value = etat.recherche;
-    let attente = null;
-    champ.oninput = () => {
-      clearTimeout(attente);
-      attente = setTimeout(() => {
-        etat.recherche = champ.value;
-        rangees.hidden = !!plat(etat.recherche).trim();
-        remplirAlbums(liste);
-      }, 200);
-    };
-    const rangees = el('div');
-    const liste = el('div');
-    contenu.append(champ, rangees, liste);
-    remplirRangees(rangees);
-    rangees.hidden = !!plat(etat.recherche).trim();
-    remplirAlbums(liste);
-  } else {
-    // Dans un conteneur à part : remplirAlbums vide ce qu'il remplit, pas la bascule.
-    const liste = el('div');
+  const tete = el('div', 'tete');
+  if (etat.bibs.length) tete.append(bascule());
+  contenu.append(tete);
+  // Dans un conteneur à part : remplirAlbums vide ce qu'il remplit, pas l'en-tête.
+  const liste = el('div');
+  if (!etat.distante) {
     contenu.append(liste);
     remplirAlbums(liste);
+  } else {
+    tete.append(vues());
+    if (etat.vue === 'selection') {
+      contenu.append(liste);
+      remplirRangees(liste);
+    } else if (etat.vue === 'playlists') {
+      contenu.append(liste);
+      remplirPlaylists(liste);
+    } else {
+      const champ = el('input', 'recherche recherche--pleine');
+      champ.type = 'search';
+      champ.placeholder = 'Artiste, album';
+      champ.value = etat.recherche;
+      let attente = null;
+      champ.oninput = () => {
+        clearTimeout(attente);
+        attente = setTimeout(() => {
+          etat.recherche = champ.value;
+          remplirAlbums(liste);
+        }, 200);
+      };
+      contenu.append(champ, liste);
+      remplirAlbums(liste);
+    }
   }
   window.scrollTo(0, etat.defilement || 0);
 }
@@ -324,25 +352,12 @@ function mosaique(albums, classe) {
   return m;
 }
 
-function tuilePlaylist(p) {
-  const b = el('button', 'album album__ouvrir');
-  b.setAttribute('aria-label', `Playlist ${p.nom}`);
-  b.append(mosaique(p.albums, 'album__pochette'),
-    el('div', 'album__nom', p.nom),
-    el('div', 'album__artiste', `${p.pistes} morceaux`));
-  b.onclick = () => afficherPlaylist(p);
-  return b;
-}
-
-/** Au-dessus de la grille A–Z du catalogue : les playlists de l'ordinateur,
- *  ses rangées (derniers ajouts, page d'accueil d'Écouter), au hasard. */
+/** La vue « Sélection » du catalogue : les rangées de l'ordinateur
+ *  (derniers ajouts, page d'accueil d'Écouter) et un tirage au hasard. */
 function remplirRangees(conteneur) {
   conteneur.replaceChildren();
   const s = etat.selections || { rangees: [], playlists: [] };
   const parId = new Map(etat.albums.map((a) => [a.id, a]));
-  if (s.playlists.length) {
-    conteneur.append(rangee('Playlists', s.playlists.map(tuilePlaylist)));
-  }
   // Derniers ajouts et Au hasard d'abord, puis au plus AUTRES rangées du Mac :
   // l'écran est petit, la grille A–Z suit.
   const parRangee = new Map(s.rangees.map((r) => [r.id, r]));
@@ -356,7 +371,22 @@ function remplirRangees(conteneur) {
     const albums = r.albums.map((id) => parId.get(id)).filter(Boolean);
     if (albums.length) conteneur.append(rangee(r.titre, albums.map(carteAlbum)));
   }
-  if (conteneur.childElementCount) conteneur.append(el('h2', 'rangee__titre', 'Tous les albums'));
+  if (!conteneur.childElementCount) conteneur.append(el('p', 'vide', 'Rien à proposer pour l’instant.'));
+}
+
+/** Les playlists de l'ordinateur, en liste : mosaïque, nom, d'où elle vient. */
+function remplirPlaylists(conteneur) {
+  conteneur.replaceChildren();
+  for (const p of (etat.selections || { playlists: [] }).playlists) {
+    const b = el('button', 'ligne-playlist');
+    b.setAttribute('aria-label', `Playlist ${p.nom}`);
+    const textes = el('span', 'piste__textes');
+    textes.append(el('span', 'piste__titre', p.nom),
+      el('span', 'piste__artiste', p.origine ? `« ${p.origine} » · ${p.pistes} morceaux` : `${p.pistes} morceaux`));
+    b.append(mosaique(p.albums, 'ligne-playlist__mosaique'), textes);
+    b.onclick = () => afficherPlaylist(p);
+    conteneur.append(b);
+  }
 }
 
 /* ----------------------------------------------------------- playlist */
@@ -404,16 +434,22 @@ function remplirAlbums(contenu) {
   contenu.replaceChildren();
   const lettres = [];
   const cherche = plat(etat.recherche).trim();
-  const albums = cherche
+  let albums = cherche
     ? etat.albums.filter((a) => plat(`${a.artiste} ${a.album}`).includes(cherche))
     : etat.albums;
+  // Une rubrique par lettre : « É » avec les E, « # » d'abord (le Mac range
+  // les accents et les chiffres à part).
+  if (etat.distante) {
+    const cle = (a) => (rubrique(a) === '#' ? ' ' : rubrique(a));
+    albums = albums.map((a, i) => [cle(a), i, a]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])).map((x) => x[2]);
+  }
   if (!albums.length) contenu.append(el('p', 'vide', 'Aucun album.'));
   let regle = null;
   let grille = null;
   for (const a of albums) {
     if (rubrique(a) !== regle) {
       regle = rubrique(a);
-      const titre = el('h2', 'regle', regle);
+      const titre = el('h2', 'rubrique', regle);
       if (etat.distante) { titre.id = `rubrique-${regle}`; lettres.push(regle); }
       contenu.append(titre);
       grille = el('div', 'grille');
@@ -589,9 +625,13 @@ function annoncerPassage(p) {
   dire(texte);
 }
 
-function dire(texte) {
+let finDire = null;
+/** Un message en tête ; `fugace` : il s'efface seul après quelques secondes. */
+function dire(texte, fugace) {
+  clearTimeout(finDire);
   $('passage').textContent = texte;
   $('passage').hidden = false;
+  if (fugace) finDire = setTimeout(effacerPassage, 5000);
 }
 
 const effacerPassage = () => { $('passage').hidden = true; };
@@ -683,7 +723,7 @@ async function prendreBibliotheque() {
       }
       dire(etat.distante
         ? 'Nouveau catalogue : il sera là à la prochaine ouverture de la bibliothèque.'
-        : 'Catalogue à jour : touchez le nom de l’ordinateur, en haut, pour l’ouvrir.');
+        : 'Catalogue à jour : touchez le nom de l’ordinateur, en haut, pour l’ouvrir.', true);
       if (etat.ecran === 'valises') afficherValises();
     } else if (dit) effacerPassage();
   }, 1000);

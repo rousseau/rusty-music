@@ -777,15 +777,17 @@ reconstruite pour servir le catalogue.
   (lisibles hors de portée) et les rapporte à son catalogue
   (`apps/mobile/src/selections.rs`) : ce qu'il n'y trouve pas est laissé de
   côté.
-- **Écran du catalogue** : sous la bascule et la recherche, des rangées qui
-  défilent au doigt — Playlists (mosaïque des quatre premiers albums),
-  Derniers ajouts, Au hasard (celui du Mac, sinon un tirage du jour fait
-  par le téléphone), puis quatre autres rangées d'accueil au plus — et la grille A–Z
-  sous « Tous les albums », que l'index du bord droit atteint d'un geste.
-  Une recherche masque les rangées. Une playlist s'ouvre comme un album
-  (demande d'origine, nombre de morceaux, durée, « Lire », un toucher sur un
-  morceau joue à partir de lui) ; ses morceaux viennent de l'ordinateur
-  comme ceux d'un album.
+- **Écran du catalogue** (retouché après l'essai : rangées, grille et index
+  empilés faisaient désordre) : en tête, la source en pastilles sur une
+  ligne (« iPhone · MacBook Pro · iMac »), puis trois vues en onglets —
+  **Sélection** (Derniers ajouts, Au hasard — celui du Mac, sinon un tirage
+  du jour fait par le téléphone —, puis quatre rangées d'accueil au plus,
+  chacune défilant au doigt), **Playlists** (une liste : mosaïque des quatre
+  premiers albums, nom, demande d'origine) et **A–Z** (recherche, grille de
+  trois pochettes par ligne, index au bord droit, « É » rangé avec les E).
+  Une playlist s'ouvre comme un album (nombre de morceaux, durée, « Lire »,
+  un toucher sur un morceau joue à partir de lui) ; ses morceaux viennent de
+  l'ordinateur comme ceux d'un album.
 
 À essayer : le premier catalogue (une à deux minutes pour 2 266 vignettes
 par le Wi-Fi), le délai avant le premier son en Wi-Fi et par Tailscale,
