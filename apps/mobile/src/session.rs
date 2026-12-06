@@ -28,7 +28,9 @@ pub(crate) fn valise_la_plus_recente(dossier: &Path) -> Option<String> {
         .flatten()
         .filter_map(|e| {
             let base = e.path().join("base.sqlite");
-            if !e.path().join("valise.json").is_file() || !base.is_file() {
+            // Le catalogue (`distant::NOM`, caché) n'est pas repris au
+            // lancement : ses morceaux ne sont peut-être pas téléchargés.
+            if !crate::est_valise(&e.path()) || !base.is_file() {
                 return None;
             }
             let conn = Connection::open_with_flags(&base, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
@@ -168,6 +170,9 @@ mod tests {
             adresse_mac: Mutex::new(None),
             dernier_passage: Mutex::new(0),
             synchro: Mutex::new(crate::synchro::EtatSynchro::default()),
+            cache: dossier.join("cache"),
+            distant: Mutex::new(crate::distant::EtatDistant::default()),
+            telechargements: Mutex::new(std::collections::HashSet::new()),
         }
     }
 

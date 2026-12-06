@@ -138,6 +138,9 @@ mod tests {
             adresse_mac: Mutex::new(None),
             dernier_passage: Mutex::new(0),
             synchro: Mutex::new(crate::synchro::EtatSynchro::default()),
+            cache: dossier.join("cache"),
+            distant: Mutex::new(crate::distant::EtatDistant::default()),
+            telechargements: Mutex::new(std::collections::HashSet::new()),
         };
         assert!(joindre(&etat).is_none());
         assert!(!fichier.exists());

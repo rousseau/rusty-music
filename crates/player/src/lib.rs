@@ -661,6 +661,14 @@ impl Player {
         self.charger(0)
     }
 
+    /// Comme [`Self::play`], en partant du rang `depart` : la piste de départ
+    /// est la seule ouverte. Le compagnon iOS s'en sert pour la bibliothèque
+    /// distante, où seule la piste choisie est déjà téléchargée.
+    pub fn play_depuis(&mut self, tracks: &[PathBuf], depart: usize) -> Result<()> {
+        self.queue = tracks.to_vec();
+        self.charger(depart.min(tracks.len().saturating_sub(1)))
+    }
+
     /// Remplace la file par `tracks`, sans couper la lecture en cours si le
     /// premier morceau ne change pas.
     ///

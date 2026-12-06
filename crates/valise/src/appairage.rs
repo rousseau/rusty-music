@@ -32,6 +32,15 @@
 //! fichiers qu'il porte déjà (même chemin d'origine, même taille), télécharge
 //! les autres ([`route::VALISE_FICHIER`]), puis accuse réception
 //! ([`route::VALISE_RECUE`]). Interrompu, il reprend où il en était.
+//!
+//! **Bibliothèque distante.** Le Mac tient un catalogue de toute sa
+//! bibliothèque ([`crate::valise::preparer_catalogue`]) : une valise sans
+//! audio, aux vignettes réduites, dont la version est l'empreinte de la
+//! bibliothèque. [`route::CATALOGUE`] la décrit, ou répond 202 le temps de la
+//! préparer (une demi-minute pour 30 000 pistes) ; l'iPhone en prend les
+//! fichiers ([`route::CATALOGUE_FICHIER`]), puis chaque morceau au moment de
+//! le jouer ([`route::MORCEAU`]), par son chemin d'origine : le Mac ne sert
+//! qu'un chemin que sa base connaît.
 
 use std::io::Read;
 use std::path::Path;
@@ -70,6 +79,14 @@ pub mod route {
     pub const VALISE_RECUE: &str = "/v1/valise/recue";
     /// `POST` : un journal d'écoutes du téléphone ([`crate::valise::Journal`]).
     pub const JOURNAL: &str = "/v1/journal";
+    /// `GET` : le catalogue de la bibliothèque ([`super::Catalogue`]) ; 202
+    /// tant que le Mac le prépare.
+    pub const CATALOGUE: &str = "/v1/catalogue";
+    /// `POST` `{"rel": …}` : un fichier du catalogue, en octets.
+    pub const CATALOGUE_FICHIER: &str = "/v1/catalogue/fichier";
+    /// `POST` `{"chemin": …}` : un morceau de la bibliothèque, par son chemin
+    /// d'origine ([`super::DemandeMorceau`]).
+    pub const MORCEAU: &str = "/v1/morceau";
 }
 
 /// Ce que le câble dépose sur l'iPhone.
@@ -126,6 +143,25 @@ pub fn chemin_sur(rel: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DemandeFichier {
     pub rel: String,
+}
+
+/// Le catalogue que le Mac tient prêt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Catalogue {
+    /// L'empreinte de la bibliothèque au moment de la préparation
+    /// ([`crate::valise::empreinte_bibliotheque`]) : l'iPhone ne
+    /// retélécharge que si elle a changé.
+    pub version: String,
+    pub albums: usize,
+    pub pistes: usize,
+    /// Les fichiers (base, vignettes, manifeste), `valise.json` en dernier.
+    pub annexes: Vec<String>,
+}
+
+/// Corps de [`route::MORCEAU`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DemandeMorceau {
+    pub chemin: String,
 }
 
 /// Corps de [`route::VALISE_RECUE`].
@@ -311,19 +347,50 @@ impl Client {
     pub fn telecharger(&self, rel: &str, dest: &Path) -> Result<u64> {
         let corps = serde_json::to_vec(&DemandeFichier { rel: rel.into() })
             .map_err(|e| Error::Parsing(e.to_string()))?;
-        let reseau = |e: ureq::Error| Error::Reseau(format!("{rel} : {e}"));
+        self.recevoir_fichier(route::VALISE_FICHIER, &corps, rel, dest)
+    }
+
+    /// Le catalogue de la bibliothèque du Mac ; `None` tant qu'il le prépare
+    /// (redemander quelques secondes plus tard).
+    pub fn catalogue(&self) -> Result<Option<Catalogue>> {
+        let (code, corps) = self.envoyer("GET", route::CATALOGUE, None)?;
+        if code == 202 {
+            return Ok(None);
+        }
+        attendre(code, 200, route::CATALOGUE)?;
+        json(&corps).map(Some)
+    }
+
+    /// Télécharge le fichier `rel` du catalogue dans `dest`.
+    pub fn telecharger_catalogue(&self, rel: &str, dest: &Path) -> Result<u64> {
+        let corps = serde_json::to_vec(&DemandeFichier { rel: rel.into() })
+            .map_err(|e| Error::Parsing(e.to_string()))?;
+        self.recevoir_fichier(route::CATALOGUE_FICHIER, &corps, rel, dest)
+    }
+
+    /// Télécharge le morceau de chemin d'origine `chemin` dans `dest`.
+    pub fn telecharger_morceau(&self, chemin: &str, dest: &Path) -> Result<u64> {
+        let corps = serde_json::to_vec(&DemandeMorceau {
+            chemin: chemin.into(),
+        })
+        .map_err(|e| Error::Parsing(e.to_string()))?;
+        self.recevoir_fichier(route::MORCEAU, &corps, chemin, dest)
+    }
+
+    fn recevoir_fichier(&self, route: &str, corps: &[u8], nom: &str, dest: &Path) -> Result<u64> {
+        let reseau = |e: ureq::Error| Error::Reseau(format!("{nom} : {e}"));
         let mut reponse = self
             .fichiers
-            .post(format!("{}{}", self.base, route::VALISE_FICHIER))
+            .post(format!("{}{route}", self.base))
             .header("Authorization", &self.autorisation)
             .header("Content-Type", "application/json")
-            .send(&corps[..])
+            .send(corps)
             .map_err(reseau)?;
         let code = reponse.status().as_u16();
         if code == 401 {
             return Err(refus());
         }
-        attendre(code, 200, rel)?;
+        attendre(code, 200, nom)?;
         let provisoire = dest.with_extension("partiel");
         let mut sortie = std::fs::File::create(&provisoire)?;
         let n = std::io::copy(&mut reponse.body_mut().as_reader(), &mut sortie)?;

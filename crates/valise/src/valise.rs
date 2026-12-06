@@ -36,6 +36,11 @@ pub const VERSION_FORMAT: u32 = 1;
 /// Côté le plus long d'une pochette exportée, en pixels.
 pub const POCHETTE_MAX: u32 = 600;
 
+/// Côté le plus long d'une vignette du catalogue ([`preparer_catalogue`]) :
+/// toute la bibliothèque, quelques milliers d'albums, à parcourir sur un
+/// écran de téléphone.
+pub const POCHETTE_CATALOGUE: u32 = 200;
+
 /// Tables propres à la valise, ajoutées au schéma du bureau.
 const SCHEMA_VALISE: &str = "
 CREATE TABLE IF NOT EXISTS valise_info (
@@ -276,6 +281,10 @@ pub fn lire_taille(s: &str) -> Option<u64> {
 pub trait ValiseBibliotheque {
     /// Choisit les albums d'une valise selon `reglages`.
     fn selectionner_valise(&self, reglages: &Reglages) -> Result<Selection>;
+    /// Tous les albums de la bibliothèque, pour le catalogue de la
+    /// bibliothèque distante ([`preparer_catalogue`]) : par artiste, puis
+    /// par année.
+    fn selection_complete(&self) -> Result<Selection>;
     /// Les réglages de la dernière valise préparée, ou ceux par défaut.
     fn reglages_valise(&self) -> Result<Reglages>;
     /// Garde `reglages` pour la prochaine valise.
@@ -352,6 +361,44 @@ impl Candidats for Library {
 }
 
 impl ValiseBibliotheque for Library {
+    fn selection_complete(&self) -> Result<Selection> {
+        let mut candidats = self.candidats_valise(1)?;
+        candidats.sort_by(|a, b| {
+            a.artiste
+                .to_lowercase()
+                .cmp(&b.artiste.to_lowercase())
+                .then(a.annee.cmp(&b.annee))
+                .then(a.album.to_lowercase().cmp(&b.album.to_lowercase()))
+        });
+        let albums = candidats
+            .into_iter()
+            .map(|c| {
+                Ok(AlbumValise {
+                    id: format!("{:016x}", c.hache),
+                    pistes: self.pistes_album_valise(&c.album, &c.artiste)?,
+                    album: c.album,
+                    artiste: c.artiste,
+                    annee: c.annee,
+                    regle: Regle::Choisi,
+                    famille: c.famille,
+                    nb_pistes: c.nb_pistes,
+                    octets: c.octets,
+                    duree_ms: c.duree_ms,
+                    ajoute_le: c.ajoute_le,
+                    ecoutes: c.ecoutes,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Selection {
+            reglages: Reglages {
+                parts: Vec::new(),
+                budget_octets: u64::MAX,
+                ..Reglages::default()
+            },
+            albums,
+        })
+    }
+
     /// Choisit les albums d'une valise selon `reglages` : les épinglés
     /// d'abord, puis chaque part dans l'ordre, sans dépasser le budget.
     fn selectionner_valise(&self, reglages: &Reglages) -> Result<Selection> {
@@ -760,13 +807,13 @@ fn maintenant() -> i64 {
         .unwrap_or(0)
 }
 
-/// La pochette d'un album, réduite à [`POCHETTE_MAX`] et écrite en JPEG.
+/// La pochette d'un album, réduite à `max` pixels et écrite en JPEG.
 /// Rend l'extension écrite, `None` si l'album n'a pas de pochette lisible.
-fn ecrire_pochette(lib: &Library, piste: &Path, sans_ext: &Path) -> Option<PathBuf> {
+fn ecrire_pochette(lib: &Library, piste: &Path, sans_ext: &Path, max: u32) -> Option<PathBuf> {
     let cover = lib.lire_pochette(piste).ok()??;
     let image = image::load_from_memory(&cover.data).ok()?;
-    let image = if image.width() > POCHETTE_MAX || image.height() > POCHETTE_MAX {
-        image.thumbnail(POCHETTE_MAX, POCHETTE_MAX)
+    let image = if image.width() > max || image.height() > max {
+        image.thumbnail(max, max)
     } else {
         image
     };
@@ -817,7 +864,7 @@ pub fn exporter(
     sortie: &Path,
     progres: impl FnMut(usize, usize, &AlbumValise),
 ) -> Result<Rapport> {
-    ecrire_valise(lib, selection, sortie, true, progres).map(|(r, _)| r)
+    ecrire_valise(lib, selection, sortie, true, POCHETTE_MAX, progres).map(|(r, _)| r)
 }
 
 /// Comme [`exporter`], sans recopier l'audio : `sortie` reçoit la base, les
@@ -830,7 +877,35 @@ pub fn preparer(
     sortie: &Path,
     progres: impl FnMut(usize, usize, &AlbumValise),
 ) -> Result<(Rapport, Vec<FichierEnvoi>)> {
-    ecrire_valise(lib, selection, sortie, false, progres)
+    ecrire_valise(lib, selection, sortie, false, POCHETTE_MAX, progres)
+}
+
+/// Le catalogue de la bibliothèque distante : une valise de **toute** la
+/// bibliothèque ([`ValiseBibliotheque::selection_complete`]), sans audio,
+/// aux vignettes de [`POCHETTE_CATALOGUE`]. Le téléphone la parcourt comme
+/// une valise et demande chaque morceau au Mac au moment de le jouer
+/// (`crate::appairage`, `docs/plan-ios-compagnon.md`, « Bibliothèque
+/// distante »).
+pub fn preparer_catalogue(
+    lib: &Library,
+    sortie: &Path,
+    progres: impl FnMut(usize, usize, &AlbumValise),
+) -> Result<Rapport> {
+    let selection = lib.selection_complete()?;
+    ecrire_valise(lib, &selection, sortie, false, POCHETTE_CATALOGUE, progres).map(|(r, _)| r)
+}
+
+/// L'empreinte de la bibliothèque, qui change dès qu'un morceau est ajouté,
+/// retiré ou modifié : la version du catalogue. Quelques millisecondes sur
+/// 30 000 pistes.
+pub fn empreinte_bibliotheque(lib: &Library) -> Result<String> {
+    let (n, max_id, somme): (i64, i64, i64) = lib.conn.query_row(
+        "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(COALESCE(mtime, 0) + id), 0)
+           FROM tracks",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    Ok(format!("{n}-{max_id}-{somme:x}"))
 }
 
 fn ecrire_valise(
@@ -838,6 +913,7 @@ fn ecrire_valise(
     selection: &Selection,
     sortie: &Path,
     copier: bool,
+    pochette_max: u32,
     mut progres: impl FnMut(usize, usize, &AlbumValise),
 ) -> Result<(Rapport, Vec<FichierEnvoi>)> {
     if sortie.exists() && std::fs::read_dir(sortie)?.next().is_some() {
@@ -898,9 +974,14 @@ fn ecrire_valise(
             }
         }
 
-        let pochette = premiere
-            .as_deref()
-            .and_then(|p| ecrire_pochette(lib, p, &sortie.join("pochettes").join(&album.id)));
+        let pochette = premiere.as_deref().and_then(|p| {
+            ecrire_pochette(
+                lib,
+                p,
+                &sortie.join("pochettes").join(&album.id),
+                pochette_max,
+            )
+        });
         match pochette {
             Some(_) => {
                 pochettes.insert(album.id.clone(), format!("pochettes/{}.jpg", album.id));
@@ -1298,6 +1379,42 @@ mod tests {
                 .unwrap();
             assert_eq!(dans_la_base, f.rel);
         }
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
+    /// Le catalogue porte toute la bibliothèque, même les albums d'une
+    /// piste, et sa version suit la bibliothèque.
+    #[test]
+    fn le_catalogue_porte_tout_et_sa_version_suit_la_bibliotheque() {
+        let racine = racine_test("catalogue");
+        let lib = bibliotheque(&racine, 4, 32);
+        let avant = empreinte_bibliotheque(&lib).unwrap();
+        assert_eq!(avant, empreinte_bibliotheque(&lib).unwrap());
+        let sortie = racine.join("catalogue");
+        let rapport = preparer_catalogue(&lib, &sortie, |_, _, _| {}).unwrap();
+        assert_eq!((rapport.albums, rapport.pistes), (4, 12));
+        assert!(!sortie.join("audio").exists());
+        let v = Library::open(&sortie.join("base.sqlite")).unwrap();
+        let n: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM valise_fichier", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 12);
+
+        let seule = racine.join("src/seule.mp3");
+        std::fs::write(&seule, [0u8; 8]).unwrap();
+        lib.upsert(&TrackMeta {
+            path: seule,
+            title: Some("Seule".into()),
+            artist: Some("Autre".into()),
+            album: Some("Single".into()),
+            size_bytes: 8,
+            mtime: 5000,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_ne!(avant, empreinte_bibliotheque(&lib).unwrap());
+        assert_eq!(lib.selection_complete().unwrap().albums.len(), 5);
         let _ = std::fs::remove_dir_all(&racine);
     }
 

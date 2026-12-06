@@ -7,6 +7,7 @@
 //! La file porte les chemins **d'origine** des morceaux (leur identité dans
 //! la base) ; `Player::set_resolveur` les traduit en fichiers de la valise.
 
+mod distant;
 mod en_cours;
 mod passage;
 mod session;
@@ -14,7 +15,7 @@ mod session_audio;
 mod synchro;
 mod wifi;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
@@ -32,6 +33,18 @@ use tauri::{Manager, State};
 struct Valise {
     racine: PathBuf,
     lib: Library,
+    /// Le catalogue de la bibliothèque du Mac (`distant.rs`) : les morceaux
+    /// sont téléchargés au moment de les jouer.
+    distante: bool,
+}
+
+/// `racine` est-elle une valise qu'on montre : un manifeste, et pas un
+/// dossier caché (le catalogue, une valise en route).
+pub(crate) fn est_valise(racine: &Path) -> bool {
+    racine.join("valise.json").is_file()
+        && !racine
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
 pub(crate) struct Etat {
@@ -58,6 +71,12 @@ pub(crate) struct Etat {
     dernier_passage: Mutex<i64>,
     /// La valise en route par le Wi-Fi (`synchro.rs`).
     synchro: Mutex<synchro::EtatSynchro>,
+    /// Les morceaux de la bibliothèque distante (`distant.rs`).
+    cache: PathBuf,
+    /// Le catalogue en route.
+    distant: Mutex<distant::EtatDistant>,
+    /// Les morceaux en cours de téléchargement, un seul fil par morceau.
+    telechargements: Mutex<HashSet<PathBuf>>,
 }
 
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -184,7 +203,7 @@ fn valises(etat: State<Etat>) -> Result<Vec<ValiseResume>, String> {
     };
     for entree in entrees.flatten() {
         let racine = entree.path();
-        if !racine.join("valise.json").is_file() {
+        if !est_valise(&racine) {
             continue;
         }
         let manifeste: serde_json::Value = std::fs::read(racine.join("valise.json"))
@@ -208,6 +227,18 @@ fn ouvrir_valise(etat: State<Etat>, nom: String) -> Result<Vec<AlbumVue>, String
 }
 
 fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
+    let distante = nom == distant::NOM;
+    if distante {
+        // Une version neuve du catalogue attendait qu'on le referme.
+        let mut ouverte = verrou(&etat.valise);
+        if ouverte.as_ref().is_some_and(|v| v.distante) {
+            *ouverte = None;
+        }
+        drop(ouverte);
+        if let Err(e) = distant::remplacer_si_neuve(&etat.dossier) {
+            tracing::warn!(erreur = %e, "nouvelle version du catalogue pas mise en place");
+        }
+    }
     let racine = etat.dossier.join(nom);
     let lib = Library::open(&racine.join("base.sqlite")).map_err(echec)?;
 
@@ -251,13 +282,24 @@ fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
             .map_err(echec)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(echec)?;
-        paires
-            .into_iter()
-            .map(|(origine, fichier)| (PathBuf::from(origine), racine.join(fichier)))
-            .collect::<HashMap<_, _>>()
+        if distante {
+            distant::fichiers(
+                &etat.dossier,
+                &etat.cache,
+                paires.into_iter().map(|(o, _)| o),
+            )
+        } else {
+            paires
+                .into_iter()
+                .map(|(origine, fichier)| (PathBuf::from(origine), racine.join(fichier)))
+                .collect::<HashMap<_, _>>()
+        }
     };
+    // Le catalogue porte toute la bibliothèque : ses gains se lisent morceau
+    // par morceau, à l'arrivée (`distant::assurer`).
     let gains = fichiers
         .keys()
+        .filter(|_| !distante)
         .filter_map(|p| {
             let g = lib
                 .gain_lecture(p, ModeGain::Album, CIBLE_LUFS)
@@ -268,7 +310,11 @@ fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
         .collect();
     *etat.fichiers.write().unwrap_or_else(|e| e.into_inner()) = fichiers;
     *etat.gains.write().unwrap_or_else(|e| e.into_inner()) = gains;
-    *verrou(&etat.valise) = Some(Valise { racine, lib });
+    *verrou(&etat.valise) = Some(Valise {
+        racine,
+        lib,
+        distante,
+    });
     Ok(albums)
 }
 
@@ -317,6 +363,24 @@ fn synchro_lancer(app: tauri::AppHandle) -> bool {
 #[tauri::command]
 fn synchro_etat(etat: State<Etat>) -> synchro::EtatSynchro {
     verrou(&etat.synchro).clone()
+}
+
+/// Le catalogue de la bibliothèque du Mac présent sur le téléphone.
+#[tauri::command]
+fn bibliotheque(etat: State<Etat>) -> Option<distant::Resume> {
+    distant::resume(&etat.dossier)
+}
+
+/// Met à jour le catalogue s'il a changé sur le Mac (`distant.rs`) : rend
+/// tout de suite, la suite se sonde par [`bibliotheque_etat`].
+#[tauri::command]
+fn bibliotheque_lancer(app: tauri::AppHandle) -> bool {
+    distant::lancer(&app)
+}
+
+#[tauri::command]
+fn bibliotheque_etat(etat: State<Etat>) -> distant::EtatDistant {
+    verrou(&etat.distant).clone()
 }
 
 /// Rend la lecture au Mac par le Wi-Fi.
@@ -433,17 +497,18 @@ fn chemins_album(etat: &Etat, album_id: &str) -> Result<Vec<PathBuf>, String> {
     Ok(file)
 }
 
-/// Joue l'album `album_id` à partir de la piste de rang `rang`.
-#[tauri::command]
+/// Joue l'album `album_id` à partir de la piste de rang `rang`. Hors du fil
+/// principal : dans le catalogue, la piste est d'abord téléchargée.
+#[tauri::command(async)]
 fn jouer(etat: State<Etat>, album_id: String, rang: usize) -> Result<(), String> {
     let file = chemins_album(&etat, &album_id)?;
+    let rang = rang.min(file.len() - 1);
+    if distant::ouvert(&etat) {
+        distant::assurer(&etat, &file[rang])?;
+    }
     let mut garde = lecteur(&etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
-    player.play(&file).map_err(echec)?;
-    if rang > 0 {
-        player.jump_to(rang.min(file.len() - 1)).map_err(echec)?;
-    }
-    Ok(())
+    player.play_depuis(&file, rang).map_err(echec)
 }
 
 /// Transport, commun à l'interface et aux commandes à distance (écran
@@ -490,8 +555,18 @@ fn suivante(etat: State<Etat>) -> Result<(), String> {
     transport(&etat, Geste::Suivante)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn precedente(etat: State<Etat>) -> Result<(), String> {
+    // Dans le catalogue, la piste d'avant a pu quitter le cache.
+    if distant::ouvert(&etat) {
+        let avant = verrou(&etat.player).as_ref().and_then(|p| {
+            let i = p.rang_courant()?;
+            p.queue().get(i.checked_sub(1)?).cloned()
+        });
+        if let Some(origine) = avant {
+            distant::assurer(&etat, &origine)?;
+        }
+    }
     transport(&etat, Geste::Precedente)
 }
 
@@ -501,9 +576,15 @@ fn aller_a(etat: State<Etat>, position_ms: u64) -> Result<(), String> {
 }
 
 /// Met l'album à la suite de la file — ou le lance si rien ne joue.
-#[tauri::command]
+#[tauri::command(async)]
 fn ajouter_album(etat: State<Etat>, album_id: String) -> Result<(), String> {
     let album = chemins_album(&etat, &album_id)?;
+    let rien = verrou(&etat.player)
+        .as_ref()
+        .is_none_or(|p| p.is_finished() || p.rang_courant().is_none());
+    if rien && distant::ouvert(&etat) {
+        distant::assurer(&etat, &album[0])?;
+    }
     let mut garde = lecteur(&etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
     if player.is_finished() || player.rang_courant().is_none() {
@@ -575,8 +656,16 @@ fn file_lecture(etat: State<Etat>) -> Result<FileVue, String> {
 }
 
 /// Saute à la piste de rang `rang` de la file.
-#[tauri::command]
+#[tauri::command(async)]
 fn sauter_a(etat: State<Etat>, rang: usize) -> Result<(), String> {
+    if distant::ouvert(&etat) {
+        let cible = verrou(&etat.player)
+            .as_ref()
+            .and_then(|p| p.queue().get(rang).cloned());
+        if let Some(origine) = cible {
+            distant::assurer(&etat, &origine)?;
+        }
+    }
     let mut garde = verrou(&etat.player);
     let Some(player) = garde.as_mut() else {
         return Ok(());
@@ -707,6 +796,20 @@ fn precharger_suivante(etat: &Etat) {
         let Some(player) = garde.as_mut() else {
             return;
         };
+        // Dans le catalogue, la suivante attend d'être téléchargée
+        // (`distant::precharger`) : `a_precharger` l'enjamberait sinon.
+        let suivante = player.queue().get(player.verrou()).cloned();
+        if let Some(origine) = suivante {
+            let fichier = etat
+                .fichiers
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&origine)
+                .cloned();
+            if fichier.is_some_and(|f| !f.is_file()) {
+                return;
+            }
+        }
         let epoque = player.epoque();
         player.a_precharger().map(|(rang, piste)| {
             let original = player
@@ -793,6 +896,11 @@ pub fn run() {
         .setup(|app| {
             let dossier = dossier_valises(app);
             tracing::info!(dossier = %dossier.display(), "dossier des valises");
+            let cache = app
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|_| dossier.join(".cache"))
+                .join("morceaux");
             app.manage(Etat {
                 dossier,
                 valise: Mutex::new(None),
@@ -803,6 +911,18 @@ pub fn run() {
                 adresse_mac: Mutex::new(None),
                 dernier_passage: Mutex::new(0),
                 synchro: Mutex::new(synchro::EtatSynchro::default()),
+                cache,
+                distant: Mutex::new(distant::EtatDistant::default()),
+                telechargements: Mutex::new(HashSet::new()),
+            });
+            // Les morceaux de la bibliothèque distante qui suivent dans la
+            // file, sur leur propre fil : un téléchargement ne doit pas
+            // retenir l'enchaînement ni la mémoire d'écoute.
+            let pour_le_fil = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let etat = pour_le_fil.state::<Etat>();
+                let pause = if distant::precharger(&etat) { 1 } else { 10 };
+                std::thread::sleep(Duration::from_secs(pause));
             });
             // Le préchargement tourne côté natif : les minuteries JS d'une
             // webview en arrière-plan sont suspendues, et l'enchaînement des
@@ -843,6 +963,9 @@ pub fn run() {
             rendre_au_mac,
             synchro_lancer,
             synchro_etat,
+            bibliotheque,
+            bibliotheque_lancer,
+            bibliotheque_etat,
             jouer,
             ajouter_album,
             file_lecture,
