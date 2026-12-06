@@ -623,7 +623,7 @@ l'écoute tant que l'app est ouverte dès qu'un iPhone est appairé.
   lancement ; le nom `.local` sur le Wi-Fi de la maison ; Tailscale hors de
   la maison ; les deux sens, app au premier plan puis revenue d'arrière-plan.
 
-## Bibliothèque distante · **L** — **à faire** (plan du 6 déc. 2026)
+## Bibliothèque distante · **L** — **catalogue et lecture par cache faits** (6 déc. 2026)
 
 **L'idée** : depuis l'iPhone, parcourir et écouter **toute** la bibliothèque
 d'un ordinateur qui fait tourner rusty_music : ce Mac, ou l'iMac, passé
@@ -713,6 +713,54 @@ l'interface locale et `tailscale0` seulement. L'app de bureau reprend le même s
 des deux à la fois sur le port 47391 : le second qui démarre le dit et
 s'efface.
 
+### Fait le 6 déc. 2026 : catalogue et lecture par cache (1, 2, 3)
+
+Pas encore essayé de bout en bout : l'app de bureau installée doit être
+reconstruite pour servir le catalogue.
+- **Catalogue** : `valise::preparer_catalogue` (tous les albums par
+  `selection_complete`, rangés par artiste puis année ; vignettes de 200 px)
+  et `valise::empreinte_bibliotheque` (nombre de pistes, plus grand id,
+  somme des `mtime`) pour la version. Mesuré sur la bibliothèque (2 266
+  albums, 30 577 pistes) : **24 s** en debug, **71 Mo** (base 43 Mo, sans
+  les empreintes CLAP ; vignettes 28 Mo, 77 albums sans pochette).
+  `rusty-music valise catalogue <sortie>` le prépare à la main.
+- **Protocole** (`appairage.rs`) : `GET /v1/catalogue` (202 le temps de le
+  préparer), `POST /v1/catalogue/fichier`, `POST /v1/morceau` par chemin
+  d'origine. Côté Mac (`apps/desktop/src/wifi.rs`), préparé sur son fil
+  dans une connexion à part à la première demande, ou quand l'empreinte a
+  changé ; gardé dans `catalogue-wifi/` (`catalogue.json`) d'un lancement à
+  l'autre. Un morceau n'est servi que si la base connaît son chemin.
+- **iPhone** (`apps/mobile/src/distant.rs`) : le catalogue vit dans
+  `Documents/.bibliotheque` et s'ouvre comme une valise (même base, même
+  mémoire d'écoute, journal renvoyé au Mac). Une version neuve arrive dans
+  `.bibliotheque.neuve` et prend la place à la prochaine ouverture, en
+  reprenant les écoutes de l'ancienne ; les vignettes inchangées passent par
+  lien dur. Les morceaux vont dans le dossier des caches (`morceaux/`,
+  5 Go, les moins récemment joués partent), la piste touchée d'abord, puis
+  trois à l'avance sur un fil à part ; un morceau qu'une valise porte est
+  joué depuis la valise. `Player::play_depuis` ouvre seulement la piste de
+  départ (sinon une piste absente serait enjambée).
+- **Écrans** : « Bibliothèque de <Mac> » en tête des valises (ouverte
+  d'office si elle est seule), albums rangés par initiale d'artiste, champ de
+  recherche (artiste, album, sans accents), vignettes demandées à l'approche
+  de l'écran. « Le morceau arrive du Mac… » pendant l'attente.
+- **Essayé sur l'iPhone le 6 déc.** : catalogue reçu, morceaux joués depuis
+  le Mac. Retouches après l'essai : plus d'écran de choix des valises ;
+  l'app ouvre la valise de l'iPhone (la dernière ouverte, sinon la plus
+  récente), sinon la bibliothèque du Mac, et une bascule « iPhone · MacBook
+  Pro » en tête des albums (un mot par source, de la taille d'une rubrique)
+  passe de l'une à l'autre — l'iMac s'y ajoutera avec plusieurs
+  ordinateurs. Un index A–Z au bord droit du catalogue, comme Contacts
+  (toucher ou glisser).
+- Choix de la v1 : le catalogue n'est **pas** repris au lancement ni choisi
+  pour un passage du Mac (ses morceaux ne sont peut-être pas là) ; les
+  commandes à distance (écran verrouillé) ne téléchargent pas la piste
+  d'avant.
+
+À essayer : le premier catalogue (une à deux minutes pour 2 266 vignettes
+par le Wi-Fi), le délai avant le premier son en Wi-Fi et par Tailscale,
+l'enchaînement quand le téléchargement est plus lent que la piste.
+
 ### Options écartées
 
 | Option | Pourquoi pas |
@@ -774,7 +822,7 @@ Wi-Fi de l'app de bureau compile et démarre sous Linux tel quel.
 | 7 | Rotation | M | 3, 6 | remplacement avec reprise des écoutes ; reste la différence |
 | 4B | Synchronisation Wi-Fi | M | 6 | **faite** (3 nov.) : appairage, passage, valise par différence ; à essayer sur l'iPhone |
 | — | Passage de la lecture Mac ↔ iPhone | S puis M | 4A (option A), 4B (option B) | A **fait** (2 nov.), B **fait** (3 nov.) ; les deux à essayer sur l'iPhone |
-| — | Bibliothèque distante (catalogue, cache de lecture, plusieurs ordinateurs, QR code, serveur sans fenêtre) | L | 4B | **à faire** (plan du 6 déc.) ; l'iMac, sous Linux, demande le QR code |
+| — | Bibliothèque distante (catalogue, cache de lecture, plusieurs ordinateurs, QR code, serveur sans fenêtre) | L | 4B | catalogue et lecture par cache **faits** et essayés sur l'iPhone (6 déc.) ; restent la recherche côté Mac, plusieurs ordinateurs, le QR code (l'iMac, sous Linux, en dépend) et le serveur sans fenêtre |
 
 Une **v1 utilisable** = 0, 1, 2, 4A, 5, 6, avec deux règles seulement
 (« récents » et « peu écoutés ») réglées en ligne de commande. Les thèmes,

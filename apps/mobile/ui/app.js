@@ -8,12 +8,19 @@ const $ = (id) => document.getElementById(id);
 
 const LIBELLES_REGLES = { 'recents': 'Récents', 'peu-ecoutes': 'Peu écoutés' };
 
+// Le catalogue de la bibliothèque du Mac (`distant.rs`), ouvert comme une valise.
+const BIBLIOTHEQUE = '.bibliotheque';
+
 const etat = {
   ecran: 'valises',     // valises | albums | album | file
-  nbValises: 0,
+  nbValises: 0,         // valises de l'iPhone, catalogue du Mac compris
+  locale: null,         // dernière valise de l'iPhone ouverte
+  bib: null,            // résumé du catalogue du Mac, s'il y en a un
   albums: [],
   album: null,          // album affiché dans l'écran « album »
   pochettes: new Map(), // id d'album → URL data: (ou null)
+  distante: false,      // le catalogue du Mac est ouvert
+  recherche: '',        // filtre des albums du catalogue
 };
 
 function el(balise, classe, texte) {
@@ -36,10 +43,25 @@ async function pochette(id) {
   return etat.pochettes.get(id);
 }
 
-function imagePochette(id, classe) {
+// Les vignettes ne sont demandées qu'à l'approche de l'écran : le catalogue
+// porte des milliers d'albums.
+const visibles = new IntersectionObserver((entrees) => {
+  for (const e of entrees) {
+    if (!e.isIntersecting) continue;
+    visibles.unobserve(e.target);
+    pochette(e.target.dataset.album).then((url) => { if (url) e.target.src = url; });
+  }
+}, { rootMargin: '600px 0px' });
+
+function imagePochette(id, classe, paresseuse) {
   const img = el('img', classe);
   img.alt = '';
-  pochette(id).then((url) => { if (url) img.src = url; });
+  if (paresseuse) {
+    img.dataset.album = id;
+    visibles.observe(img);
+  } else {
+    pochette(id).then((url) => { if (url) img.src = url; });
+  }
   return img;
 }
 
@@ -65,58 +87,180 @@ function retour(action) {
   $('retour').onclick = action || null;
 }
 
-const jouer = (albumId, rang) => invoke('jouer', { albumId, rang }).then(rafraichir);
-const aLaSuite = (albumId) => invoke('ajouter_album', { albumId }).then(rafraichir);
+/** Dans le catalogue, le morceau vient du Mac avant de jouer : on le dit. */
+async function attendreMac(promesse) {
+  const minuterie = etat.distante ? setTimeout(() => dire('Le morceau arrive du Mac…'), 400) : null;
+  try {
+    await promesse;
+    if (minuterie) { clearTimeout(minuterie); effacerPassage(); }
+  } catch (e) {
+    if (minuterie) clearTimeout(minuterie);
+    dire(etat.distante ? `Morceau indisponible : ${e}` : String(e));
+  }
+  rafraichir();
+}
+
+const jouer = (albumId, rang) => attendreMac(invoke('jouer', { albumId, rang }));
+const aLaSuite = (albumId) => attendreMac(invoke('ajouter_album', { albumId }));
 
 /* ------------------------------------------------------------ valises */
 
+/** Le nom court d'un ordinateur : « MacBook Pro de François » → « MacBook Pro ». */
+const nomCourt = (n) => (n || 'Mac').replace(/\s+(de|d’|d')\s*\S.*$/i, '').replace(/\.local$/, '');
+
+/** La valise de l'iPhone à ouvrir : la dernière ouverte, sinon la plus récente
+ *  (les noms portent leur date). */
+function valiseLocale(liste) {
+  if (etat.locale && liste.some((v) => v.nom === etat.locale)) return etat.locale;
+  return liste.length ? liste.map((v) => v.nom).sort().at(-1) : null;
+}
+
+/** Pas d'écran de choix : on ouvre la valise de l'iPhone, sinon la
+ *  bibliothèque du Mac ; la bascule en tête des albums passe de l'une à l'autre. */
 async function afficherValises() {
   etat.ecran = 'valises';
+  montrerIndex(null);
   retour(null);
+  const liste = await invoke('valises');
+  const bib = await invoke('bibliotheque').catch(() => null);
+  etat.bib = bib;
+  etat.nbValises = liste.length + (bib ? 1 : 0);
+  const locale = valiseLocale(liste);
+  if (locale && !(etat.distante && bib)) { ouvrirValise(locale); return; }
+  if (bib) { ouvrirValise(BIBLIOTHEQUE); return; }
   const contenu = $('contenu');
   contenu.replaceChildren();
-  const liste = await invoke('valises');
-  etat.nbValises = liste.length;
-  if (!liste.length) {
-    const p = el('p', 'vide');
-    p.append('Aucune valise. Sur le Mac : ',
-      el('code', null, 'rusty-music valise exporter --sortie …'),
-      ', puis glisser le dossier dans les fichiers de l’app (Finder, iPhone branché).');
-    contenu.append(p);
-    return;
-  }
-  // Une seule valise : on l'ouvre directement, sans écran intermédiaire.
-  if (liste.length === 1) {
-    ouvrirValise(liste[0].nom);
-    return;
-  }
-  for (const v of liste) {
-    const b = el('button', 'valise');
-    b.append(el('span', null, v.nom), el('span', 'valise__meta', `${v.albums} albums`));
-    b.onclick = () => ouvrirValise(v.nom);
-    contenu.append(b);
-  }
+  const p = el('p', 'vide');
+  p.append('Rien sur l’iPhone pour l’instant. Sur le Mac, mode Valise : appairer l’iPhone, ',
+    'puis sa bibliothèque arrive ici d’elle-même ; ou préparer une valise.');
+  contenu.append(p);
 }
 
 /* ------------------------------------------------------------- albums */
 
 async function ouvrirValise(nom) {
   etat.albums = await invoke('ouvrir_valise', { nom });
+  etat.distante = nom === BIBLIOTHEQUE;
+  if (!etat.distante) etat.locale = nom;
+  etat.recherche = '';
+  etat.defilement = 0;
   etat.pochettes.clear();
   afficherAlbums();
 }
 
+/** Sans accents ni majuscules, pour la recherche. */
+const plat = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** La rubrique d'un album : sa règle dans une valise, l'initiale de
+ *  l'artiste dans le catalogue (rangé par artiste). */
+function rubrique(a) {
+  if (!etat.distante) return LIBELLES_REGLES[a.regle] || a.regle;
+  const i = plat(a.artiste).trim().charAt(0).toUpperCase();
+  return /[A-Z]/.test(i) ? i : '#';
+}
+
+/** « iPhone · MacBook Pro » en tête des albums : un mot par source, de la
+ *  taille d'une rubrique ; un toucher passe de l'une à l'autre. */
+function bascule() {
+  const b = el('div', 'bascule');
+  const ici = el('button', 'regle bascule__choix', 'iPhone');
+  const mac = el('button', 'regle bascule__choix', nomCourt(etat.bib.mac));
+  (etat.distante ? mac : ici).classList.add('bascule__choix--actif');
+  (etat.distante ? mac : ici).setAttribute('aria-current', 'true');
+  mac.setAttribute('aria-label', `Bibliothèque de ${etat.bib.mac}`);
+  mac.onclick = () => { if (!etat.distante) ouvrirValise(BIBLIOTHEQUE); };
+  ici.onclick = async () => {
+    if (!etat.distante) return;
+    const locale = valiseLocale(await invoke('valises'));
+    if (locale) ouvrirValise(locale);
+    else dire('Aucune valise sur l’iPhone : le Mac en prépare une dans son mode Valise.');
+  };
+  // Pas de valise sur l'iPhone : seul l'ordinateur reste, en titre.
+  if (etat.nbValises > 1) b.append(ici);
+  b.append(mac);
+  return b;
+}
+
 function afficherAlbums() {
   etat.ecran = 'albums';
-  retour(etat.nbValises > 1 ? afficherValises : null);
+  retour(null);
   const contenu = $('contenu');
   contenu.replaceChildren();
+  if (etat.bib) {
+    contenu.append(bascule());
+  }
+  if (etat.distante) {
+    const champ = el('input', etat.bib ? 'recherche recherche--pleine' : 'recherche');
+    champ.type = 'search';
+    champ.placeholder = 'Artiste, album';
+    champ.value = etat.recherche;
+    let attente = null;
+    champ.oninput = () => {
+      clearTimeout(attente);
+      attente = setTimeout(() => {
+        etat.recherche = champ.value;
+        remplirAlbums(liste);
+      }, 200);
+    };
+    const liste = el('div');
+    contenu.append(champ, liste);
+    remplirAlbums(liste);
+  } else {
+    remplirAlbums(contenu);
+  }
+  window.scrollTo(0, etat.defilement || 0);
+}
+
+/* Index A–Z du catalogue, au bord droit comme dans Contacts : toucher ou
+ * glisser le doigt sur une lettre mène à sa rubrique. */
+const index = $('index');
+function montrerIndex(lettres) {
+  index.replaceChildren();
+  index.hidden = !lettres || lettres.length < 2;
+  document.body.classList.toggle('avec-index', !index.hidden);
+  if (index.hidden) return;
+  for (const l of lettres) {
+    const b = el('span', 'index__lettre', l);
+    b.dataset.lettre = l;
+    index.append(b);
+  }
+}
+let derniereLettre = null;
+function allerALettre(x, y) {
+  const c = document.elementFromPoint(x, y);
+  const l = c && c.dataset && c.dataset.lettre;
+  if (!l || l === derniereLettre) return;
+  derniereLettre = l;
+  const titre = document.getElementById(`rubrique-${l}`);
+  if (titre) window.scrollTo(0, titre.getBoundingClientRect().top + window.scrollY - 8);
+}
+index.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  derniereLettre = null;
+  allerALettre(e.touches[0].clientX, e.touches[0].clientY);
+}, { passive: false });
+index.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  allerALettre(e.touches[0].clientX, e.touches[0].clientY);
+}, { passive: false });
+index.addEventListener('click', (e) => { derniereLettre = null; allerALettre(e.clientX, e.clientY); });
+
+function remplirAlbums(contenu) {
+  contenu.replaceChildren();
+  const lettres = [];
+  const cherche = plat(etat.recherche).trim();
+  const albums = cherche
+    ? etat.albums.filter((a) => plat(`${a.artiste} ${a.album}`).includes(cherche))
+    : etat.albums;
+  if (!albums.length) contenu.append(el('p', 'vide', 'Aucun album.'));
   let regle = null;
   let grille = null;
-  for (const a of etat.albums) {
-    if (a.regle !== regle) {
-      regle = a.regle;
-      contenu.append(el('h2', 'regle', LIBELLES_REGLES[regle] || regle));
+  for (const a of albums) {
+    if (rubrique(a) !== regle) {
+      regle = rubrique(a);
+      const titre = el('h2', 'regle', regle);
+      if (etat.distante) { titre.id = `rubrique-${regle}`; lettres.push(regle); }
+      contenu.append(titre);
       grille = el('div', 'grille');
       contenu.append(grille);
     }
@@ -124,7 +268,7 @@ function afficherAlbums() {
     const image = el('div', 'album__image');
     const ouvrir = el('button', 'album__ouvrir');
     ouvrir.setAttribute('aria-label', `${a.album}, ${a.artiste}`);
-    ouvrir.append(imagePochette(a.id, 'album__pochette'));
+    ouvrir.append(imagePochette(a.id, 'album__pochette', true));
     ouvrir.onclick = () => afficherAlbum(a);
     const lire = el('button', 'album__lire');
     lire.setAttribute('aria-label', `Lire ${a.album}`);
@@ -134,7 +278,7 @@ function afficherAlbums() {
     carte.append(image, el('div', 'album__nom', a.album), el('div', 'album__artiste', a.artiste));
     grille.append(carte);
   }
-  window.scrollTo(0, etat.defilement || 0);
+  montrerIndex(etat.distante && etat.ecran === 'albums' ? lettres : null);
 }
 
 /* -------------------------------------------------------------- album */
@@ -142,6 +286,7 @@ function afficherAlbums() {
 async function afficherAlbum(a) {
   if (etat.ecran === 'albums') etat.defilement = window.scrollY;
   etat.ecran = 'album';
+  montrerIndex(null);
   etat.album = a;
   retour(afficherAlbums);
   const contenu = $('contenu');
@@ -195,6 +340,7 @@ function ouvrirFile() {
     else afficherValises();
   };
   etat.ecran = 'file';
+  montrerIndex(null);
   retour(avantFile);
   afficherFile(true);
 }
@@ -218,7 +364,7 @@ async function afficherFile(centrer) {
     const textes = el('span', 'piste__textes');
     textes.append(el('span', 'piste__titre', p.titre), el('span', 'piste__artiste', p.artiste || ''));
     b.append(textes, el('span', 'piste__duree', duree(p.duree_ms)));
-    b.onclick = () => invoke('sauter_a', { rang }).then(rafraichir);
+    b.onclick = () => attendreMac(invoke('sauter_a', { rang }));
     ligne.append(b);
     if (rang >= f.retirable) {
       const x = el('button', 'piste-file__retirer');
@@ -314,6 +460,8 @@ async function recevoirPassage() {
     annoncerPassage(p);
     if (p.nom) {
       etat.albums = p.albums;
+      etat.distante = false;
+      etat.locale = p.nom;
       etat.pochettes.clear();
       afficherAlbums();
       rafraichir();
@@ -321,6 +469,7 @@ async function recevoirPassage() {
   }
   majMac();
   prendreValise();
+  prendreBibliotheque();
 }
 
 /* ------------------------------------------------------- valise Wi-Fi */
@@ -346,7 +495,45 @@ async function prendreValise() {
     clearInterval(suiviValise);
     suiviValise = null;
     if (s.issue) dire(s.issue);
-    if (s.arrivee && etat.ecran === 'valises') afficherValises();
+    // Une valise neuve prend la place de l'ancienne, sauf dans le catalogue.
+    if (s.arrivee && s.nom) etat.locale = s.nom;
+    if (s.arrivee && (etat.ecran === 'valises' || (etat.ecran === 'albums' && !etat.distante))) {
+      afficherValises();
+    }
+  }, 1000);
+}
+
+/** Le catalogue du Mac, mis à jour s'il a changé (`distant.rs`). */
+let suiviBibliotheque = null;
+async function prendreBibliotheque() {
+  if (suiviBibliotheque) return;
+  const lancee = await invoke('bibliotheque_lancer').catch(() => false);
+  if (!lancee) return;
+  let dit = false;
+  suiviBibliotheque = setInterval(async () => {
+    const s = await invoke('bibliotheque_etat').catch(() => null);
+    if (!s) return;
+    if (s.en_cours) {
+      if (s.preparation) { dire('Le Mac prépare le catalogue de sa bibliothèque…'); dit = true; }
+      else if (s.total) { dire(`Catalogue du Mac : ${s.faits} / ${s.total} fichiers.`); dit = true; }
+      return;
+    }
+    clearInterval(suiviBibliotheque);
+    suiviBibliotheque = null;
+    if (s.issue) dire(s.issue);
+    else if (s.arrive) {
+      // Le premier catalogue fait deux « valises » : l'écran des albums
+      // ouvert au lancement doit gagner sa flèche de retour vers la liste.
+      etat.nbValises = await compterValises();
+      if (etat.ecran === 'albums') {
+        etat.defilement = window.scrollY;
+        afficherAlbums();
+      }
+      dire(etat.distante
+        ? 'Nouveau catalogue du Mac : il sera là à la prochaine ouverture de la bibliothèque.'
+        : 'Bibliothèque du Mac à jour : « Mac », en haut, pour l’ouvrir.');
+      if (etat.ecran === 'valises') afficherValises();
+    } else if (dit) effacerPassage();
   }, 1000);
 }
 
@@ -389,7 +576,7 @@ $('vers-mac').onclick = async () => {
 $('file').onclick = ouvrirFile;
 $('pause').onclick = () => { effacerPassage(); invoke('basculer_pause').then(rafraichir); };
 $('suivante').onclick = () => invoke('suivante').then(rafraichir);
-$('precedente').onclick = () => invoke('precedente').then(rafraichir);
+$('precedente').onclick = () => attendreMac(invoke('precedente'));
 
 // Toucher la piste en cours mène à son album.
 $('l-piste').onclick = () => {
@@ -413,6 +600,13 @@ curseur.addEventListener('change', () => {
   invoke('aller_a', { positionMs: Math.round((curseur.value / 1000) * l.duree_ms) }).then(rafraichir);
 });
 
+/** Les valises, et le catalogue du Mac s'il y en a un. */
+async function compterValises() {
+  const bib = await invoke('bibliotheque').catch(() => null);
+  etat.bib = bib;
+  return (await invoke('valises')).length + (bib ? 1 : 0);
+}
+
 /** Au lancement : un passage du Mac s'il y en a un, sinon la valise de la
  *  dernière session, sa file reprise en pause ; sinon la liste des valises. */
 async function demarrer() {
@@ -420,10 +614,12 @@ async function demarrer() {
   const p = await invoke('recevoir_passage').catch(() => null);
   majMac();
   prendreValise();
+  prendreBibliotheque();
   if (p) annoncerPassage(p);
   if (p && p.nom) {
-    etat.nbValises = (await invoke('valises')).length;
+    etat.nbValises = await compterValises();
     etat.albums = p.albums;
+    etat.locale = p.nom;
     afficherAlbums();
     rafraichir();
     return;
@@ -433,8 +629,10 @@ async function demarrer() {
     afficherValises();
     return;
   }
-  etat.nbValises = (await invoke('valises')).length;
+  etat.nbValises = await compterValises();
   etat.albums = r.albums;
+  etat.distante = false;
+  etat.locale = r.nom;
   afficherAlbums();
   rafraichir();
 }

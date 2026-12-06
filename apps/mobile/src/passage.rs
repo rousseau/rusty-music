@@ -41,7 +41,7 @@ fn valise_pour(dossier: &Path, passage: &Passage) -> Option<String> {
         .flatten()
         .filter_map(|e| {
             let base = e.path().join("base.sqlite");
-            if !e.path().join("valise.json").is_file() || !base.is_file() {
+            if !crate::est_valise(&e.path()) || !base.is_file() {
                 return None;
             }
             let conn = Connection::open_with_flags(&base, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;

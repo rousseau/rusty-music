@@ -7990,3 +7990,27 @@ qu'alphaTab accole. Sections, métriques et synchro sur la première portée
 seulement ; le curseur suit la main droite. Un cinquième bouton « Piano »
 dans « Votre partie » tient encore sur une ligne (test de fumée).
 
+## Compagnon iOS : la bibliothèque distante — 6 déc. 2026
+
+Depuis l'iPhone, toute la bibliothèque du Mac, plus seulement la valise
+(`docs/plan-ios-compagnon.md`, « Bibliothèque distante »). Le catalogue est
+une valise sans audio : la base réduite et les écrans de la valise servent
+tels quels, et la mémoire d'écoute suit le même journal.
+
+- Mesure : catalogue de 2 266 albums et 30 577 pistes en 24 s (debug),
+  71 Mo. La table `features` (CLAP, 115 Mo) n'est pas copiée ; restent
+  surtout `tracks` (11 Mo) et l'enrichissement (MusicBrainz, TheAudioDB,
+  popularité).
+- Piège : `Player::play` ouvre la piste 0 puis `jump_to` la piste choisie ;
+  une piste de départ illisible est enjambée. Avec des morceaux téléchargés
+  à la demande, toute la file d'avant serait sautée : `play_depuis` n'ouvre
+  que la piste de départ.
+- Piège : `Player::a_precharger` avance avant d'ouvrir ; s'il propose une
+  piste pas encore téléchargée, elle est perdue. Le préchargement regarde
+  d'abord si `queue[verrou()]` est arrivée.
+- Essai sur l'iPhone : catalogue reçu (préparé en ~15 s par l'app de bureau
+  en release), lecture depuis le Mac. L'entrée « Bibliothèque de <Mac> »
+  restait cachée : une valise rouverte au lancement n'avait pas de retour.
+  D'où, plus d'écran de choix des valises : la bascule « iPhone · MacBook
+  Pro » en tête des albums mène de l'une à l'autre ; et un index A–Z au bord
+  droit pour parcourir 2 266 albums.

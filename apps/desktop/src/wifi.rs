@@ -11,12 +11,16 @@
 //! `handoff.ts` de Disc Player (<https://github.com/eudj1n/snowsky-disc-player>,
 //! licence MIT, © eudj1n) : le Mac ne se tait qu'à l'accusé de l'iPhone, et
 //! l'iPhone qu'à celui du Mac.
+//!
+//! Il sert aussi la **bibliothèque distante** (`docs/plan-ios-compagnon.md`) :
+//! un catalogue de toute la bibliothèque, préparé à la première demande et
+//! chaque fois que la bibliothèque a changé, puis les morceaux un par un.
 
 use std::io::Read;
 
 use rusty_music_valise::appairage::{
-    self, route, Accuse, Appairage, Bonjour, DemandeFichier, EnvoiValise, JournalVerse, Recu,
-    ValiseRecue,
+    self, route, Accuse, Appairage, Bonjour, Catalogue, DemandeFichier, DemandeMorceau,
+    EnvoiValise, JournalVerse, Recu, ValiseRecue,
 };
 use rusty_music_valise::passage::Passage;
 use rusty_music_valise::valise::{self, Journal, JournalValise, Rapport, Selection};
@@ -43,6 +47,17 @@ pub(crate) struct EtatWifi {
     valise: Option<ValisePrete>,
     /// Ce qui s'est passé en dernier, pour le bloc iPhone de Valise.
     dernier: Option<String>,
+    /// Le catalogue de la bibliothèque distante, s'il a été préparé.
+    catalogue: Option<CataloguePret>,
+    /// Un catalogue se prépare sur son fil.
+    catalogue_en_cours: bool,
+}
+
+/// Un catalogue préparé ([`valise::preparer_catalogue`]) dans `dossier`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CataloguePret {
+    catalogue: Catalogue,
+    dossier: PathBuf,
 }
 
 /// Une valise préparée sans son audio ([`valise::preparer`]) : la base, les
@@ -60,6 +75,14 @@ fn dossier_envoi(etat: &Etat) -> PathBuf {
         .parent()
         .map_or_else(std::env::temp_dir, Path::to_path_buf)
         .join("valise-wifi")
+}
+
+/// Où vit le catalogue, avec `catalogue.json` qui le décrit.
+fn dossier_catalogue(etat: &Etat) -> PathBuf {
+    etat.db
+        .parent()
+        .map_or_else(std::env::temp_dir, Path::to_path_buf)
+        .join("catalogue-wifi")
 }
 
 fn fichier(etat: &Etat) -> PathBuf {
@@ -85,6 +108,65 @@ pub(crate) fn demarrer(app: &tauri::AppHandle) {
             envoi,
         });
     }
+    if let Some(c) = std::fs::read(dossier_catalogue(&etat).join("catalogue.json"))
+        .ok()
+        .and_then(|o| serde_json::from_slice::<CataloguePret>(&o).ok())
+        .filter(|c| c.dossier.join("valise.json").is_file())
+    {
+        verrou(&etat.wifi).catalogue = Some(c);
+    }
+}
+
+/// Prépare le catalogue de la bibliothèque sur son fil, dans une connexion à
+/// part : une demi-minute sans tenir le verrou de la bibliothèque.
+fn preparer_catalogue(app: &tauri::AppHandle, version: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let etat = app.state::<Etat>();
+        let racine = dossier_catalogue(&etat);
+        let debut = Instant::now();
+        let issue = (|| -> Result<CataloguePret, String> {
+            let lib = Library::open(&etat.db).map_err(echec)?;
+            let _ = std::fs::remove_dir_all(&racine);
+            let dossier = racine.join(&version);
+            let rapport =
+                valise::preparer_catalogue(&lib, &dossier, |_, _, _| {}).map_err(echec)?;
+            let mut annexes = Vec::new();
+            lister(&dossier, "", &mut annexes).map_err(echec)?;
+            annexes.sort();
+            annexes.retain(|a| a != "valise.json");
+            annexes.push("valise.json".into());
+            let pret = CataloguePret {
+                catalogue: Catalogue {
+                    version: version.clone(),
+                    albums: rapport.albums,
+                    pistes: rapport.pistes,
+                    annexes,
+                },
+                dossier,
+            };
+            std::fs::write(
+                racine.join("catalogue.json"),
+                serde_json::to_vec(&pret).map_err(echec)?,
+            )
+            .map_err(echec)?;
+            Ok(pret)
+        })();
+        let mut w = verrou(&etat.wifi);
+        w.catalogue_en_cours = false;
+        match issue {
+            Ok(pret) => {
+                tracing::info!(
+                    albums = pret.catalogue.albums,
+                    pistes = pret.catalogue.pistes,
+                    secondes = debut.elapsed().as_secs(),
+                    "catalogue de la bibliothèque prêt pour l'iPhone"
+                );
+                w.catalogue = Some(pret);
+            }
+            Err(e) => tracing::warn!(erreur = %e, "catalogue impossible"),
+        }
+    });
 }
 
 /// `true` si le serveur écoute : un iPhone est appairé.
@@ -278,6 +360,12 @@ pub(crate) trait Cote {
     fn valise_recue(&self, nom: &str);
     /// Verse un journal d'écoutes du téléphone ; rend les nouvelles.
     fn journal(&self, journal: Journal) -> Result<usize, String>;
+    /// Le catalogue à jour, ou `None` le temps de le préparer.
+    fn catalogue(&self) -> Option<Catalogue>;
+    /// Le fichier à servir pour `rel` (déjà vérifié), s'il est du catalogue.
+    fn fichier_catalogue(&self, rel: &str) -> Option<PathBuf>;
+    /// Le fichier d'un morceau, si la bibliothèque connaît `chemin`.
+    fn morceau(&self, chemin: &str) -> Option<PathBuf>;
 }
 
 /// Ce que le serveur répond.
@@ -335,6 +423,27 @@ pub(crate) fn traiter(a: &Appairage, r: &Requete, cote: &impl Cote) -> (u16, Cor
                 cote.valise_recue(&v.nom);
                 (204, Corps::Rien)
             }
+            Err(e) => illisible(&e),
+        },
+        ("GET", route::CATALOGUE) => match cote.catalogue() {
+            Some(c) => json(&c),
+            None => (202, Corps::Rien),
+        },
+        ("POST", route::CATALOGUE_FICHIER) => {
+            match serde_json::from_slice::<DemandeFichier>(r.corps) {
+                Ok(d) if appairage::chemin_sur(&d.rel) => match cote.fichier_catalogue(&d.rel) {
+                    Some(f) => (200, Corps::Fichier(f)),
+                    None => (404, Corps::Rien),
+                },
+                Ok(_) => (400, Corps::Rien),
+                Err(e) => illisible(&e),
+            }
+        }
+        ("POST", route::MORCEAU) => match serde_json::from_slice::<DemandeMorceau>(r.corps) {
+            Ok(d) => match cote.morceau(&d.chemin) {
+                Some(f) => (200, Corps::Fichier(f)),
+                None => (404, Corps::Rien),
+            },
             Err(e) => illisible(&e),
         },
         ("POST", route::JOURNAL) => match serde_json::from_slice::<Journal>(r.corps) {
@@ -555,6 +664,42 @@ impl Cote for CoteMac<'_> {
         );
         Ok(import.nouvelles)
     }
+
+    fn catalogue(&self) -> Option<Catalogue> {
+        let version = valise::empreinte_bibliotheque(&verrou(&self.etat.lib)).ok()?;
+        let mut w = verrou(&self.etat.wifi);
+        if let Some(c) = w.catalogue.as_ref() {
+            if c.catalogue.version == version {
+                return Some(c.catalogue.clone());
+            }
+        }
+        // Périmé ou absent : l'iPhone garde le sien en attendant.
+        if !w.catalogue_en_cours {
+            w.catalogue_en_cours = true;
+            drop(w);
+            preparer_catalogue(self.app, version);
+        }
+        None
+    }
+
+    fn fichier_catalogue(&self, rel: &str) -> Option<PathBuf> {
+        let w = verrou(&self.etat.wifi);
+        let c = w.catalogue.as_ref()?;
+        c.catalogue
+            .annexes
+            .iter()
+            .any(|a| a == rel)
+            .then(|| c.dossier.join(rel))
+    }
+
+    fn morceau(&self, chemin: &str) -> Option<PathBuf> {
+        // Seul un chemin que la base connaît : le jeton n'ouvre pas le disque.
+        let connu = verrou(&self.etat.lib)
+            .pistes_par_chemins(&[chemin.to_string()])
+            .is_ok_and(|t| !t.is_empty());
+        let f = PathBuf::from(chemin);
+        (connu && f.is_file()).then_some(f)
+    }
 }
 
 /// Ce que le bloc iPhone de Valise montre du Wi-Fi.
@@ -631,6 +776,9 @@ mod tests {
         fichiers: HashMap<String, PathBuf>,
         valises_recues: RefCell<Vec<String>>,
         journaux: RefCell<Vec<Journal>>,
+        catalogue: Option<Catalogue>,
+        /// chemin d'origine → fichier servi.
+        morceaux: HashMap<String, PathBuf>,
     }
 
     impl Cote for Faux {
@@ -671,6 +819,15 @@ mod tests {
             let n = journal.ecoutes.len();
             self.journaux.borrow_mut().push(journal);
             Ok(n)
+        }
+        fn catalogue(&self) -> Option<Catalogue> {
+            self.catalogue.clone()
+        }
+        fn fichier_catalogue(&self, rel: &str) -> Option<PathBuf> {
+            self.fichiers.get(rel).cloned()
+        }
+        fn morceau(&self, chemin: &str) -> Option<PathBuf> {
+            self.morceaux.get(chemin).cloned()
         }
     }
 
@@ -828,6 +985,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn le_catalogue_se_fait_attendre_et_ne_sert_que_les_morceaux_connus() {
+        let a = appairage();
+        let jeton = a.autorisation();
+        let mut f = Faux::default();
+        // Pas encore prêt : 202, l'iPhone redemandera.
+        assert_eq!(
+            traiter(&a, &requete(&jeton, "GET", route::CATALOGUE, b""), &f).0,
+            202
+        );
+        f.catalogue = Some(Catalogue {
+            version: "v1".into(),
+            albums: 1,
+            pistes: 1,
+            annexes: vec!["valise.json".into()],
+        });
+        f.morceaux = HashMap::from([("/m/a.mp3".into(), PathBuf::from("/m/a.mp3"))]);
+        assert_eq!(
+            traiter(&a, &requete(&jeton, "GET", route::CATALOGUE, b""), &f).0,
+            200
+        );
+        let morceau = |c: &str| serde_json::to_vec(&DemandeMorceau { chemin: c.into() }).unwrap();
+        let corps = morceau("/m/a.mp3");
+        assert_eq!(
+            traiter(&a, &requete(&jeton, "POST", route::MORCEAU, &corps), &f),
+            (200, Corps::Fichier("/m/a.mp3".into()))
+        );
+        let corps = morceau("/etc/passwd");
+        assert_eq!(
+            traiter(&a, &requete(&jeton, "POST", route::MORCEAU, &corps), &f).0,
+            404
+        );
+        let corps = serde_json::to_vec(&DemandeFichier {
+            rel: "../base.sqlite".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            traiter(
+                &a,
+                &requete(&jeton, "POST", route::CATALOGUE_FICHIER, &corps),
+                &f
+            )
+            .0,
+            400
+        );
+    }
+
     /// Le client de l'iPhone (`rusty_music_valise::appairage::Client`) contre un
     /// vrai `tiny_http` sur la boucle locale : passage, puis valise.
     #[test]
@@ -860,7 +1064,14 @@ mod tests {
             let f = Faux {
                 attente: Some(passage(5)),
                 valise: Some(envoi),
-                fichiers: HashMap::from([("audio/a/01.mp3".into(), source)]),
+                fichiers: HashMap::from([("audio/a/01.mp3".into(), source.clone())]),
+                catalogue: Some(Catalogue {
+                    version: "v1".into(),
+                    albums: 1,
+                    pistes: 1,
+                    annexes: vec!["valise.json".into()],
+                }),
+                morceaux: HashMap::from([(source.display().to_string(), source)]),
                 ..Default::default()
             };
             for mut req in serveur.incoming_requests() {
@@ -920,6 +1131,18 @@ mod tests {
         };
         assert_eq!(client.envoyer_journal(&journal).unwrap(), 1);
         client.accuser_valise("valise-essai").unwrap();
+
+        assert_eq!(client.catalogue().unwrap().unwrap().version, "v1");
+        let morceau = dossier.join("morceau.mp3");
+        assert_eq!(
+            client
+                .telecharger_morceau(&source.display().to_string(), &morceau)
+                .unwrap(),
+            300_000
+        );
+        assert!(client
+            .telecharger_morceau("/etc/passwd", &dossier.join("x"))
+            .is_err());
 
         // Un autre jeton : le client le dit, sans chercher plus loin.
         let intrus = Appairage {

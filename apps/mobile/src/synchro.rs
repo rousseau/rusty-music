@@ -95,7 +95,7 @@ fn valises(dossier: &Path) -> Vec<PathBuf> {
 
 /// Chemin d'origine → (fichier sur le téléphone, taille), pour tout ce que
 /// portent les valises présentes.
-fn deja_la(dossier: &Path) -> HashMap<String, (PathBuf, u64)> {
+pub(crate) fn deja_la(dossier: &Path) -> HashMap<String, (PathBuf, u64)> {
     let mut index = HashMap::new();
     for racine in valises(dossier) {
         let Ok(conn) = Connection::open_with_flags(
@@ -232,6 +232,8 @@ fn synchroniser(etat: &Etat) -> Result<Option<String>, String> {
         .iter()
         .filter(|r| **r != finale)
         .filter_map(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
+        // Le catalogue n'est pas une valise qu'on remplace.
+        .filter(|n| !n.starts_with('.'))
         .collect();
     if !retirables.is_empty() {
         std::fs::write(

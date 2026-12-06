@@ -573,6 +573,12 @@ enum ValiseCmd {
         #[arg(long)]
         essai: bool,
     },
+    /// Prépare le catalogue de la bibliothèque distante : toute la
+    /// bibliothèque, sans audio, en vignettes
+    Catalogue {
+        /// Dossier de sortie (absent ou vide)
+        sortie: PathBuf,
+    },
     /// Verse dans la base les écoutes faites sur le téléphone (journal.json)
     Importer {
         /// Le journal, ou le dossier de la valise qui le contient
@@ -2617,6 +2623,26 @@ fn main() -> Result<()> {
                 wav::ecrire(&sortie, &p.gauche, &p.droite, SR)?;
                 println!("{:<10} {energie:>10.6}  {}", p.nom, sortie.display());
             }
+        }
+        Cmd::Valise {
+            action: ValiseCmd::Catalogue { sortie },
+        } => {
+            let debut = Instant::now();
+            let rapport =
+                rusty_music_valise::valise::preparer_catalogue(&lib, &sortie, |i, n, _| {
+                    if i % 200 == 0 {
+                        eprintln!("[{i}/{n}]");
+                    }
+                })?;
+            println!(
+                "catalogue écrit dans {} : {} albums, {} pistes, {} sans pochette, {} fichiers introuvables, en {}",
+                sortie.display(),
+                rapport.albums,
+                rapport.pistes,
+                rapport.sans_pochette,
+                rapport.manquants.len(),
+                duree_h(debut.elapsed().as_secs_f64())
+            );
         }
         Cmd::Valise {
             action: ValiseCmd::Importer { journal },
