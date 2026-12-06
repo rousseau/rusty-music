@@ -30,8 +30,8 @@ cmake requis) ; Ollama reste un choix (`crates/lama/src/ollama.rs`).
 - Démixage : HTDemucs via `demucs-core` (Burn, pas d'export ONNX :
   `docs/module3-demixage.md`) ; BS-RoFormer « SW » porté en Burn, `.ckpt`
   d'origine téléchargé à la source, jamais redistribué (`docs/module3-roformer.md`).
-- Par `ort` (ONNX Runtime) : AERO (« HD », `crates/superres`), Basic Pitch,
-  ADTOF et ChordMini (accords, `crates/transcription`). Beat This! par `rten`. MuScriptor et
+- Par `ort` (ONNX Runtime) : AERO (« HD », `crates/superres`), Basic Pitch et
+  ADTOF (`crates/transcription`). Beat This! par `rten`. MuScriptor et
   all-in-one portés en Burn.
 - Interface : HTML/CSS/JS + WebGL dans **Tauri**. `rerun` = diagnostic de dev
   seulement. Le moteur expose ses données en JSON ou binaire.
@@ -121,10 +121,11 @@ migration (`db::schema::migrations`, `PRAGMA user_version`). Pièges : README.
   (réseau, routage), `docs/carto-anneau.md`, `docs/frise-filiations.md`,
   `docs/nommage-familles.md`, `docs/recherche-llm-playlist.md` (Lama),
   `docs/recherche-lama-sans-ollama.md` (Lama sans Ollama).
-- **Pratiquer, Créer** : `docs/ui-spec-editeur.md` (l'établi, décision 13), `docs/plan-editer-pratique-creation.md`, `docs/plan-accords.md` (accords, diagrammes et doigtés de guitare)
+- **Pratiquer, Créer** : `docs/ui-spec-editeur.md` (l'établi, décision 13), `docs/plan-editer-pratique-creation.md`, `docs/plan-accords.md` (diagrammes et doigtés de guitare guidés par les accords)
   et `docs/recherche-editer-pratique-creation.md`, `docs/module3-demixage.md`,
   `docs/module3-roformer.md` ; coach de pratique (jeu comparé à la
-  référence) : `docs/recherche-coach-pratique.md`.
+  référence) : `docs/recherche-coach-pratique.md` ; armure et accords tirés
+  de toutes les partitions (`ensemble.rs`) : banc `experiments/ensemble/`.
 - **enrichissement** : `docs/data-sources.md`, `docs/enrichissement-lecteur.md`,
   `docs/popularite.md` ; croiser tags, sources en ligne et empreintes :
   `docs/recherche-enrichissement-croise.md`.

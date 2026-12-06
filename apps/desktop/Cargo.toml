@@ -13,6 +13,12 @@ tauri-build.workspace = true
 serde_json.workspace = true
 
 [dependencies]
+# V28 (macOS) : compter les cœurs de performance (`sysctlbyname`) et donner
+# aux fils de transposition la classe « initiée par l'utilisateur »
+# (`pthread_set_qos_class_self_np`) ; partout : la date locale du serveur
+# Wi-Fi (`localtime_r`, `wifi.rs`). Déjà dans le graphe (tokio, cpal…),
+# mêmes version et licence (MIT ou Apache-2.0) : un nouvel usage.
+libc = "0.2"
 rusty-music-core = { path = "../../crates/core" }
 rusty-music-enrichissement = { path = "../../crates/enrichissement" }
 rusty-music-lama = { path = "../../crates/lama" }
@@ -70,11 +76,6 @@ default-features = false
 features = ["use_dbus"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# V28 : compter les cœurs de performance (`sysctlbyname`) et donner aux fils
-# de transposition la classe « initiée par l'utilisateur » (`pthread_set_qos_
-# class_self_np`). Déjà dans le graphe (tokio, cpal…), mêmes version et
-# licence (MIT ou Apache-2.0) : un nouvel usage.
-libc = "0.2"
 # Les phases du trackpad pour le scratch du vinyle (`src/trackpad.rs`) : un
 # moniteur local d'AppKit. Déjà dans le graphe par tao et wry, mêmes versions
 # et licence (MIT) : un nouvel usage.

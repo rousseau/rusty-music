@@ -15,42 +15,45 @@ rien ne poussait vers la sienne. Aucune notion d'harmonie dans le pipeline.
 
 ## Ce qui est fait
 
-1. **Détection, à l'audio** — `crates/transcription/src/accords/`.
-   ChordNet « 2E1D » de ChordMini (MIT), export ONNX de
-   `musetric/chordmini-onnx` lu tel quel par `ort` (17 Mo, téléchargé au
-   premier usage). Entrée : la CQT de librosa (144 cases, 24 par octave, pas
-   de 2048 à 22 050 Hz), **réécrite en Rust** pas à pas (`cqt.rs`) ; écart
-   moyen 1e-4 (en log) avec `librosa.cqt`, 80 ms pour 20 s
-   (`experiments/accords/parite_cqt.py`). Signal : la somme des stems sans
-   voix ni batterie, moyenne des canaux (le réseau est sensible au gain).
-   Sortie : 170 classes (12 fondamentales × 14 natures, X, N), lissées sur
-   9 trames, puis **un accord par temps** de Beat This! (vote des trames),
-   les temps voisins fondus en segments. Cache `accords.json` à côté des
-   stems ; commande `accords`.
-2. **Formes de guitare** — `accords/formes.rs`. Les cinq formes mobiles
-   CAGED (do, la, sol, mi, ré) pour les 14 natures ; à la frette 0, les
-   accords ouverts ; plus haut, barrés et formes mobiles. Un test vérifie
-   que chaque forme de chaque accord ne joue que des notes de l'accord.
-3. **Doigtés guidés** — `guitare::poser_selon_accords`. Un doigté dont
+**Source des accords : l'ensemble des partitions** (`transcription::ensemble`,
+6 déc., commande `ensemble_du_morceau`) : chroma pondéré par rôle, la basse
+pour la fondamentale, Viterbi par temps ; banc Isophonics majmin 0,74. Une
+première version (PR 5, 5 déc.) détectait les accords à l'audio par
+ChordMini (ChordNet « 2E1D », ONNX, CQT de librosa réécrite en Rust) ;
+**retirée le 6 déc.** au profit de l'ensemble (décision de François : « tes
+accords, mes formes »). Elle reste dans l'historique de la PR 5 si un banc
+veut la confronter à l'ensemble.
+
+1. **Formes de guitare** — `crates/transcription/src/accords/formes.rs`. Les
+   cinq formes mobiles CAGED (do, la, sol, mi, ré) pour 15 natures, dont les
+   accords de puissance « 5 » (fondamentale, quinte, octave) ; à la frette 0,
+   les accords ouverts ; plus haut, barrés et formes mobiles. Un test vérifie
+   que chaque forme de chaque accord ne joue que des notes de l'accord. Les
+   noms de l'ensemble (« C#m », « Eb7 », « A5 ») se lisent par
+   `Accord::du_nom` ; `ensemble::segments` les convertit.
+2. **Doigtés guidés** — `guitare::poser_selon_accords`. Un doigté dont
    toutes les notes tombent dans une forme de l'accord du moment coûte 2 de
    moins (deux frettes de déplacement) ; le Viterbi garde la forme qui bouge
-   le moins la main. Le diagramme montré est la forme retenue par le chemin
-   (`formes` de la transcription). Une transcription de guitare en cache est
-   reposée quand les accords arrivent, sans retranscrire.
-4. **Partitions** — `pratiquer.js`. `{ch "Am"}` sur le temps où l'accord
-   commence (le temps le plus proche), rappelé en tête de chaque ligne de
-   quatre mesures ; guitare : diagrammes (`\chord`, barré, première case),
-   basse, voix, piano : le nom seul. Bouton **« Grille »** (guitare) : une
-   barre oblique par temps et les accords au-dessus, sans transcription.
+   le moins la main. Les accords sont ceux de l'ensemble, les notes de la
+   guitare comprises. La transcription garde la forme retenue par accord
+   (`formes`) et l'empreinte des accords qui l'ont guidée
+   (`accords_guides`, `ensemble::signature`) : quand une partie de plus
+   change l'harmonie, le doigté se repose sans retranscrire (le moteur à la
+   lecture du cache, l'interface en redemandant la guitare une fois).
+3. **Partitions** — `pratiquer.js`. Les noms au-dessus de la portée
+   principale (l'ensemble, 6 déc.) ; à la guitare, les **diagrammes**
+   (`\chord`, barré, première case) : la forme du doigté, sinon la forme par
+   défaut (`VueEnsemble::formes`). Ailleurs, le nom seul, sans diagramme
+   vide. Bouton **« Grille »** (guitare) : une barre oblique par temps et les
+   accords au-dessus ; il suffit qu'une autre partie soit calculée.
 
 ## À faire
 
 - Essai réel sur « Do Nothing » et deux ou trois grilles connues ; noter les
-  accords faux (renversements, accords absents du vocabulaire : 9, 11, 13,
-  accords de puissance).
+  doigtés encore faux.
 - Basse : préférer la case de la fondamentale de l'accord (léger).
-- Accords de puissance (quinte seule) et renversements (`/basse`) : le
-  vocabulaire de ChordMini n'en a pas ; la basse transcrite pourrait donner
-  le renversement.
+- Renversements (`/basse`) : la basse transcrite pourrait les donner.
+- Natures que l'ensemble ne nomme pas encore (maj7, 6, sus2, aug…) : les
+  formes existent déjà.
 - Piano : un petit clavier dessiné pour la position (alphaTab n'a pas de
   diagramme de clavier).

@@ -14,20 +14,24 @@ use serde::Serialize;
 
 use crate::{echec, en_cours, lecture_courante, verrou, Etat};
 
-/// Le Mac appairé, s'il répond. Un refus (jeton oublié par le Mac) efface
-/// l'appairage : le bouton disparaît jusqu'au prochain câble.
+/// Le Mac appairé au câble, s'il répond. Un refus (jeton oublié par le Mac)
+/// efface l'appairage : le bouton disparaît jusqu'au prochain câble.
 pub(crate) fn joindre(etat: &Etat) -> Option<(Client, Bonjour)> {
-    let chemin = etat.dossier.join(appairage::FICHIER);
-    let a = Appairage::lire(&chemin).ok()?;
-    let preferee = verrou(&etat.adresse_mac).clone();
+    joindre_avec(etat, &etat.dossier.join(appairage::FICHIER))
+}
+
+/// L'ordinateur de l'appairage `chemin` (`distant::Source`), s'il répond.
+pub(crate) fn joindre_avec(etat: &Etat, chemin: &std::path::Path) -> Option<(Client, Bonjour)> {
+    let a = Appairage::lire(chemin).ok()?;
+    let preferee = verrou(&etat.adresse_mac).get(chemin).cloned();
     match Client::joindre(&a, preferee.as_deref()) {
         Ok((client, bonjour)) => {
-            *verrou(&etat.adresse_mac) = Some(client.adresse().to_string());
+            verrou(&etat.adresse_mac).insert(chemin.to_path_buf(), client.adresse().to_string());
             Some((client, bonjour))
         }
         Err(Error::AccesRefuse(raison)) => {
             tracing::warn!(%raison, "appairage refusé par le Mac, effacé");
-            let _ = std::fs::remove_file(&chemin);
+            let _ = std::fs::remove_file(chemin);
             None
         }
         Err(e) => {
@@ -135,7 +139,7 @@ mod tests {
             fichiers: Arc::new(RwLock::new(HashMap::new())),
             gains: Arc::new(RwLock::new(HashMap::new())),
             precharge: Mutex::new(()),
-            adresse_mac: Mutex::new(None),
+            adresse_mac: Mutex::default(),
             dernier_passage: Mutex::new(0),
             synchro: Mutex::new(crate::synchro::EtatSynchro::default()),
             cache: dossier.join("cache"),

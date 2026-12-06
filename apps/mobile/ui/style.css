@@ -88,12 +88,50 @@ button:active { opacity: .6; }
   -webkit-appearance: none; appearance: none;
 }
 .recherche::placeholder { color: var(--mut); }
-/* Bascule « iPhone · Mac » : deux titres de rubrique, l'inactif estompé. */
-.bascule { display: flex; gap: 20px; margin: 6px 0 12px; }
-.bascule .bascule__choix { margin: 0; line-height: var(--cible); color: var(--mut); }
-.bascule .bascule__choix--actif { color: var(--txt); }
-.recherche--pleine { width: 100%; margin-left: 0; }
-.grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
+/* En-tête des albums : la source (pastilles), puis la vue du catalogue
+ * (onglets soulignés). Deux lignes basses, l'écran reste aux pochettes. */
+.tete { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 4px; }
+.bascule {
+  display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none;
+  margin: 0 calc(-1 * var(--gouttiere)); padding: 0 var(--gouttiere);
+}
+.bascule::-webkit-scrollbar { display: none; }
+.bascule__choix {
+  flex: none; height: 34px; padding: 0 14px; border-radius: 17px; white-space: nowrap;
+  background: var(--panel2); color: var(--mut); font-size: 15px; font-weight: 500;
+}
+.bascule__choix--actif { background: var(--txt); color: var(--bg); }
+.vues { display: flex; gap: 24px; border-bottom: .5px solid var(--line); }
+.vues__choix {
+  height: 40px; font-size: 16px; font-weight: 600; color: var(--mut);
+  border-bottom: 2px solid transparent; margin-bottom: -.5px;
+}
+.vues__choix--actif { color: var(--txt); border-bottom-color: var(--accent); }
+.recherche--pleine { width: 100%; margin: 12px 0 0; }
+/* Rubrique de la grille : une lettre, ou une règle de valise. */
+.rubrique { font-size: 15px; font-weight: 700; color: var(--accent); margin: 18px 0 8px; }
+/* Vue « Sélection » : des rangées qui défilent au doigt. */
+.rangee { margin: 0 calc(-1 * var(--gouttiere)) 4px; }
+.rangee__titre { font-size: 18px; font-weight: 600; margin: 18px 0 8px; }
+.rangee .rangee__titre { margin-left: var(--gouttiere); }
+.rangee__defile {
+  display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity;
+  padding: 0 var(--gouttiere) 4px; scroll-padding: 0 var(--gouttiere); scrollbar-width: none;
+}
+.rangee__defile::-webkit-scrollbar { display: none; }
+.rangee__defile > * { flex: none; width: 116px; scroll-snap-align: start; }
+/* Vue « Playlists » : une liste, mosaïque à gauche. */
+.ligne-playlist {
+  display: flex; align-items: center; gap: 14px; width: 100%; text-align: left;
+  padding: 10px 0; border-bottom: .5px solid var(--line);
+}
+.ligne-playlist__mosaique { width: 60px; height: 60px; flex: none; border-radius: 6px; background: var(--panel2); }
+.mosaique { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
+.mosaique--une { grid-template-columns: 1fr; }
+.mosaique__image { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.piste__pochette { width: 40px; height: 40px; border-radius: 6px; flex: none; background: var(--panel2); object-fit: cover; }
+/* Trois pochettes par ligne sur un iPhone. */
+.grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 10px; }
 .album { min-width: 0; }
 .album__image { position: relative; }
 .album__ouvrir { display: block; width: 100%; text-align: left; }
@@ -109,8 +147,11 @@ button:active { opacity: .6; }
   border: .5px solid rgba(237, 232, 220, .15);
 }
 .album__lire .icone { width: 20px; height: 20px; margin-left: 2px; }
-.album__nom { font-size: 15px; font-weight: 500; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.album__artiste { font-size: 13px; color: var(--mut); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grille .album__lire, .rangee__defile .album__lire { right: 5px; bottom: 5px; width: 32px; height: 32px; }
+.grille .album__lire .icone, .rangee__defile .album__lire .icone { width: 15px; height: 15px; }
+.album__pochette { border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
+.album__nom { font-size: 13px; font-weight: 500; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.album__artiste { font-size: 12px; color: var(--mut); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Vue album : pochette centrée, titre, bouton « Lire » en pilule. */
 .entete-album { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 8px 0 20px; }

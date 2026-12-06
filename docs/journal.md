@@ -7990,35 +7990,6 @@ qu'alphaTab accole. Sections, métriques et synchro sur la première portée
 seulement ; le curseur suit la main droite. Un cinquième bouton « Piano »
 dans « Votre partie » tient encore sur une ligne (test de fumée).
 
-## Pratiquer : les accords sur les partitions — 5 déc. 2026
-
-Constat à l'essai de « Do Nothing » (The Smile) : les doigtés de guitare
-ne sont pas ceux du guitariste. Le doigté ne voyait que les notes
-transcrites, souvent incomplètes ; rien ne le poussait vers la forme que
-plaque un guitariste. Plan et détail : `docs/plan-accords.md`.
-
-**Détection.** ChordMini (ChordNet « 2E1D », MIT), par l'export ONNX de
-`musetric/chordmini-onnx`, exécuté par `ort` comme Basic Pitch. La CQT de
-librosa sur laquelle le réseau a appris est refaite en Rust
-(`accords/cqt.rs`) : sous-échantillonnage d'avance, octave par octave une
-TFD de 512 points projetée sur des filtres de Hann normés en L1, creusés à
-1 %, division par deux par un RIF de Kaiser (comme l'hôte de référence de
-l'export, au lieu de soxr). Parité sur un signal d'accords synthétiques :
-écart moyen 1e-4 en log, maximum 0,06 ; 80 ms pour 20 s. Le réseau lui-même
-n'a pas pu tourner ici (poids téléchargés à la source dans l'application) :
-l'essai réel reste à faire.
-
-**Doigtés.** Formes CAGED pour 14 natures, chacune vérifiée note à note par
-un test. Un doigté qui tombe dans une forme de l'accord coûte 2 de moins.
-Exemple du test : si3 et ré4 seuls, sans accord, si à vide et ré en 7e case
-sur sol ; sous un sol majeur, le barré en 3e case.
-
-**Partitions.** Noms d'accords sur les quatre parties sauf la batterie,
-diagrammes pour la guitare, et un bouton « Grille » (barres obliques).
-alphaTab crée seul un accord nommé sans être déclaré : sur la basse, la voix
-et le piano, `sansDiagrammeVide` lui retire son diagramme vide. Un temps
-pointé a déjà ses accolades (`.2{d}`) : le nom s'y ajoute (`.2{d ch "Am"}`).
-
 ## Compagnon iOS : la bibliothèque distante — 6 déc. 2026
 
 Depuis l'iPhone, toute la bibliothèque du Mac, plus seulement la valise
@@ -8043,3 +8014,107 @@ tels quels, et la mémoire d'écoute suit le même journal.
   D'où, plus d'écran de choix des valises : la bascule « iPhone · MacBook
   Pro » en tête des albums mène de l'une à l'autre ; et un index A–Z au bord
   droit pour parcourir 2 266 albums.
+
+## Compagnon iOS : l'iMac, les playlists et les rangées du Mac — 6 déc. 2026
+
+- **L'iMac (Bazzite) comme second ordinateur** : construit en release dans
+  le distrobox `rusty` (11 min), appairé par `rusty-music valise appairer
+  --nom iMac`, appairage déposé sur l'iPhone par `devicectl`
+  (`appairages/imac.json`). Piège : firewalld (zone `homeserver`) ne laisse
+  passer que ses services listés, ssh compris ; il a fallu y ouvrir
+  47391/tcp, aussi pour Tailscale (`tailscale0` hors zone suit la zone par
+  défaut). Catalogue de l'iMac : 2 205 albums, 28 468 pistes, arrivé sur
+  l'iPhone en environ deux minutes.
+- **Piège** : l'iPhone n'actualisait les ordinateurs qu'au lancement ; un
+  ordinateur injoignable à ce moment-là ne revenait qu'au lancement
+  suivant. L'actualisation repart désormais au retour au premier plan.
+- **Playlists et rangées** : `GET /v1/selections` répond en 3 s sur le
+  MacBook (page d'accueil calculée à la demande) : 8 rangées, 1 playlist.
+  L'iPhone en montre Playlists, Derniers ajouts, Au hasard et quatre autres
+  rangées au plus ; « Funk Luciole » s'y joue depuis le Mac.
+
+## Pratiquer : l'armure et les accords tirés de toutes les partitions — 6 déc. 2026
+
+Lues ensemble, les partitions d'un morceau se contredisent là où elles se
+trompent. Sur deux morceaux de rock transcrits en entier (cinq parties) :
+25 à 38 % des notes de la voix hors de la gamme, 22 à 36 % à un demi-ton
+de l'accord en cours (pYIN qui hésite entre deux demi-tons) ; 13 à 44 % des
+notes de basse hors de l'harmonie de la guitare et du piano ; 72 notes
+identiques entre guitare et piano (fuite d'un stem dans l'autre) ; la
+batterie 17 à 22 ms en avance sur la grille, basse et guitare 8 ms en
+retard.
+
+Premier usage de cet ensemble (`crates/transcription/src/ensemble.rs`) :
+- **tonalité** : profils de Krumhansl–Kessler sur l'histogramme des classes
+  de hauteur de toutes les parties, pondéré par la durée ; l'armure de la
+  majeure (ou de la relative majeure) va sur toutes les partitions, et les
+  notes s'écrivent dans ses altérations (ré♯ en mi majeur, mi♭ en do
+  mineur) ;
+- **accords** à chaque temps de la pulsation : chroma pondéré (harmonie 1,
+  basse 0,6, mélodie 0,25), la basse vote pour la fondamentale, gabarits
+  maj, m, 7, m7, 5, sus4, dim et « pas d'accord », lissage de Viterbi ;
+  écrits au-dessus de la portée principale (`{ch "C#m"}` d'alphaTex, la
+  note coupée et liée là où l'accord change).
+
+L'interface y gagne un seul bouton, « Calculer les partitions », pour tous
+les instruments détectés (batterie et voix sans attendre les conditions de
+MuScriptor).
+
+**Banc contre Isophonics** (`experiments/ensemble/`, 30 morceaux de la
+bibliothèque : 27 Beatles, 3 Queen ; démixage SW, pulsation et
+transcription de l'application ; `mir_eval`, décalage cherché à ±3 s) :
+
+| | tonalité | root | majmin | thirds |
+|---|---|---|---|---|
+| sans pénalités, 30 morceaux | 0,687 | 0,748 | 0,443 | 0,679 |
+| pénalités, 10 morceaux de réglage | 0,520 | 0,830 | 0,815 | 0,813 |
+| pénalités, 20 morceaux non vus | 0,770 | 0,729 | 0,695 | 0,696 |
+| pénalités, 30 morceaux | 0,687 | 0,763 | 0,735 | 0,735 |
+
+- Les accords de quinte (« A5 ») et sus4 gagnaient trop souvent : faux en
+  `majmin`. Une pénalité par qualité (5 : 0,15 ; sus4 : 0,12 ; dim : 0,05 ;
+  7 et m7 : 0,04), réglée sur 10 morceaux, tient sur les 20 autres (majmin
+  0,416 → 0,695). Les autres réglages (poids, bonus de basse, coût de
+  changement, seuil du silence) sont plats.
+- Tonalité : Krumhansl–Kessler reste le meilleur (Temperley 0,607, Albrecht
+  0,610) ; poids par partie, tonalité tirée des accords ou bonus du dernier
+  accord n'aident pas. Les erreurs sont surtout quinte, relative ou
+  homonyme sur les morceaux du medley d'*Abbey Road*, plus une
+  incohérence d'Isophonics (« Across the Universe » : keylab en ré, ses
+  propres accords en ré♭).
+- « Another One Bites the Dust » (root 0,18, fa mineur pour mi mineur) :
+  notre fichier est sans doute une autre version, accordée un demi-ton
+  plus haut.
+
+Pistes ouvertes, non faites : recaler la voix d'un demi-ton sur l'accord,
+une grille de temps commune, retirer la fuite guitare/piano, signaler les
+notes suspectes.
+
+## Pratiquer : diagrammes et doigtés de guitare guidés par les accords — 6 déc. 2026
+
+Constat à l'essai de « Do Nothing » (The Smile, 5 déc.) : les doigtés de
+guitare ne sont pas ceux du guitariste. Le doigté ne voyait que les notes
+transcrites, souvent incomplètes ; rien ne le poussait vers la forme que
+plaque un guitariste. Plan et détail : `docs/plan-accords.md`.
+
+**Accords.** Ceux de l'ensemble des partitions (entrée précédente). Une
+première version détectait les accords à l'audio par ChordMini (ChordNet
+« 2E1D », ONNX, CQT de librosa refaite en Rust, parité 1e-4 en log) ; elle
+n'a jamais tourné sur un vrai morceau (Hugging Face injoignable depuis
+l'environnement de travail) et a été retirée au profit de l'ensemble, déjà
+mesuré sur Isophonics. Elle reste dans l'historique de la PR 5.
+
+**Doigtés.** Formes CAGED pour 15 natures, accords de puissance compris,
+chacune vérifiée note à note par un test. Un doigté qui tombe dans une
+forme de l'accord coûte 2 de moins. Exemple du test : si3 et ré4 seuls,
+sans accord, si à vide et ré en 7e case sur sol ; sous un sol majeur, le
+barré en 3e case. Les accords de l'ensemble dépendent de la guitare
+elle-même : le doigté se pose sur l'ensemble calculé avec ses notes, et
+garde l'empreinte des accords ; une partie de plus qui les change le fait
+reposer, sans retranscrire.
+
+**Partitions.** Diagrammes au-dessus de la guitare (la forme retenue par le
+doigté, sinon la forme par défaut), et un bouton « Grille » (barres
+obliques, un temps par barre). alphaTab crée seul un accord nommé sans être
+déclaré : sur la basse, la voix et le piano, `sansDiagrammeVide` lui retire
+son diagramme vide.

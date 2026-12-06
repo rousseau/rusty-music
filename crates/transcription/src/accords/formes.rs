@@ -167,6 +167,12 @@ fn gabarits(nature: Nature) -> Vec<Gabarit> {
             d([X, X, o(0), o(1), o(0), o(1)]),
             e([o(0), o(1), o(2), o(0), o(2), o(0)]),
         ],
+        // Accords de puissance : fondamentale, quinte, octave, sur la corde
+        // de mi ou de la, sans barré.
+        Nature::Cinq => vec![
+            g([o(0), o(2), o(2), X, X, X]),
+            c([X, o(0), o(2), o(2), X, X]),
+        ],
         Nature::Hdim7 => vec![
             a([X, o(0), o(1), o(0), o(1), X]),
             d([X, X, o(0), o(1), o(1), o(1)]),

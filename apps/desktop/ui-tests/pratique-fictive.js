@@ -178,6 +178,23 @@ async function guitareEtVoixTranscrites(page) {
     window.__FIXTURES__.stems_existants = (a) =>
       ["drums", "bass", "other", "vocals", "guitar", "piano"].map((n) => [n, `/stems/${a.path.split("/").pop()}/${n}.wav`]);
     window.__FIXTURES__.transcriptions_en_cache = ["guitar-muscriptor", "vocals", "piano-muscriptor"];
+    // L'harmonie de l'ensemble : do♯ mineur (quatre dièses) ; mi au premier
+    // temps de chaque mesure, do♯ mineur au troisième.
+    const accord = (mesure, seizieme, nom, fondamentale) => ({
+      debut_s: 0.5 + 2 * mesure + seizieme / 8, fin_s: 0.5 + 2 * mesure + seizieme / 8 + 1, fondamentale, nom, mesure, seizieme,
+    });
+    window.__FIXTURES__.ensemble_du_morceau = {
+      tonalite: { tonique: 1, mineur: true, armure: 4, confiance: 0.87 },
+      accords: Array.from({ length: 8 }, (_, m) => [accord(m, 0, "E", 4), accord(m, 8, "C#m", 1)]).flat(),
+      parties: ["guitar", "vocals", "piano"],
+      // Les formes par défaut (mi ouvert, do♯ mineur barré en 4e case) et
+      // l'empreinte des accords.
+      formes: Array.from({ length: 8 }, () => [
+        { frettes: [0, 2, 2, 1, 0, 0], barre: null },
+        { frettes: [null, 4, 6, 6, 5, 4], barre: 4 },
+      ]).flat(),
+      signature: "0123456789abcdef",
+    };
     const jeu = (hauteur, corde, frette) => ({ hauteur, corde, frette });
     const silence = (seiziemes) => ({ seiziemes, jeu: null, lie: false, confiance: 1, note: null });
     window.__FIXTURES__.transcrire = (a) => {

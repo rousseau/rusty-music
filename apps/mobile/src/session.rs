@@ -167,7 +167,7 @@ mod tests {
             fichiers: Arc::new(RwLock::new(HashMap::new())),
             gains: Arc::new(RwLock::new(HashMap::new())),
             precharge: Mutex::new(()),
-            adresse_mac: Mutex::new(None),
+            adresse_mac: Mutex::default(),
             dernier_passage: Mutex::new(0),
             synchro: Mutex::new(crate::synchro::EtatSynchro::default()),
             cache: dossier.join("cache"),

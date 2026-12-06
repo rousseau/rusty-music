@@ -189,26 +189,13 @@ const fixtures = {
   transcrire: (a) => ({
     version: 5, instrument: a.instrument, modele: a.instrument === "drums" ? "adtof" : "basic-pitch",
     notes: [], coups: [], mesures: [], accordage: [], choix: null, doigtes: 6, basses: /** @type {const} */ ("quatre"),
-    hauteurs: [], grille: 3, identites: [], sans_effet: 0, formes: [], accords: 0,
+    hauteurs: [], grille: 3, identites: [], sans_effet: 0, formes: [], accords_guides: "",
   }),
   corriger_transcription: (a) => ({
     version: 5, instrument: "bass", modele: "basic-pitch", notes: [], coups: [], mesures: [], accordage: [],
     choix: null, doigtes: 6, basses: a.basses ?? /** @type {const} */ ("quatre"), hauteurs: [], grille: 3, identites: [], sans_effet: 0,
-    formes: [], accords: 0,
+    formes: [], accords_guides: "",
   }),
-  // Les accords du morceau (ChordMini) : un do puis un la mineur, avec leurs
-  // formes de guitare.
-  accords: {
-    version: 1, modele: "chordmini-2e1d",
-    segments: [
-      { debut_s: 0, fin_s: 4, accord: { fondamentale: 0, nature: /** @type {const} */ ("maj") }, nom: "C" },
-      { debut_s: 4, fin_s: 8, accord: { fondamentale: 9, nature: /** @type {const} */ ("min") }, nom: "Am" },
-    ],
-    formes: [
-      { frettes: [null, 3, 2, 0, 1, 0], barre: null },
-      { frettes: [null, 0, 2, 2, 1, 0], barre: null },
-    ],
-  },
   stems_greffer: {
     chemin: "/cache/greffe.wav", origine: "/Musique/Les Essais/Second/01.mp3", facteur: 1, octaves: 0,
     retard_s: 0, boucles: 1, cale_aux_temps: true, mesures: 8, mesures_par_section: 8, repli: null,
@@ -688,6 +675,8 @@ const fixtures = {
   pulsation: { temps: [0.5, 1.0, 1.5, 2.0], premiers_temps: [0.5], bpm: 120, metrique: 4 },
   tempo_cible: { bpm: 120, nettete: 3 },
   transcriptions_en_cache: [],
+  // 6 déc. : sans partition à hauteurs, ni tonalité ni accords.
+  ensemble_du_morceau: null,
   // La mémoire de Pratiquer (E1) : une base par chemin, dans l'état partagé.
   pratique_accordage: null,
   pratique_memoire: (a, e) => (e.pratique ?? {})[a.path] ?? null,

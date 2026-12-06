@@ -325,8 +325,9 @@ function direAttente() {
   const transcrire = $("coach-transcrire");
   const enCours = !!tr && !tr.erreur;
   transcrire.hidden = enCours;
-  transcrire.textContent = `${tr?.erreur ? "retranscrire" : "transcrire"} ${nom} pour jouer avec`;
-  transcrire.title = `Calculer la partition de ${nom} (comme « Calculer » du bloc Partitions) : le coach la suivra.`;
+  // 6 déc. : un seul calcul pour tous les instruments séparés.
+  transcrire.textContent = `${tr?.erreur ? "recalculer" : "calculer"} les partitions pour jouer avec`;
+  transcrire.title = `Calculer les partitions de tous les instruments séparés (comme « Calculer les partitions » du bloc Partitions) : le coach suivra ${nom}.`;
   $("coach-etat").textContent = enCours
     ? `Transcription de ${nom} en cours : le coach suivra.`
     : tr?.erreur

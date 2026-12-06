@@ -579,6 +579,16 @@ enum ValiseCmd {
         /// Dossier de sortie (absent ou vide)
         sortie: PathBuf,
     },
+    /// Crée l'appairage de cet ordinateur pour le compagnon iOS, ou le
+    /// rafraîchit (jeton gardé), à côté de la base (`--db`) : l'app de bureau
+    /// le lit au lancement et sert la bibliothèque. Pour un ordinateur sans
+    /// `devicectl` (Linux) : le Mac dépose ensuite le fichier sur l'iPhone,
+    /// dans `appairages/<id>.json`.
+    Appairer {
+        /// Le nom montré sur l'iPhone (par défaut : celui de la machine)
+        #[arg(long)]
+        nom: Option<String>,
+    },
     /// Verse dans la base les écoutes faites sur le téléphone (journal.json)
     Importer {
         /// Le journal, ou le dossier de la valise qui le contient
@@ -2642,6 +2652,24 @@ fn main() -> Result<()> {
                 rapport.sans_pochette,
                 rapport.manquants.len(),
                 duree_h(debut.elapsed().as_secs_f64())
+            );
+        }
+        Cmd::Valise {
+            action: ValiseCmd::Appairer { nom },
+        } => {
+            let chemin = cli
+                .db
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."))
+                .join(rusty_music_valise::appairage::FICHIER);
+            let a = rusty_music_valise::appairage::appairage_local(&chemin, nom.as_deref())?;
+            println!(
+                "appairage de « {} » dans {} (port {}, adresses : {})",
+                a.mac,
+                chemin.display(),
+                a.port,
+                a.adresses.join(", ")
             );
         }
         Cmd::Valise {

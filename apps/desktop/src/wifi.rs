@@ -23,6 +23,7 @@ use rusty_music_valise::appairage::{
     EnvoiValise, JournalVerse, Recu, ValiseRecue,
 };
 use rusty_music_valise::passage::Passage;
+use rusty_music_valise::selections::{self, Selections};
 use rusty_music_valise::valise::{self, Journal, JournalValise, Rapport, Selection};
 
 use super::*;
@@ -262,15 +263,7 @@ fn ecouter(app: &tauri::AppHandle, etat: &Etat, a: Appairage) {
 /// adresses du moment à chaque fois, déposés dans les Documents de l'app.
 pub(crate) fn appairer(app: &tauri::AppHandle, etat: &Etat, udid: &str) -> Result<(), String> {
     let chemin = fichier(etat);
-    let a = match Appairage::lire(&chemin) {
-        Ok(a) => Appairage {
-            mac: nom_du_mac(),
-            adresses: adresses(),
-            ..a
-        },
-        Err(_) => Appairage::nouveau(nom_du_mac(), appairage::PORT, adresses()).map_err(echec)?,
-    };
-    a.ecrire(&chemin).map_err(echec)?;
+    let a = appairage::appairage_local(&chemin, None).map_err(echec)?;
     iphone::copier_vers(udid, &chemin, appairage::FICHIER)?;
     let ecoute = verrou(&etat.wifi).serveur.is_some();
     if ecoute {
@@ -294,46 +287,6 @@ pub(crate) fn mettre_en_attente(etat: &Etat, passage: Passage) -> bool {
 /// Un passage parti par le câble rend caduc celui qui attendait.
 pub(crate) fn retirer_attente(etat: &Etat) {
     verrou(&etat.wifi).en_attente = None;
-}
-
-/// « Mac de François » : le nom choisi dans les Réglages.
-fn nom_du_mac() -> String {
-    scutil("ComputerName").unwrap_or_else(|| "Mac".into())
-}
-
-fn scutil(cle: &str) -> Option<String> {
-    let sortie = std::process::Command::new("scutil")
-        .args(["--get", cle])
-        .output()
-        .ok()?;
-    let nom = String::from_utf8_lossy(&sortie.stdout).trim().to_string();
-    (sortie.status.success() && !nom.is_empty()).then_some(nom)
-}
-
-/// Où l'iPhone cherchera le Mac : son nom `.local`, puis son adresse sur la
-/// route par défaut, puis son adresse Tailscale. Une socket UDP « connectée »
-/// n'envoie rien : elle dit seulement quelle adresse locale servirait.
-fn adresses() -> Vec<String> {
-    let mut v: Vec<String> = scutil("LocalHostName")
-        .map(|n| format!("{n}.local"))
-        .into_iter()
-        .collect();
-    // 192.0.2.1 (TEST-NET-1) suit la route par défaut ; 100.100.100.100 est
-    // l'adresse de service de Tailscale, joignable par son seul réseau.
-    for (cible, tailscale) in [("192.0.2.1:9", false), ("100.100.100.100:53", true)] {
-        let Some(ip) = std::net::UdpSocket::bind("0.0.0.0:0")
-            .and_then(|s| s.connect(cible).and_then(|()| s.local_addr()))
-            .ok()
-            .map(|a| a.ip())
-        else {
-            continue;
-        };
-        let ip = ip.to_string();
-        if ip != "0.0.0.0" && (!tailscale || ip.starts_with("100.")) && !v.contains(&ip) {
-            v.push(ip);
-        }
-    }
-    v
 }
 
 /// Une requête, réduite à ce que [`traiter`] lit.
@@ -366,6 +319,8 @@ pub(crate) trait Cote {
     fn fichier_catalogue(&self, rel: &str) -> Option<PathBuf>;
     /// Le fichier d'un morceau, si la bibliothèque connaît `chemin`.
     fn morceau(&self, chemin: &str) -> Option<PathBuf>;
+    /// Les playlists et les rangées d'accueil du jour.
+    fn selections(&self) -> Result<Selections, String>;
 }
 
 /// Ce que le serveur répond.
@@ -445,6 +400,10 @@ pub(crate) fn traiter(a: &Appairage, r: &Requete, cote: &impl Cote) -> (u16, Cor
                 None => (404, Corps::Rien),
             },
             Err(e) => illisible(&e),
+        },
+        ("GET", route::SELECTIONS) => match cote.selections() {
+            Ok(s) => json(&s),
+            Err(e) => (500, Corps::Octets(e.into_bytes())),
         },
         ("POST", route::JOURNAL) => match serde_json::from_slice::<Journal>(r.corps) {
             Ok(j) => match cote.journal(j) {
@@ -531,7 +490,7 @@ impl Cote for CoteMac<'_> {
             mac: verrou(&self.etat.wifi)
                 .appairage
                 .as_ref()
-                .map_or_else(nom_du_mac, |a| a.mac.clone()),
+                .map_or_else(appairage::nom_machine, |a| a.mac.clone()),
             version: appairage::VERSION,
         }
     }
@@ -700,6 +659,33 @@ impl Cote for CoteMac<'_> {
         let f = PathBuf::from(chemin);
         (connu && f.is_file()).then_some(f)
     }
+
+    fn selections(&self) -> Result<Selections, String> {
+        // Sur sa propre connexion, comme la commande `accueil` : le premier
+        // calcul de la page prend quelques secondes.
+        Library::open(&self.etat.db)
+            .and_then(|lib| {
+                selections::selections(&lib, rusty_music_analysis::passe::MODELE, &date_locale())
+            })
+            .map_err(echec)
+    }
+}
+
+/// Le jour local du Mac, AAAA-MM-JJ : la graine de la page d'accueil, comme
+/// la date que l'interface passe à `accueil`.
+fn date_locale() -> String {
+    let t: libc::time_t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as libc::time_t);
+    // SAFETY: `localtime_r` remplit `tm`, à nous, sans état partagé.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    format!(
+        "{:04}-{:02}-{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday
+    )
 }
 
 /// Ce que le bloc iPhone de Valise montre du Wi-Fi.
@@ -828,6 +814,9 @@ mod tests {
         }
         fn morceau(&self, chemin: &str) -> Option<PathBuf> {
             self.morceaux.get(chemin).cloned()
+        }
+        fn selections(&self) -> Result<Selections, String> {
+            Ok(Selections::default())
         }
     }
 
