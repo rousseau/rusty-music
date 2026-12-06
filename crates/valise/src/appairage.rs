@@ -87,6 +87,9 @@ pub mod route {
     /// `POST` `{"chemin": …}` : un morceau de la bibliothèque, par son chemin
     /// d'origine ([`super::DemandeMorceau`]).
     pub const MORCEAU: &str = "/v1/morceau";
+    /// `GET` : les playlists et les rangées d'accueil du Mac
+    /// ([`crate::selections::Selections`]).
+    pub const SELECTIONS: &str = "/v1/selections";
 }
 
 /// Ce que le câble dépose sur l'iPhone.
@@ -358,6 +361,17 @@ impl Client {
             return Ok(None);
         }
         attendre(code, 200, route::CATALOGUE)?;
+        json(&corps).map(Some)
+    }
+
+    /// Les playlists et les rangées d'accueil du Mac ; `None` d'un Mac qui ne
+    /// les sert pas encore (version antérieure).
+    pub fn selections(&self) -> Result<Option<crate::selections::Selections>> {
+        let (code, corps) = self.envoyer("GET", route::SELECTIONS, None)?;
+        if code == 404 {
+            return Ok(None);
+        }
+        attendre(code, 200, route::SELECTIONS)?;
         json(&corps).map(Some)
     }
 

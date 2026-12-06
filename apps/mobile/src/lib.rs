@@ -10,6 +10,7 @@
 mod distant;
 mod en_cours;
 mod passage;
+mod selections;
 mod session;
 mod session_audio;
 mod synchro;
@@ -978,6 +979,9 @@ pub fn run() {
             precedente,
             aller_a,
             etat_lecture,
+            selections::selections,
+            selections::pistes_playlist,
+            selections::jouer_playlist,
         ])
         .run(tauri::generate_context!())
         .expect("échec du lancement de l'application");

@@ -8014,3 +8014,21 @@ tels quels, et la mémoire d'écoute suit le même journal.
   D'où, plus d'écran de choix des valises : la bascule « iPhone · MacBook
   Pro » en tête des albums mène de l'une à l'autre ; et un index A–Z au bord
   droit pour parcourir 2 266 albums.
+
+## Compagnon iOS : l'iMac, les playlists et les rangées du Mac — 6 déc. 2026
+
+- **L'iMac (Bazzite) comme second ordinateur** : construit en release dans
+  le distrobox `rusty` (11 min), appairé par `rusty-music valise appairer
+  --nom iMac`, appairage déposé sur l'iPhone par `devicectl`
+  (`appairages/imac.json`). Piège : firewalld (zone `homeserver`) ne laisse
+  passer que ses services listés, ssh compris ; il a fallu y ouvrir
+  47391/tcp, aussi pour Tailscale (`tailscale0` hors zone suit la zone par
+  défaut). Catalogue de l'iMac : 2 205 albums, 28 468 pistes, arrivé sur
+  l'iPhone en environ deux minutes.
+- **Piège** : l'iPhone n'actualisait les ordinateurs qu'au lancement ; un
+  ordinateur injoignable à ce moment-là ne revenait qu'au lancement
+  suivant. L'actualisation repart désormais au retour au premier plan.
+- **Playlists et rangées** : `GET /v1/selections` répond en 3 s sur le
+  MacBook (page d'accueil calculée à la demande) : 8 rangées, 1 playlist.
+  L'iPhone en montre Playlists, Derniers ajouts, Au hasard et quatre autres
+  rangées au plus ; « Funk Luciole » s'y joue depuis le Mac.

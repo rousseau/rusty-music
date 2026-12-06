@@ -93,6 +93,22 @@ button:active { opacity: .6; }
 .bascule .bascule__choix { margin: 0; line-height: var(--cible); color: var(--mut); }
 .bascule .bascule__choix--actif { color: var(--txt); }
 .recherche--pleine { width: 100%; margin-left: 0; }
+/* Rangées du catalogue : playlists, derniers ajouts, au hasard… Chacune
+ * défile au doigt ; la grille A–Z suit, sous « Tous les albums ». */
+.rangee { margin: 0 calc(-1 * var(--gouttiere)) 4px; }
+.rangee__titre { font-family: var(--serif); font-size: 21px; font-weight: 600; margin: 18px 0 10px; }
+.rangee .rangee__titre { margin-left: var(--gouttiere); }
+.rangee__defile {
+  display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity;
+  padding: 0 var(--gouttiere) 4px; scroll-padding: 0 var(--gouttiere); scrollbar-width: none;
+}
+.rangee__defile::-webkit-scrollbar { display: none; }
+.rangee__defile > * { flex: none; width: 132px; scroll-snap-align: start; }
+.rangee__defile .album__lire { width: 38px; height: 38px; }
+.mosaique { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
+.mosaique--une { grid-template-columns: 1fr; }
+.mosaique__image { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.piste__pochette { width: 40px; height: 40px; border-radius: 6px; flex: none; background: var(--panel2); object-fit: cover; }
 .grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
 .album { min-width: 0; }
 .album__image { position: relative; }

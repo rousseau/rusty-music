@@ -8,4 +8,5 @@
 
 pub mod appairage;
 pub mod passage;
+pub mod selections;
 pub mod valise;

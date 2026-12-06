@@ -757,6 +757,36 @@ reconstruite pour servir le catalogue.
   commandes à distance (écran verrouillé) ne téléchargent pas la piste
   d'avant.
 
+### Fait le 6 déc. 2026 : plusieurs ordinateurs, playlists et rangées
+
+- **Plusieurs ordinateurs** : l'appairage au câble reste le premier
+  ordinateur (`appairage.json` ↔ `.bibliotheque`) ; chaque autre a le sien
+  dans `Documents/appairages/<id>.json` ↔ `.bibliotheque-<id>`, avec son
+  adresse retenue. La bascule porte un mot par source (« iPhone · MacBook
+  Pro · iMac »). Pour un ordinateur sans câble vers l'iPhone (l'iMac sous
+  Linux) : `rusty-music valise appairer --nom iMac` y écrit l'appairage à
+  côté de la base, que le Mac dépose ensuite sur l'iPhone par `devicectl`
+  (`appairages/imac.json`). `appairage_local`, `nom_machine` et
+  `adresses_locales` ont une branche Linux (`hostnamectl`, avahi).
+- **Playlists et rangées** (`crates/valise/src/selections.rs`,
+  `GET /v1/selections`) : l'ordinateur sert ses playlists enregistrées
+  (demandes à Lama comprises), « Derniers ajouts » (20 albums, par
+  `ajoute_le`) et les rangées de la page d'accueil d'Écouter du jour (date
+  locale de l'ordinateur), tout par chemin d'origine. L'iPhone les demande à
+  chaque actualisation, les garde dans `<catalogue>.selections.json`
+  (lisibles hors de portée) et les rapporte à son catalogue
+  (`apps/mobile/src/selections.rs`) : ce qu'il n'y trouve pas est laissé de
+  côté.
+- **Écran du catalogue** : sous la bascule et la recherche, des rangées qui
+  défilent au doigt — Playlists (mosaïque des quatre premiers albums),
+  Derniers ajouts, Au hasard (celui du Mac, sinon un tirage du jour fait
+  par le téléphone), puis quatre autres rangées d'accueil au plus — et la grille A–Z
+  sous « Tous les albums », que l'index du bord droit atteint d'un geste.
+  Une recherche masque les rangées. Une playlist s'ouvre comme un album
+  (demande d'origine, nombre de morceaux, durée, « Lire », un toucher sur un
+  morceau joue à partir de lui) ; ses morceaux viennent de l'ordinateur
+  comme ceux d'un album.
+
 À essayer : le premier catalogue (une à deux minutes pour 2 266 vignettes
 par le Wi-Fi), le délai avant le premier son en Wi-Fi et par Tailscale,
 l'enchaînement quand le téléchargement est plus lent que la piste.
@@ -822,7 +852,7 @@ Wi-Fi de l'app de bureau compile et démarre sous Linux tel quel.
 | 7 | Rotation | M | 3, 6 | remplacement avec reprise des écoutes ; reste la différence |
 | 4B | Synchronisation Wi-Fi | M | 6 | **faite** (3 nov.) : appairage, passage, valise par différence ; à essayer sur l'iPhone |
 | — | Passage de la lecture Mac ↔ iPhone | S puis M | 4A (option A), 4B (option B) | A **fait** (2 nov.), B **fait** (3 nov.) ; les deux à essayer sur l'iPhone |
-| — | Bibliothèque distante (catalogue, cache de lecture, plusieurs ordinateurs, QR code, serveur sans fenêtre) | L | 4B | catalogue et lecture par cache **faits** et essayés sur l'iPhone (6 déc.) ; restent la recherche côté Mac, plusieurs ordinateurs, le QR code (l'iMac, sous Linux, en dépend) et le serveur sans fenêtre |
+| — | Bibliothèque distante (catalogue, cache de lecture, plusieurs ordinateurs, QR code, serveur sans fenêtre) | L | 4B | catalogue et lecture par cache **faits** et essayés sur l'iPhone (6 déc.) ; plusieurs ordinateurs, playlists et rangées du Mac **faits** (6 déc.) ; restent la recherche côté Mac, le QR code et le serveur sans fenêtre |
 
 Une **v1 utilisable** = 0, 1, 2, 4A, 5, 6, avec deux règles seulement
 (« récents » et « peu écoutés ») réglées en ligne de commande. Les thèmes,

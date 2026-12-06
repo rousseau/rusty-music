@@ -69,6 +69,8 @@ pub(crate) struct EtatDistant {
     issue: Option<String>,
     /// Une nouvelle version est arrivée.
     arrive: bool,
+    /// Les playlists ou les rangées d'un ordinateur ont changé.
+    selections: bool,
 }
 
 /// Un ordinateur qui sert sa bibliothèque : son appairage et son catalogue.
@@ -112,6 +114,36 @@ pub(crate) fn sources(dossier: &Path) -> Vec<Source> {
         nom: format!("{NOM}-{id}"),
     }));
     v
+}
+
+/// Les playlists et rangées d'accueil de `source`
+/// (`rusty_music_valise::selections`), à côté de son catalogue : elles
+/// changent plus souvent que lui (chaque jour, chaque retouche d'une
+/// playlist) et ne suivent pas ses versions.
+pub(crate) fn chemin_selections(dossier: &Path, source: &Source) -> PathBuf {
+    dossier.join(format!("{}.selections.json", source.nom))
+}
+
+/// Demande au Mac ses sélections ; `true` si elles ont changé. Un échec
+/// garde les précédentes : elles servent hors de portée du Mac.
+fn prendre_selections(etat: &Etat, client: &Client, source: &Source) -> bool {
+    let s = match client.selections() {
+        Ok(Some(s)) => s,
+        Ok(None) => return false,
+        Err(e) => {
+            tracing::warn!(catalogue = %source.nom, erreur = %e, "sélections pas reçues");
+            return false;
+        }
+    };
+    let Ok(octets) = serde_json::to_vec(&s) else {
+        return false;
+    };
+    let chemin = chemin_selections(&etat.dossier, source);
+    if std::fs::read(&chemin).is_ok_and(|o| o == octets) {
+        return false;
+    }
+    let provisoire = chemin.with_extension("json.part");
+    std::fs::write(&provisoire, &octets).is_ok() && std::fs::rename(&provisoire, &chemin).is_ok()
 }
 
 /// La source du catalogue `nom`, si c'en est un.
@@ -241,6 +273,9 @@ fn actualiser(etat: &Etat, source: &Source) -> Result<bool, String> {
     if actuelle.join(valise::JOURNAL).is_file() {
         let journal = valise::lire_journal(&actuelle).map_err(echec)?;
         client.envoyer_journal(&journal).map_err(echec)?;
+    }
+    if prendre_selections(etat, &client, source) {
+        avancer(etat, |s| s.selections = true);
     }
 
     let debut = Instant::now();

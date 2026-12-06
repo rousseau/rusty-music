@@ -23,6 +23,7 @@ use rusty_music_valise::appairage::{
     EnvoiValise, JournalVerse, Recu, ValiseRecue,
 };
 use rusty_music_valise::passage::Passage;
+use rusty_music_valise::selections::{self, Selections};
 use rusty_music_valise::valise::{self, Journal, JournalValise, Rapport, Selection};
 
 use super::*;
@@ -318,6 +319,8 @@ pub(crate) trait Cote {
     fn fichier_catalogue(&self, rel: &str) -> Option<PathBuf>;
     /// Le fichier d'un morceau, si la bibliothèque connaît `chemin`.
     fn morceau(&self, chemin: &str) -> Option<PathBuf>;
+    /// Les playlists et les rangées d'accueil du jour.
+    fn selections(&self) -> Result<Selections, String>;
 }
 
 /// Ce que le serveur répond.
@@ -397,6 +400,10 @@ pub(crate) fn traiter(a: &Appairage, r: &Requete, cote: &impl Cote) -> (u16, Cor
                 None => (404, Corps::Rien),
             },
             Err(e) => illisible(&e),
+        },
+        ("GET", route::SELECTIONS) => match cote.selections() {
+            Ok(s) => json(&s),
+            Err(e) => (500, Corps::Octets(e.into_bytes())),
         },
         ("POST", route::JOURNAL) => match serde_json::from_slice::<Journal>(r.corps) {
             Ok(j) => match cote.journal(j) {
@@ -652,6 +659,33 @@ impl Cote for CoteMac<'_> {
         let f = PathBuf::from(chemin);
         (connu && f.is_file()).then_some(f)
     }
+
+    fn selections(&self) -> Result<Selections, String> {
+        // Sur sa propre connexion, comme la commande `accueil` : le premier
+        // calcul de la page prend quelques secondes.
+        Library::open(&self.etat.db)
+            .and_then(|lib| {
+                selections::selections(&lib, rusty_music_analysis::passe::MODELE, &date_locale())
+            })
+            .map_err(echec)
+    }
+}
+
+/// Le jour local du Mac, AAAA-MM-JJ : la graine de la page d'accueil, comme
+/// la date que l'interface passe à `accueil`.
+fn date_locale() -> String {
+    let t: libc::time_t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as libc::time_t);
+    // SAFETY: `localtime_r` remplit `tm`, à nous, sans état partagé.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    format!(
+        "{:04}-{:02}-{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday
+    )
 }
 
 /// Ce que le bloc iPhone de Valise montre du Wi-Fi.
@@ -780,6 +814,9 @@ mod tests {
         }
         fn morceau(&self, chemin: &str) -> Option<PathBuf> {
             self.morceaux.get(chemin).cloned()
+        }
+        fn selections(&self) -> Result<Selections, String> {
+            Ok(Selections::default())
         }
     }
 

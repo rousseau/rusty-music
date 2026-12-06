@@ -14,7 +14,7 @@ const BIBLIOTHEQUE = '.bibliotheque';
 const estCatalogue = (nom) => nom === BIBLIOTHEQUE || nom.startsWith(`${BIBLIOTHEQUE}-`);
 
 const etat = {
-  ecran: 'valises',     // valises | albums | album | file
+  ecran: 'valises',     // valises | albums | album | playlist | file
   nbValises: 0,         // valises de l'iPhone, catalogue du Mac compris
   locale: null,         // dernière valise de l'iPhone ouverte
   bibs: [],             // catalogues des ordinateurs : { nom, mac, albums }
@@ -24,6 +24,8 @@ const etat = {
   pochettes: new Map(), // id d'album → URL data: (ou null)
   distante: false,      // le catalogue du Mac est ouvert
   recherche: '',        // filtre des albums du catalogue
+  selections: null,     // playlists et rangées de l'ordinateur ouvert
+  playlist: null,       // playlist affichée dans l'écran « playlist »
 };
 
 function el(balise, classe, texte) {
@@ -104,6 +106,7 @@ async function attendreMac(promesse) {
 }
 
 const jouer = (albumId, rang) => attendreMac(invoke('jouer', { albumId, rang }));
+const jouerPlaylist = (id, rang) => attendreMac(invoke('jouer_playlist', { id, rang }));
 const aLaSuite = (albumId) => attendreMac(invoke('ajouter_album', { albumId }));
 
 /* ------------------------------------------------------------ valises */
@@ -144,6 +147,7 @@ async function afficherValises() {
 async function ouvrirValise(nom) {
   etat.albums = await invoke('ouvrir_valise', { nom });
   etat.distante = estCatalogue(nom);
+  etat.selections = etat.distante ? await invoke('selections').catch(() => null) : null;
   etat.ouverte = nom;
   if (!etat.distante) etat.locale = nom;
   etat.recherche = '';
@@ -211,11 +215,15 @@ function afficherAlbums() {
       clearTimeout(attente);
       attente = setTimeout(() => {
         etat.recherche = champ.value;
+        rangees.hidden = !!plat(etat.recherche).trim();
         remplirAlbums(liste);
       }, 200);
     };
+    const rangees = el('div');
     const liste = el('div');
-    contenu.append(champ, liste);
+    contenu.append(champ, rangees, liste);
+    remplirRangees(rangees);
+    rangees.hidden = !!plat(etat.recherche).trim();
     remplirAlbums(liste);
   } else {
     // Dans un conteneur à part : remplirAlbums vide ce qu'il remplit, pas la bascule.
@@ -260,6 +268,138 @@ index.addEventListener('touchmove', (e) => {
 }, { passive: false });
 index.addEventListener('click', (e) => { derniereLettre = null; allerALettre(e.clientX, e.clientY); });
 
+/** Une pochette : un toucher ouvre l'album, ▶ le lance. */
+function carteAlbum(a) {
+  const carte = el('div', 'album');
+  const image = el('div', 'album__image');
+  const ouvrir = el('button', 'album__ouvrir');
+  ouvrir.setAttribute('aria-label', `${a.album}, ${a.artiste}`);
+  ouvrir.append(imagePochette(a.id, 'album__pochette', true));
+  ouvrir.onclick = () => afficherAlbum(a);
+  const lire = el('button', 'album__lire');
+  lire.setAttribute('aria-label', `Lire ${a.album}`);
+  lire.append(icone('i-lecture'));
+  lire.onclick = () => jouer(a.id, 0);
+  image.append(ouvrir, lire);
+  carte.append(image, el('div', 'album__nom', a.album), el('div', 'album__artiste', a.artiste));
+  return carte;
+}
+
+/* ------------------------------------------------------------ rangées */
+
+/** Rangées de la page d'accueil du Mac après Derniers ajouts et Au hasard. */
+const AUTRES = 4;
+
+/** Tirage du jour : le même toute la journée (graine = date locale). */
+function auHasard(albums, n) {
+  const d = new Date();
+  let g = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  const alea = () => { g = (g * 1103515245 + 12345) % 2147483648; return g / 2147483648; };
+  const v = albums.slice();
+  for (let i = v.length - 1; i > 0; i--) {
+    const j = Math.floor(alea() * (i + 1));
+    [v[i], v[j]] = [v[j], v[i]];
+  }
+  return v.slice(0, n);
+}
+
+/** Une rangée horizontale titrée, qui défile au doigt. */
+function rangee(titre, elements) {
+  const bloc = el('section', 'rangee');
+  bloc.append(el('h2', 'rangee__titre', titre));
+  const piste = el('div', 'rangee__defile');
+  piste.append(...elements);
+  bloc.append(piste);
+  return bloc;
+}
+
+/** La mosaïque d'une playlist : ses quatre premiers albums (un seul s'il n'y
+ *  en a qu'un). */
+function mosaique(albums, classe) {
+  const m = el('div', `mosaique ${classe}`);
+  if (albums.length < 4) m.classList.add('mosaique--une');
+  for (const id of albums.slice(0, albums.length < 4 ? 1 : 4)) {
+    m.append(imagePochette(id, 'mosaique__image', true));
+  }
+  return m;
+}
+
+function tuilePlaylist(p) {
+  const b = el('button', 'album album__ouvrir');
+  b.setAttribute('aria-label', `Playlist ${p.nom}`);
+  b.append(mosaique(p.albums, 'album__pochette'),
+    el('div', 'album__nom', p.nom),
+    el('div', 'album__artiste', `${p.pistes} morceaux`));
+  b.onclick = () => afficherPlaylist(p);
+  return b;
+}
+
+/** Au-dessus de la grille A–Z du catalogue : les playlists de l'ordinateur,
+ *  ses rangées (derniers ajouts, page d'accueil d'Écouter), au hasard. */
+function remplirRangees(conteneur) {
+  conteneur.replaceChildren();
+  const s = etat.selections || { rangees: [], playlists: [] };
+  const parId = new Map(etat.albums.map((a) => [a.id, a]));
+  if (s.playlists.length) {
+    conteneur.append(rangee('Playlists', s.playlists.map(tuilePlaylist)));
+  }
+  // Derniers ajouts et Au hasard d'abord, puis au plus AUTRES rangées du Mac :
+  // l'écran est petit, la grille A–Z suit.
+  const parRangee = new Map(s.rangees.map((r) => [r.id, r]));
+  // Sans tirage du Mac (page d'accueil pas calculée), celui du téléphone.
+  if (!parRangee.has('hasard') && etat.albums.length > 8) {
+    parRangee.set('hasard', { id: 'hasard', titre: 'Au hasard', albums: auHasard(etat.albums, 20).map((a) => a.id) });
+  }
+  const rangees = ['derniers', 'hasard'].map((id) => parRangee.get(id)).filter(Boolean)
+    .concat(s.rangees.filter((r) => r.id !== 'derniers' && r.id !== 'hasard').slice(0, AUTRES));
+  for (const r of rangees) {
+    const albums = r.albums.map((id) => parId.get(id)).filter(Boolean);
+    if (albums.length) conteneur.append(rangee(r.titre, albums.map(carteAlbum)));
+  }
+  if (conteneur.childElementCount) conteneur.append(el('h2', 'rangee__titre', 'Tous les albums'));
+}
+
+/* ----------------------------------------------------------- playlist */
+
+async function afficherPlaylist(p) {
+  if (etat.ecran === 'albums') etat.defilement = window.scrollY;
+  etat.ecran = 'playlist';
+  etat.playlist = p;
+  montrerIndex(null);
+  retour(afficherAlbums);
+  const contenu = $('contenu');
+  contenu.replaceChildren();
+  window.scrollTo(0, 0);
+  const tete = el('div', 'entete-album');
+  const textes = el('div');
+  const minutes = Math.round(p.duree_ms / 60000);
+  const longueur = minutes >= 60 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}` : `${minutes} min`;
+  textes.append(el('div', 'entete-album__nom', p.nom),
+    el('div', 'entete-album__artiste', p.origine ? `« ${p.origine} »` : ''),
+    el('div', 'entete-album__annee', `${p.pistes} morceaux · ${longueur}`));
+  const lire = el('button', 'lire');
+  lire.append(icone('i-lecture'), el('span', null, 'Lire'));
+  lire.onclick = () => jouerPlaylist(p.id, 0);
+  const actions = el('div', 'entete-album__actions');
+  actions.append(lire);
+  tete.append(mosaique(p.albums, 'entete-album__pochette'), textes, actions);
+  contenu.append(tete);
+
+  const pistes = await invoke('pistes_playlist', { id: p.id }).catch((e) => { dire(String(e)); return []; });
+  if (etat.ecran !== 'playlist' || etat.playlist !== p) return;
+  pistes.forEach((t, rang) => {
+    const b = el('button', 'piste');
+    b.dataset.titre = t.titre;
+    const textes = el('span', 'piste__textes');
+    textes.append(el('span', 'piste__titre', t.titre), el('span', 'piste__artiste', t.artiste || ''));
+    b.append(imagePochette(t.album_id, 'piste__pochette', true), textes,
+      el('span', 'piste__duree', duree(t.duree_ms)));
+    b.onclick = () => jouerPlaylist(p.id, rang);
+    contenu.append(b);
+  });
+  rafraichir();
+}
+
 function remplirAlbums(contenu) {
   contenu.replaceChildren();
   const lettres = [];
@@ -279,19 +419,7 @@ function remplirAlbums(contenu) {
       grille = el('div', 'grille');
       contenu.append(grille);
     }
-    const carte = el('div', 'album');
-    const image = el('div', 'album__image');
-    const ouvrir = el('button', 'album__ouvrir');
-    ouvrir.setAttribute('aria-label', `${a.album}, ${a.artiste}`);
-    ouvrir.append(imagePochette(a.id, 'album__pochette', true));
-    ouvrir.onclick = () => afficherAlbum(a);
-    const lire = el('button', 'album__lire');
-    lire.setAttribute('aria-label', `Lire ${a.album}`);
-    lire.append(icone('i-lecture'));
-    lire.onclick = () => jouer(a.id, 0);
-    image.append(ouvrir, lire);
-    carte.append(image, el('div', 'album__nom', a.album), el('div', 'album__artiste', a.artiste));
-    grille.append(carte);
+    grille.append(carteAlbum(a));
   }
   montrerIndex(etat.distante && etat.ecran === 'albums' ? lettres : null);
 }
@@ -349,8 +477,10 @@ function ouvrirFile() {
   if (etat.ecran === 'albums') etat.defilement = window.scrollY;
   const ecran = etat.ecran;
   const album = etat.album;
+  const playlist = etat.playlist;
   avantFile = () => {
     if (ecran === 'album' && album) afficherAlbum(album);
+    else if (ecran === 'playlist' && playlist) afficherPlaylist(playlist);
     else if (ecran === 'albums') afficherAlbums();
     else afficherValises();
   };
@@ -535,6 +665,13 @@ async function prendreBibliotheque() {
     }
     clearInterval(suiviBibliotheque);
     suiviBibliotheque = null;
+    if (s.selections && etat.distante) {
+      etat.selections = await invoke('selections').catch(() => etat.selections);
+      if (etat.ecran === 'albums') {
+        etat.defilement = window.scrollY;
+        afficherAlbums();
+      }
+    }
     if (s.issue) dire(s.issue);
     else if (s.arrive) {
       // Le premier catalogue fait deux « valises » : l'écran des albums
@@ -553,7 +690,11 @@ async function prendreBibliotheque() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') recevoirPassage();
+  if (document.visibilityState !== 'visible') return;
+  recevoirPassage();
+  // Un ordinateur injoignable au lancement (Wi-Fi, app fermée) l'est
+  // peut-être devenu : catalogues et playlists se reprennent au retour.
+  prendreBibliotheque();
 });
 
 /** « Sur le Mac » : seulement quand le Mac appairé répond sur le Wi-Fi. */
