@@ -9,13 +9,16 @@ const $ = (id) => document.getElementById(id);
 const LIBELLES_REGLES = { 'recents': 'Récents', 'peu-ecoutes': 'Peu écoutés' };
 
 // Le catalogue de la bibliothèque du Mac (`distant.rs`), ouvert comme une valise.
+// Celui du premier ordinateur ; les suivants : `.bibliotheque-<id>`.
 const BIBLIOTHEQUE = '.bibliotheque';
+const estCatalogue = (nom) => nom === BIBLIOTHEQUE || nom.startsWith(`${BIBLIOTHEQUE}-`);
 
 const etat = {
   ecran: 'valises',     // valises | albums | album | file
   nbValises: 0,         // valises de l'iPhone, catalogue du Mac compris
   locale: null,         // dernière valise de l'iPhone ouverte
-  bib: null,            // résumé du catalogue du Mac, s'il y en a un
+  bibs: [],             // catalogues des ordinateurs : { nom, mac, albums }
+  ouverte: null,        // nom de la valise ou du catalogue ouvert
   albums: [],
   album: null,          // album affiché dans l'écran « album »
   pochettes: new Map(), // id d'album → URL data: (ou null)
@@ -122,12 +125,12 @@ async function afficherValises() {
   montrerIndex(null);
   retour(null);
   const liste = await invoke('valises');
-  const bib = await invoke('bibliotheque').catch(() => null);
-  etat.bib = bib;
-  etat.nbValises = liste.length + (bib ? 1 : 0);
+  etat.bibs = await invoke('bibliotheque').catch(() => []);
+  etat.nbValises = liste.length + etat.bibs.length;
   const locale = valiseLocale(liste);
+  const bib = etat.bibs.find((b) => b.nom === etat.ouverte) || etat.bibs[0];
   if (locale && !(etat.distante && bib)) { ouvrirValise(locale); return; }
-  if (bib) { ouvrirValise(BIBLIOTHEQUE); return; }
+  if (bib) { ouvrirValise(bib.nom); return; }
   const contenu = $('contenu');
   contenu.replaceChildren();
   const p = el('p', 'vide');
@@ -140,7 +143,8 @@ async function afficherValises() {
 
 async function ouvrirValise(nom) {
   etat.albums = await invoke('ouvrir_valise', { nom });
-  etat.distante = nom === BIBLIOTHEQUE;
+  etat.distante = estCatalogue(nom);
+  etat.ouverte = nom;
   if (!etat.distante) etat.locale = nom;
   etat.recherche = '';
   etat.defilement = 0;
@@ -159,25 +163,33 @@ function rubrique(a) {
   return /[A-Z]/.test(i) ? i : '#';
 }
 
-/** « iPhone · MacBook Pro » en tête des albums : un mot par source, de la
- *  taille d'une rubrique ; un toucher passe de l'une à l'autre. */
+/** « iPhone · MacBook Pro · iMac » en tête des albums : un mot par source,
+ *  de la taille d'une rubrique ; un toucher passe de l'une à l'autre. */
 function bascule() {
   const b = el('div', 'bascule');
-  const ici = el('button', 'regle bascule__choix', 'iPhone');
-  const mac = el('button', 'regle bascule__choix', nomCourt(etat.bib.mac));
-  (etat.distante ? mac : ici).classList.add('bascule__choix--actif');
-  (etat.distante ? mac : ici).setAttribute('aria-current', 'true');
-  mac.setAttribute('aria-label', `Bibliothèque de ${etat.bib.mac}`);
-  mac.onclick = () => { if (!etat.distante) ouvrirValise(BIBLIOTHEQUE); };
-  ici.onclick = async () => {
-    if (!etat.distante) return;
-    const locale = valiseLocale(await invoke('valises'));
-    if (locale) ouvrirValise(locale);
-    else dire('Aucune valise sur l’iPhone : le Mac en prépare une dans son mode Valise.');
+  const choix = (texte, actif, aller) => {
+    const c = el('button', 'regle bascule__choix', texte);
+    if (actif) {
+      c.classList.add('bascule__choix--actif');
+      c.setAttribute('aria-current', 'true');
+    } else {
+      c.onclick = aller;
+    }
+    b.append(c);
+    return c;
   };
-  // Pas de valise sur l'iPhone : seul l'ordinateur reste, en titre.
-  if (etat.nbValises > 1) b.append(ici);
-  b.append(mac);
+  // Pas de valise sur l'iPhone : seuls les ordinateurs restent.
+  if (etat.nbValises > etat.bibs.length) {
+    choix('iPhone', !etat.distante, async () => {
+      const locale = valiseLocale(await invoke('valises'));
+      if (locale) ouvrirValise(locale);
+      else dire('Aucune valise sur l’iPhone : le Mac en prépare une dans son mode Valise.');
+    });
+  }
+  for (const bib of etat.bibs) {
+    const c = choix(nomCourt(bib.mac), etat.ouverte === bib.nom, () => ouvrirValise(bib.nom));
+    c.setAttribute('aria-label', `Bibliothèque de ${bib.mac}`);
+  }
   return b;
 }
 
@@ -186,11 +198,11 @@ function afficherAlbums() {
   retour(null);
   const contenu = $('contenu');
   contenu.replaceChildren();
-  if (etat.bib) {
+  if (etat.bibs.length) {
     contenu.append(bascule());
   }
   if (etat.distante) {
-    const champ = el('input', etat.bib ? 'recherche recherche--pleine' : 'recherche');
+    const champ = el('input', etat.bibs.length ? 'recherche recherche--pleine' : 'recherche');
     champ.type = 'search';
     champ.placeholder = 'Artiste, album';
     champ.value = etat.recherche;
@@ -517,8 +529,8 @@ async function prendreBibliotheque() {
     const s = await invoke('bibliotheque_etat').catch(() => null);
     if (!s) return;
     if (s.en_cours) {
-      if (s.preparation) { dire('Le Mac prépare le catalogue de sa bibliothèque…'); dit = true; }
-      else if (s.total) { dire(`Catalogue du Mac : ${s.faits} / ${s.total} fichiers.`); dit = true; }
+      if (s.preparation) { dire('L’ordinateur prépare le catalogue de sa bibliothèque…'); dit = true; }
+      else if (s.total) { dire(`Catalogue : ${s.faits} / ${s.total} fichiers.`); dit = true; }
       return;
     }
     clearInterval(suiviBibliotheque);
@@ -533,8 +545,8 @@ async function prendreBibliotheque() {
         afficherAlbums();
       }
       dire(etat.distante
-        ? 'Nouveau catalogue du Mac : il sera là à la prochaine ouverture de la bibliothèque.'
-        : 'Bibliothèque du Mac à jour : « Mac », en haut, pour l’ouvrir.');
+        ? 'Nouveau catalogue : il sera là à la prochaine ouverture de la bibliothèque.'
+        : 'Catalogue à jour : touchez le nom de l’ordinateur, en haut, pour l’ouvrir.');
       if (etat.ecran === 'valises') afficherValises();
     } else if (dit) effacerPassage();
   }, 1000);
@@ -605,9 +617,8 @@ curseur.addEventListener('change', () => {
 
 /** Les valises, et le catalogue du Mac s'il y en a un. */
 async function compterValises() {
-  const bib = await invoke('bibliotheque').catch(() => null);
-  etat.bib = bib;
-  return (await invoke('valises')).length + (bib ? 1 : 0);
+  etat.bibs = await invoke('bibliotheque').catch(() => []);
+  return (await invoke('valises')).length + etat.bibs.length;
 }
 
 /** Au lancement : un passage du Mac s'il y en a un, sinon la valise de la

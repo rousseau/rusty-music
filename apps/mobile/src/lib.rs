@@ -33,9 +33,9 @@ use tauri::{Manager, State};
 struct Valise {
     racine: PathBuf,
     lib: Library,
-    /// Le catalogue de la bibliothèque du Mac (`distant.rs`) : les morceaux
-    /// sont téléchargés au moment de les jouer.
-    distante: bool,
+    /// Le catalogue d'un ordinateur (`distant.rs`) : les morceaux sont
+    /// téléchargés de lui au moment de les jouer.
+    source: Option<distant::Source>,
 }
 
 /// `racine` est-elle une valise qu'on montre : un manifeste, et pas un
@@ -64,8 +64,9 @@ pub(crate) struct Etat {
     /// Un seul préchargement à la fois — même raison que sur le bureau
     /// (`precharger_suivante` dans `apps/desktop/src/main.rs`).
     precharge: Mutex<()>,
-    /// L'adresse du Mac qui a répondu en dernier (`wifi.rs`), essayée d'abord.
-    adresse_mac: Mutex<Option<String>>,
+    /// Par appairage, l'adresse de l'ordinateur qui a répondu en dernier
+    /// (`wifi.rs`), essayée d'abord.
+    adresse_mac: Mutex<HashMap<PathBuf, String>>,
     /// Instant d'émission du dernier passage reçu : celui du Wi-Fi reste en
     /// attente sur le Mac tant que l'accusé n'est pas arrivé.
     dernier_passage: Mutex<i64>,
@@ -227,15 +228,16 @@ fn ouvrir_valise(etat: State<Etat>, nom: String) -> Result<Vec<AlbumVue>, String
 }
 
 fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
-    let distante = nom == distant::NOM;
-    if distante {
+    let source = distant::source(&etat.dossier, nom);
+    let distante = source.is_some();
+    if let Some(source) = &source {
         // Une version neuve du catalogue attendait qu'on le referme.
         let mut ouverte = verrou(&etat.valise);
-        if ouverte.as_ref().is_some_and(|v| v.distante) {
+        if ouverte.as_ref().is_some_and(|v| v.source.is_some()) {
             *ouverte = None;
         }
         drop(ouverte);
-        if let Err(e) = distant::remplacer_si_neuve(&etat.dossier) {
+        if let Err(e) = distant::remplacer_si_neuve(&etat.dossier, source) {
             tracing::warn!(erreur = %e, "nouvelle version du catalogue pas mise en place");
         }
     }
@@ -313,7 +315,7 @@ fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
     *verrou(&etat.valise) = Some(Valise {
         racine,
         lib,
-        distante,
+        source,
     });
     Ok(albums)
 }
@@ -365,10 +367,10 @@ fn synchro_etat(etat: State<Etat>) -> synchro::EtatSynchro {
     verrou(&etat.synchro).clone()
 }
 
-/// Le catalogue de la bibliothèque du Mac présent sur le téléphone.
+/// Les catalogues des ordinateurs présents sur le téléphone, un par ordinateur.
 #[tauri::command]
-fn bibliotheque(etat: State<Etat>) -> Option<distant::Resume> {
-    distant::resume(&etat.dossier)
+fn bibliotheque(etat: State<Etat>) -> Vec<distant::Resume> {
+    distant::resumes(&etat.dossier)
 }
 
 /// Met à jour le catalogue s'il a changé sur le Mac (`distant.rs`) : rend
@@ -908,7 +910,7 @@ pub fn run() {
                 fichiers: Arc::new(RwLock::new(HashMap::new())),
                 gains: Arc::new(RwLock::new(HashMap::new())),
                 precharge: Mutex::new(()),
-                adresse_mac: Mutex::new(None),
+                adresse_mac: Mutex::default(),
                 dernier_passage: Mutex::new(0),
                 synchro: Mutex::new(synchro::EtatSynchro::default()),
                 cache,

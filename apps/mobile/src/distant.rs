@@ -34,11 +34,14 @@ use tauri::Manager;
 
 use crate::{echec, verrou, wifi, Etat};
 
-/// Le catalogue dans le dossier des valises : caché (point), le Finder ne le
-/// montre pas.
+/// Le catalogue du premier ordinateur appairé (au câble, `appairage.json`)
+/// dans le dossier des valises : caché (point), le Finder ne le montre pas.
+/// Ceux des suivants s'appellent `.bibliotheque-<id>`.
 pub(crate) const NOM: &str = ".bibliotheque";
-/// La version suivante, le temps qu'elle arrive puis qu'elle prenne la place.
-const NEUVE: &str = ".bibliotheque.neuve";
+/// Les appairages des ordinateurs suivants : `appairages/<id>.json`, déposés
+/// par le Mac au câble pour un ordinateur qui n'a pas `devicectl` (l'iMac
+/// sous Linux).
+pub(crate) const AUTRES: &str = "appairages";
 /// La version du catalogue (`appairage::Catalogue::version`).
 const VERSION: &str = "version.txt";
 /// Le nom du Mac qui sert le catalogue.
@@ -68,25 +71,83 @@ pub(crate) struct EtatDistant {
     arrive: bool,
 }
 
-/// Ce que l'écran des valises montre de la bibliothèque distante.
+/// Un ordinateur qui sert sa bibliothèque : son appairage et son catalogue.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Source {
+    pub(crate) appairage: PathBuf,
+    /// Le dossier du catalogue, dans le dossier des valises.
+    pub(crate) nom: String,
+}
+
+impl Source {
+    /// La version suivante, le temps qu'elle arrive puis qu'elle prenne la place.
+    fn neuve(&self) -> String {
+        format!("{}.neuve", self.nom)
+    }
+}
+
+/// Les ordinateurs connus : le premier, puis ceux d'`appairages/`, par nom.
+pub(crate) fn sources(dossier: &Path) -> Vec<Source> {
+    let mut v = vec![Source {
+        appairage: dossier.join(appairage::FICHIER),
+        nom: NOM.into(),
+    }];
+    let mut autres: Vec<(String, PathBuf)> = std::fs::read_dir(dossier.join(AUTRES))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let id = p.file_stem()?.to_str()?.to_string();
+            let sur = !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            (sur && p.extension()? == "json").then_some((id, p))
+        })
+        .collect();
+    autres.sort();
+    v.extend(autres.into_iter().map(|(id, p)| Source {
+        appairage: p,
+        nom: format!("{NOM}-{id}"),
+    }));
+    v
+}
+
+/// La source du catalogue `nom`, si c'en est un.
+pub(crate) fn source(dossier: &Path, nom: &str) -> Option<Source> {
+    sources(dossier).into_iter().find(|s| s.nom == nom)
+}
+
+/// Ce que l'écran montre d'une bibliothèque distante.
 #[derive(Serialize)]
 pub(crate) struct Resume {
+    /// Le dossier du catalogue, à rendre à `ouvrir_valise`.
+    nom: String,
     mac: String,
     albums: i64,
     /// La version suivante attend la prochaine ouverture.
     neuve: bool,
 }
 
-/// Le catalogue présent sur le téléphone, s'il y en a un.
-pub(crate) fn resume(dossier: &Path) -> Option<Resume> {
-    let racine = dossier.join(NOM);
+/// Les catalogues présents sur le téléphone, un par ordinateur.
+pub(crate) fn resumes(dossier: &Path) -> Vec<Resume> {
+    sources(dossier)
+        .iter()
+        .filter_map(|s| resume(dossier, s))
+        .collect()
+}
+
+fn resume(dossier: &Path, source: &Source) -> Option<Resume> {
+    let racine = dossier.join(&source.nom);
     let manifeste: serde_json::Value = std::fs::read(racine.join("valise.json"))
         .ok()
         .and_then(|o| serde_json::from_slice(&o).ok())?;
     Some(Resume {
+        nom: source.nom.clone(),
         mac: std::fs::read_to_string(racine.join(MAC)).unwrap_or_else(|_| "Mac".into()),
         albums: manifeste["albums"].as_array().map_or(0, |a| a.len() as i64),
-        neuve: complete(&dossier.join(NEUVE)),
+        neuve: complete(&dossier.join(source.neuve())),
     })
 }
 
@@ -99,12 +160,12 @@ fn complete(racine: &Path) -> bool {
 /// Met la version neuve à la place de l'ancienne, s'il y en a une ; les
 /// écoutes de l'ancienne passent dans la neuve, rien ne se perd même sans le
 /// Mac. À appeler quand le catalogue n'est pas ouvert.
-pub(crate) fn remplacer_si_neuve(dossier: &Path) -> Result<(), String> {
-    let neuve = dossier.join(NEUVE);
+pub(crate) fn remplacer_si_neuve(dossier: &Path, source: &Source) -> Result<(), String> {
+    let neuve = dossier.join(source.neuve());
     if !complete(&neuve) {
         return Ok(());
     }
-    let ancienne = dossier.join(NOM);
+    let ancienne = dossier.join(&source.nom);
     if let Ok(journal) = valise::lire_journal(&ancienne) {
         let lib = Library::open(&neuve.join("base.sqlite")).map_err(echec)?;
         lib.importer_journal(&journal).map_err(echec)?;
@@ -118,7 +179,8 @@ pub(crate) fn remplacer_si_neuve(dossier: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Lance la mise à jour du catalogue sur son fil ; `false` si une tourne déjà.
+/// Lance la mise à jour des catalogues sur son fil, un ordinateur après
+/// l'autre ; `false` si une tourne déjà.
 pub(crate) fn lancer(app: &tauri::AppHandle) -> bool {
     let etat = app.state::<Etat>();
     {
@@ -134,19 +196,31 @@ pub(crate) fn lancer(app: &tauri::AppHandle) -> bool {
     let app = app.clone();
     std::thread::spawn(move || {
         let etat = app.state::<Etat>();
-        let issue = actualiser(&etat);
+        let mut arrive = false;
+        let mut issue = None;
+        for source in sources(&etat.dossier) {
+            if !source.appairage.is_file() {
+                continue;
+            }
+            avancer(&etat, |s| {
+                s.faits = 0;
+                s.total = 0;
+            });
+            match actualiser(&etat, &source) {
+                Ok(a) => arrive |= a,
+                Err(e) => {
+                    tracing::warn!(catalogue = %source.nom, erreur = %e, "catalogue interrompu");
+                    issue = Some(format!(
+                        "Catalogue interrompu : {e}. Il reprendra à la prochaine ouverture."
+                    ));
+                }
+            }
+        }
         let mut s = verrou(&etat.distant);
         s.en_cours = false;
         s.preparation = false;
-        match issue {
-            Ok(arrive) => s.arrive = arrive,
-            Err(e) => {
-                tracing::warn!(erreur = %e, "catalogue interrompu");
-                s.issue = Some(format!(
-                    "Catalogue du Mac interrompu : {e}. Il reprendra à la prochaine ouverture."
-                ));
-            }
-        }
+        s.arrive = arrive;
+        s.issue = issue;
     });
     true
 }
@@ -157,12 +231,12 @@ fn avancer(etat: &Etat, maj: impl FnOnce(&mut EtatDistant)) {
 
 /// Prend le catalogue du Mac s'il a changé ; `Ok(true)` quand une nouvelle
 /// version est arrivée.
-fn actualiser(etat: &Etat) -> Result<bool, String> {
-    let Some((client, bonjour)) = wifi::joindre(etat) else {
+fn actualiser(etat: &Etat, source: &Source) -> Result<bool, String> {
+    let Some((client, bonjour)) = wifi::joindre_avec(etat, &source.appairage) else {
         return Ok(false);
     };
     avancer(etat, |s| s.joignable = true);
-    let actuelle = etat.dossier.join(NOM);
+    let actuelle = etat.dossier.join(&source.nom);
     // Les écoutes d'abord, comme pour une valise : le Mac les veut tôt.
     if actuelle.join(valise::JOURNAL).is_file() {
         let journal = valise::lire_journal(&actuelle).map_err(echec)?;
@@ -181,7 +255,7 @@ fn actualiser(etat: &Etat) -> Result<bool, String> {
         std::thread::sleep(Duration::from_secs(3));
     };
     avancer(etat, |s| s.preparation = false);
-    let neuve = etat.dossier.join(NEUVE);
+    let neuve = etat.dossier.join(source.neuve());
     let deja = |racine: &Path| {
         std::fs::read_to_string(racine.join(VERSION))
             .ok()
@@ -239,7 +313,7 @@ fn actualiser(etat: &Etat) -> Result<bool, String> {
         .as_ref()
         .is_some_and(|v| v.racine == actuelle);
     if !ouvert {
-        remplacer_si_neuve(&etat.dossier)?;
+        remplacer_si_neuve(&etat.dossier, source)?;
     }
     Ok(true)
 }
@@ -277,21 +351,25 @@ pub(crate) fn fichiers(
 
 /// `true` si le catalogue est ouvert : la lecture passe par [`assurer`].
 pub(crate) fn ouvert(etat: &Etat) -> bool {
-    verrou(&etat.valise).as_ref().is_some_and(|v| v.distante)
+    verrou(&etat.valise)
+        .as_ref()
+        .is_some_and(|v| v.source.is_some())
 }
 
 /// Le fichier du morceau `origine`, téléchargé s'il n'est pas encore là.
 /// Bloque le temps du téléchargement : à appeler hors du fil principal.
 pub(crate) fn assurer(etat: &Etat, origine: &Path) -> Result<PathBuf, String> {
-    let fichier = verrou(&etat.valise)
+    let (source, fichier) = verrou(&etat.valise)
         .as_ref()
-        .filter(|v| v.distante)
-        .and_then(|_| {
-            etat.fichiers
+        .and_then(|v| v.source.clone())
+        .and_then(|s| {
+            let f = etat
+                .fichiers
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(origine)
-                .cloned()
+                .cloned()?;
+            Some((s, f))
         })
         .ok_or("ce morceau n'est pas dans le catalogue")?;
     // Un seul téléchargement par morceau : le second attend le premier.
@@ -302,7 +380,7 @@ pub(crate) fn assurer(etat: &Etat, origine: &Path) -> Result<PathBuf, String> {
         }
         let pris = verrou(&etat.telechargements).insert(origine.to_path_buf());
         if pris {
-            let issue = telecharger(etat, origine, &fichier);
+            let issue = telecharger(etat, &source, origine, &fichier);
             verrou(&etat.telechargements).remove(origine);
             issue?;
             break;
@@ -322,8 +400,9 @@ pub(crate) fn assurer(etat: &Etat, origine: &Path) -> Result<PathBuf, String> {
     Ok(fichier)
 }
 
-fn telecharger(etat: &Etat, origine: &Path, dest: &Path) -> Result<(), String> {
-    let (client, _) = wifi::joindre(etat).ok_or("le Mac ne répond pas sur ce réseau")?;
+fn telecharger(etat: &Etat, source: &Source, origine: &Path, dest: &Path) -> Result<(), String> {
+    let (client, _) = wifi::joindre_avec(etat, &source.appairage)
+        .ok_or("l'ordinateur ne répond pas sur ce réseau")?;
     std::fs::create_dir_all(&etat.cache).map_err(echec)?;
     let debut = Instant::now();
     let n = recevoir(&client, origine, dest)?;
@@ -472,6 +551,25 @@ mod tests {
     }
 
     #[test]
+    fn les_ordinateurs_suivants_viennent_d_appairages() {
+        let dossier =
+            std::env::temp_dir().join(format!("rusty-distant-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(dossier.join(AUTRES)).unwrap();
+        for f in ["imac.json", "a b.json", "notes.txt"] {
+            std::fs::write(dossier.join(AUTRES).join(f), "{}").unwrap();
+        }
+        let s = sources(&dossier);
+        let noms: Vec<&str> = s.iter().map(|s| s.nom.as_str()).collect();
+        assert_eq!(noms, [".bibliotheque", ".bibliotheque-imac"]);
+        assert_eq!(s[1].appairage, dossier.join(AUTRES).join("imac.json"));
+        assert_eq!(source(&dossier, ".bibliotheque-imac"), Some(s[1].clone()));
+        assert!(source(&dossier, "valise-1").is_none());
+        assert!(!crate::est_valise(&dossier.join(".bibliotheque-imac")));
+        std::fs::remove_dir_all(&dossier).unwrap();
+    }
+
+    #[test]
     fn le_cache_nomme_par_l_origine_et_garde_l_extension() {
         let a = chemin_cache(Path::new("/c"), Path::new("/m/a/01 - Titre.MP3"));
         let b = chemin_cache(Path::new("/c"), Path::new("/m/b/01 - Titre.MP3"));
@@ -485,8 +583,12 @@ mod tests {
         let dossier =
             std::env::temp_dir().join(format!("rusty-distant-neuve-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dossier);
+        let source = Source {
+            appairage: dossier.join(appairage::FICHIER),
+            nom: NOM.into(),
+        };
         let ancienne = dossier.join(NOM);
-        let neuve = dossier.join(NEUVE);
+        let neuve = dossier.join(source.neuve());
         for r in [&ancienne, &neuve] {
             std::fs::create_dir_all(r).unwrap();
             Library::open(&r.join("base.sqlite")).unwrap();
@@ -507,10 +609,10 @@ mod tests {
         .unwrap();
         // Incomplète (sans version) : rien ne bouge.
         std::fs::remove_file(neuve.join(VERSION)).unwrap();
-        remplacer_si_neuve(&dossier).unwrap();
+        remplacer_si_neuve(&dossier, &source).unwrap();
         assert!(neuve.exists());
         std::fs::write(neuve.join(VERSION), "v2").unwrap();
-        remplacer_si_neuve(&dossier).unwrap();
+        remplacer_si_neuve(&dossier, &source).unwrap();
         assert!(!neuve.exists());
         assert_eq!(
             std::fs::read_to_string(ancienne.join(VERSION)).unwrap(),

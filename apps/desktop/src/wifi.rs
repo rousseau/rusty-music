@@ -262,15 +262,7 @@ fn ecouter(app: &tauri::AppHandle, etat: &Etat, a: Appairage) {
 /// adresses du moment à chaque fois, déposés dans les Documents de l'app.
 pub(crate) fn appairer(app: &tauri::AppHandle, etat: &Etat, udid: &str) -> Result<(), String> {
     let chemin = fichier(etat);
-    let a = match Appairage::lire(&chemin) {
-        Ok(a) => Appairage {
-            mac: nom_du_mac(),
-            adresses: adresses(),
-            ..a
-        },
-        Err(_) => Appairage::nouveau(nom_du_mac(), appairage::PORT, adresses()).map_err(echec)?,
-    };
-    a.ecrire(&chemin).map_err(echec)?;
+    let a = appairage::appairage_local(&chemin, None).map_err(echec)?;
     iphone::copier_vers(udid, &chemin, appairage::FICHIER)?;
     let ecoute = verrou(&etat.wifi).serveur.is_some();
     if ecoute {
@@ -294,46 +286,6 @@ pub(crate) fn mettre_en_attente(etat: &Etat, passage: Passage) -> bool {
 /// Un passage parti par le câble rend caduc celui qui attendait.
 pub(crate) fn retirer_attente(etat: &Etat) {
     verrou(&etat.wifi).en_attente = None;
-}
-
-/// « Mac de François » : le nom choisi dans les Réglages.
-fn nom_du_mac() -> String {
-    scutil("ComputerName").unwrap_or_else(|| "Mac".into())
-}
-
-fn scutil(cle: &str) -> Option<String> {
-    let sortie = std::process::Command::new("scutil")
-        .args(["--get", cle])
-        .output()
-        .ok()?;
-    let nom = String::from_utf8_lossy(&sortie.stdout).trim().to_string();
-    (sortie.status.success() && !nom.is_empty()).then_some(nom)
-}
-
-/// Où l'iPhone cherchera le Mac : son nom `.local`, puis son adresse sur la
-/// route par défaut, puis son adresse Tailscale. Une socket UDP « connectée »
-/// n'envoie rien : elle dit seulement quelle adresse locale servirait.
-fn adresses() -> Vec<String> {
-    let mut v: Vec<String> = scutil("LocalHostName")
-        .map(|n| format!("{n}.local"))
-        .into_iter()
-        .collect();
-    // 192.0.2.1 (TEST-NET-1) suit la route par défaut ; 100.100.100.100 est
-    // l'adresse de service de Tailscale, joignable par son seul réseau.
-    for (cible, tailscale) in [("192.0.2.1:9", false), ("100.100.100.100:53", true)] {
-        let Some(ip) = std::net::UdpSocket::bind("0.0.0.0:0")
-            .and_then(|s| s.connect(cible).and_then(|()| s.local_addr()))
-            .ok()
-            .map(|a| a.ip())
-        else {
-            continue;
-        };
-        let ip = ip.to_string();
-        if ip != "0.0.0.0" && (!tailscale || ip.starts_with("100.")) && !v.contains(&ip) {
-            v.push(ip);
-        }
-    }
-    v
 }
 
 /// Une requête, réduite à ce que [`traiter`] lit.
@@ -531,7 +483,7 @@ impl Cote for CoteMac<'_> {
             mac: verrou(&self.etat.wifi)
                 .appairage
                 .as_ref()
-                .map_or_else(nom_du_mac, |a| a.mac.clone()),
+                .map_or_else(appairage::nom_machine, |a| a.mac.clone()),
             version: appairage::VERSION,
         }
     }

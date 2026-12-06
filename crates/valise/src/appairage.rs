@@ -459,6 +459,85 @@ fn json<T: serde::de::DeserializeOwned>(octets: &[u8]) -> Result<T> {
     serde_json::from_slice(octets).map_err(|e| Error::Parsing(e.to_string()))
 }
 
+/// Le nom de cet ordinateur, pour le dire à l'écran de l'iPhone : celui des
+/// Réglages sur macOS (« MacBook Pro de François »), le nom joli de
+/// `hostnamectl` sous Linux, sinon le nom d'hôte.
+pub fn nom_machine() -> String {
+    #[cfg(target_os = "macos")]
+    let nom = commande("scutil", &["--get", "ComputerName"]);
+    #[cfg(not(target_os = "macos"))]
+    let nom = commande("hostnamectl", &["--pretty"]).or_else(nom_hote);
+    nom.unwrap_or_else(|| "Ordinateur".into())
+}
+
+/// Où l'iPhone cherchera cet ordinateur : son nom `.local` (Bonjour sur
+/// macOS, avahi sous Linux s'il tourne), puis son adresse sur la route par
+/// défaut, puis son adresse Tailscale. Une socket UDP « connectée »
+/// n'envoie rien : elle dit seulement quelle adresse locale servirait.
+pub fn adresses_locales() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    let local = commande("scutil", &["--get", "LocalHostName"]);
+    #[cfg(not(target_os = "macos"))]
+    let local = Path::new("/run/avahi-daemon/socket")
+        .exists()
+        .then(nom_hote)
+        .flatten();
+    let mut v: Vec<String> = local.map(|n| format!("{n}.local")).into_iter().collect();
+    // 192.0.2.1 (TEST-NET-1) suit la route par défaut ; 100.100.100.100 est
+    // l'adresse de service de Tailscale, joignable par son seul réseau.
+    for (cible, tailscale) in [("192.0.2.1:9", false), ("100.100.100.100:53", true)] {
+        let Some(ip) = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|s| s.connect(cible).and_then(|()| s.local_addr()))
+            .ok()
+            .map(|a| a.ip())
+        else {
+            continue;
+        };
+        let ip = ip.to_string();
+        if ip != "0.0.0.0" && (!tailscale || ip.starts_with("100.")) && !v.contains(&ip) {
+            v.push(ip);
+        }
+    }
+    v
+}
+
+/// Le nom d'hôte sous Linux (`/etc/hostname`, sinon `hostname`).
+#[cfg(not(target_os = "macos"))]
+fn nom_hote() -> Option<String> {
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .or_else(|| commande("hostname", &[]))
+}
+
+/// La sortie d'une commande, sans blancs, si elle a réussi et dit quelque chose.
+fn commande(programme: &str, args: &[&str]) -> Option<String> {
+    let sortie = std::process::Command::new(programme)
+        .args(args)
+        .output()
+        .ok()?;
+    let texte = String::from_utf8_lossy(&sortie.stdout).trim().to_string();
+    (sortie.status.success() && !texte.is_empty()).then_some(texte)
+}
+
+/// Crée l'appairage de cet ordinateur dans `chemin`, ou le rafraîchit : le
+/// jeton est gardé, le nom et les adresses sont ceux du moment (`nom` prend
+/// la place du nom de la machine s'il est donné).
+pub fn appairage_local(chemin: &Path, nom: Option<&str>) -> Result<Appairage> {
+    let nom = nom.map_or_else(nom_machine, str::to_string);
+    let a = match Appairage::lire(chemin) {
+        Ok(a) => Appairage {
+            mac: nom,
+            adresses: adresses_locales(),
+            ..a
+        },
+        Err(_) => Appairage::nouveau(nom, PORT, adresses_locales())?,
+    };
+    a.ecrire(chemin)?;
+    Ok(a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
