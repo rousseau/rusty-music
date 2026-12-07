@@ -168,6 +168,14 @@ button:active { opacity: .6; }
 .lire .icone { width: 18px; height: 18px; }
 .lire--second { color: var(--txt); min-width: 0; }
 .entete-album__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; }
+.entete-album__actions--trois .lire { min-width: 0; padding: 0 18px; }
+.lire--rond { width: 48px; padding: 0; }
+.entete-album__actions--trois .lire--rond { padding: 0; }
+.lire--actif { background: var(--accent); color: var(--bg); }
+/* Les deux départs d'une playlist « dans l'esprit de », sous l'en-tête. */
+.esprit { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; }
+.esprit .lire { margin-top: 0; width: 100%; font-size: 16px; }
+.esprit .lire span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .piste {
   display: flex; align-items: center; gap: 14px; width: 100%;

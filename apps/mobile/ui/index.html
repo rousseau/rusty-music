@@ -42,6 +42,10 @@
       <rect x="2" y="16.5" width="20" height="2.4" rx="1.2"/>
       <path d="M9 10h5.5M12.5 7.8 14.8 10l-2.3 2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
+    <!-- Une étoile à quatre branches : « dans l'esprit de », le ✦ du bureau. -->
+    <symbol id="i-esprit" viewBox="0 0 24 24">
+      <path d="M12 2.5c.4 0 .7.3.8.7.7 4.4 2.8 6.5 7.2 7.2.4.1.7.4.7.8s-.3.7-.7.8c-4.4.7-6.5 2.8-7.2 7.2-.1.4-.4.7-.8.7s-.7-.3-.8-.7c-.7-4.4-2.8-6.5-7.2-7.2-.4-.1-.7-.4-.7-.8s.3-.7.7-.8c4.4-.7 6.5-2.8 7.2-7.2.1-.4.4-.7.8-.7z"/>
+    </symbol>
     <symbol id="i-retirer" viewBox="0 0 24 24">
       <path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
     </symbol>
@@ -75,6 +79,10 @@
       <!-- Montré seulement quand le Mac appairé répond sur le Wi-Fi. -->
       <button class="bouton-icone bouton-icone--petit" id="vers-mac" aria-label="Reprendre sur le Mac" hidden>
         <svg class="icone"><use href="#i-vers-mac"/></svg>
+      </button>
+      <!-- Catalogue d'un ordinateur seulement : il calcule la playlist. -->
+      <button class="bouton-icone bouton-icone--petit" id="esprit" aria-label="Playlist dans l'esprit de ce morceau" hidden>
+        <svg class="icone"><use href="#i-esprit"/></svg>
       </button>
       <button class="bouton-icone bouton-icone--petit" id="file" aria-label="File de lecture">
         <svg class="icone"><use href="#i-file"/></svg>

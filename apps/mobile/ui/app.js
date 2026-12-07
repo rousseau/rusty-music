@@ -110,6 +110,24 @@ const jouer = (albumId, rang) => attendreMac(invoke('jouer', { albumId, rang }))
 const jouerPlaylist = (id, rang) => attendreMac(invoke('jouer_playlist', { id, rang }));
 const aLaSuite = (albumId) => attendreMac(invoke('ajouter_album', { albumId }));
 
+/** Une playlist « dans l'esprit de » l'album `albumId` (`depart` : album ou
+ *  artiste) ou, sans album, du morceau en cours : l'ordinateur la calcule
+ *  (une vingtaine de secondes au premier calcul), le téléphone la joue. */
+async function jouerEsprit(depart, albumId) {
+  const minuterie = setTimeout(() => dire('L’ordinateur compose la playlist…'), 300);
+  try {
+    const e = await invoke('jouer_esprit', { depart, albumId: albumId ?? null });
+    clearTimeout(minuterie);
+    dire(`${e.nom} · ${e.pistes} morceaux`, true);
+    // La file est la playlist : on la montre, le morceau en cours au centre.
+    if (etat.ecran === 'file') afficherFile(true); else ouvrirFile();
+  } catch (err) {
+    clearTimeout(minuterie);
+    dire(String(err));
+  }
+  rafraichir();
+}
+
 /* ------------------------------------------------------------ valises */
 
 /** Le nom court d'un ordinateur : « MacBook Pro de François » → « MacBook Pro ». */
@@ -489,6 +507,26 @@ async function afficherAlbum(a) {
   actions.append(lire, suite);
   tete.append(imagePochette(a.id, 'entete-album__pochette'), textes, actions);
   contenu.append(tete);
+  if (etat.distante) {
+    // ✦ : deux départs, l'album ou son artiste, dépliés sous l'en-tête.
+    actions.classList.add('entete-album__actions--trois');
+    const choix = el('div', 'esprit');
+    choix.hidden = true;
+    const depart = (depart, texte) => {
+      const b = el('button', 'lire lire--second');
+      b.append(icone('i-esprit'), el('span', null, texte));
+      b.onclick = () => { choix.hidden = true; esprit.classList.remove('lire--actif'); jouerEsprit(depart, a.id); };
+      return b;
+    };
+    choix.append(depart('album', 'Dans l’esprit de cet album'),
+      depart('artiste', `Radio à partir de ${a.artiste}`));
+    const esprit = el('button', 'lire lire--second lire--rond');
+    esprit.setAttribute('aria-label', 'Playlist dans l’esprit de cet album');
+    esprit.append(icone('i-esprit'));
+    esprit.onclick = () => { choix.hidden = !choix.hidden; esprit.classList.toggle('lire--actif', !choix.hidden); };
+    actions.append(esprit);
+    contenu.append(choix);
+  }
 
   const pistes = await invoke('pistes', { albumId: a.id });
   pistes.forEach((p, rang) => {
@@ -580,6 +618,7 @@ async function rafraichir() {
   lecteur.derniere = l;
   $('lecteur').hidden = !l;
   if (!l) return;
+  $('esprit').hidden = !etat.distante;
   afficherPochetteLecteur(l.album_id);
   $('l-titre').textContent = l.titre || '';
   $('l-artiste').textContent = [l.artiste, l.album].filter(Boolean).join(' — ');
@@ -746,6 +785,8 @@ async function majMac() {
 }
 
 /** Rend la lecture au Mac : il la charge en pause, l'iPhone se tait ensuite. */
+$('esprit').onclick = () => jouerEsprit('morceau', null);
+
 $('vers-mac').onclick = async () => {
   const b = $('vers-mac');
   b.disabled = true;

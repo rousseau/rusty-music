@@ -412,8 +412,31 @@ fn pistes_album(lib: &Library, album_id: &str) -> rusqlite::Result<Vec<(PisteVue
                 PathBuf::from(r.get::<_, String>(4)?),
             ))
         })?
-        .collect();
-    lignes
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(sans_copies(lignes))
+}
+
+/// Un album rangé deux fois sur l'ordinateur (dans son dossier et dans
+/// « Compilations », par exemple) arrive en un seul album du catalogue, chaque
+/// morceau deux fois. On garde la première copie : même titre, même artiste,
+/// durée à deux secondes près.
+fn sans_copies(pistes: Vec<(PisteVue, PathBuf)>) -> Vec<(PisteVue, PathBuf)> {
+    let norme = |s: &Option<String>| s.as_deref().unwrap_or("").trim().to_lowercase();
+    let mut gardees: Vec<(PisteVue, PathBuf)> = Vec::with_capacity(pistes.len());
+    for (p, chemin) in pistes {
+        let copie = gardees.iter().any(|(g, _)| {
+            g.titre.trim().to_lowercase() == p.titre.trim().to_lowercase()
+                && norme(&g.artiste) == norme(&p.artiste)
+                && match (g.duree_ms, p.duree_ms) {
+                    (Some(a), Some(b)) => (a - b).abs() < 2000,
+                    (a, b) => a.is_none() && b.is_none(),
+                }
+        });
+        if !copie {
+            gardees.push((p, chemin));
+        }
+    }
+    gardees
 }
 
 #[tauri::command]
@@ -476,7 +499,7 @@ pub(crate) fn lecteur(etat: &Etat) -> Result<MutexGuard<'_, Option<Player>>, Str
 
 /// Gain de normalisation (album, comme le bureau par défaut) — 1.0 si la
 /// piste n'a pas été mesurée sur le Mac.
-fn gain_pour(etat: &Etat, chemin: &Path) -> f32 {
+pub(crate) fn gain_pour(etat: &Etat, chemin: &Path) -> f32 {
     etat.gains
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -982,7 +1005,48 @@ pub fn run() {
             selections::selections,
             selections::pistes_playlist,
             selections::jouer_playlist,
+            selections::jouer_esprit,
         ])
         .run(tauri::generate_context!())
         .expect("échec du lancement de l'application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_copie_d_un_album_range_deux_fois_est_laissee() {
+        let piste = |titre: &str, duree: i64, dossier: &str| {
+            (
+                PisteVue {
+                    id: 0,
+                    titre: titre.into(),
+                    artiste: Some("Propellerheads".into()),
+                    duree_ms: Some(duree),
+                },
+                PathBuf::from(format!("/{dossier}/{titre}.mp3")),
+            )
+        };
+        let pistes = vec![
+            piste("Take California", 450_000, "a"),
+            piste("Take California", 450_900, "b"),
+            piste("Echo and Bounce", 300_000, "a"),
+            piste("Echo and Bounce", 300_400, "b"),
+            // Même titre, autre durée : une autre version, gardée.
+            piste("Take California", 240_000, "b"),
+        ];
+        let gardees: Vec<String> = sans_copies(pistes)
+            .into_iter()
+            .map(|(_, c)| c.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            gardees,
+            [
+                "/a/Take California.mp3",
+                "/a/Echo and Bounce.mp3",
+                "/b/Take California.mp3"
+            ]
+        );
+    }
 }
