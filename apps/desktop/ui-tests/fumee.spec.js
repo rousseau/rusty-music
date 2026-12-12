@@ -2076,6 +2076,46 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
   if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-voix.png" });
 });
 
+test("Accords de l'ensemble : diagrammes à la guitare, nom seul à la voix, grille en barres obliques", async ({ page }) => {
+  await guitareEtVoixTranscrites(page);
+  await pratiquerAlbum(page, 0);
+  await page.click('#instruments [data-instrument="guitar"]');
+  await expect(page.locator("#partition-rendu .at-surface")).toBeVisible();
+  // Les accords de la réponse figée : mi, puis do♯ mineur, à chaque mesure.
+  const accords = () =>
+    page.evaluate(async () => {
+      const { partition } = await import("./js/pratiquer.js");
+      const staff = partition.api?.score?.tracks[0].staves[0];
+      if (!staff) return null;
+      const diagrammes = [...staff.chords.values()].filter((c) => c.showDiagram && c.strings.length === 6);
+      return {
+        noms: staff.bars[0].voices[0].beats.filter((b) => b.chord).map((b) => b.chord.name),
+        diagrammes: diagrammes.map((c) => c.name),
+        // alphaTab : cordes de l'aiguë à la grave, −1 étouffée.
+        do_diese: diagrammes.find((c) => c.name === "C#m")?.strings,
+        barres: staff.showSlash,
+      };
+    });
+  await expect.poll(accords).toMatchObject({ noms: ["E", "C#m"], diagrammes: ["E", "C#m"], barres: false });
+  expect((await accords()).do_diese).toEqual([4, 5, 6, 6, 4, -1]);
+  // Le doigté a été guidé par d'autres accords (empreinte vide) : la
+  // guitare est redemandée une fois, pour que le moteur le repose.
+  await expect.poll(async () => (await appels(page, "transcrire")).filter((a) => a.instrument === "guitar").length).toBeGreaterThan(1);
+
+  // La grille : une barre oblique par temps, les mêmes accords.
+  await expect(page.locator('#notations [data-notation="grille"]')).toBeVisible();
+  await page.click('#notations [data-notation="grille"]');
+  await expect.poll(accords).toMatchObject({ noms: ["E", "C#m"], barres: true });
+
+  // La voix : le nom seul, sans diagramme ; pas de grille hors de la guitare.
+  await page.click('#instruments [data-instrument="vocals"]');
+  await expect.poll(accords).toMatchObject({ noms: ["E", "C#m"], diagrammes: [] });
+  await page.click('#instruments [data-instrument="guitar"]');
+  await page.click('#notations [data-notation="score+tabs"]');
+  await page.click('#instruments [data-instrument="bass"]').catch(() => {});
+  await expect(page.locator('#notations [data-notation="grille"]')).toBeHidden();
+});
+
 test("Un accord qui commence sur une durée pointée : la partition s'affiche, et une partition refusée ne laisse pas l'ancienne", async ({ page }) => {
   await basseTranscrite(page);
   // 12 déc. (« About Damn Time ») : un accord posé sur une note pointée

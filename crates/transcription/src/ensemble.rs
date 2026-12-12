@@ -338,6 +338,40 @@ pub fn accords(
     sortie
 }
 
+/// Les accords du morceau en segments chiffrés ([`crate::accords::Segment`]),
+/// pour les formes de guitare et le doigté guidé. Un nom que
+/// [`crate::accords::Accord::du_nom`] ne lit pas garde son nom, sans forme.
+pub fn segments(accords: &[AccordMorceau]) -> Vec<crate::accords::Segment> {
+    accords
+        .iter()
+        .map(|a| crate::accords::Segment {
+            debut_s: a.debut_s,
+            fin_s: a.fin_s,
+            accord: crate::accords::Accord::du_nom(&a.nom),
+            nom: a.nom.clone(),
+        })
+        .collect()
+}
+
+/// L'empreinte d'une suite d'accords (FNV-1a sur débuts et noms) : le
+/// doigté de guitare qu'elle a guidé la garde, et se repose quand elle
+/// change (une partie de plus change l'harmonie).
+pub fn signature(accords: &[AccordMorceau]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut melanger = |octets: &[u8]| {
+        for &o in octets {
+            h ^= o as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for a in accords {
+        melanger(&a.debut_s.to_bits().to_le_bytes());
+        melanger(a.nom.as_bytes());
+        melanger(&[0]);
+    }
+    format!("{h:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

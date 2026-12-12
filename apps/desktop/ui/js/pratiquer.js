@@ -244,19 +244,72 @@ function texTablature(mesures, titre, p, accordage, modele, ens = null) {
   return tete + corps.join(" |\n") + " |";
 }
 
+/// Les diagrammes des accords de guitare (`\\chord`), un par nom : la forme
+/// que le doigté a retenue (`formes` de la transcription, au rang des
+/// accords de l'ensemble), sinon la forme par défaut du moteur
+/// (`ens.formes`). Frettes de la corde aiguë à la grave, `x` étouffée ;
+/// au-delà de la 4e case, le diagramme commence à la position de la main.
+function texDiagrammes(ens, formesTranscrites) {
+  const accords = ens?.accords ?? [];
+  const alignees = formesTranscrites?.length === accords.length ? formesTranscrites : null;
+  const vus = new Map();
+  accords.forEach((a, k) => {
+    const f = alignees?.[k] ?? ens.formes?.[k];
+    if (a.nom && f && !vus.has(a.nom)) vus.set(a.nom, f);
+  });
+  let tex = "";
+  for (const [nom, f] of vus) {
+    const frettes = [...f.frettes].reverse();
+    const appuyees = frettes.filter((x) => x !== null && x > 0);
+    const position = appuyees.length ? Math.min(...appuyees) : 0;
+    const options = [];
+    if (Math.max(0, ...appuyees) > 4) options.push(`firstfret ${position}`);
+    if (f.barre) options.push(`barre ${f.barre}`);
+    tex +=
+      `\\chord ("${String(nom).replace(/["\\]/g, " ")}" ${frettes.map((x) => (x === null ? "x" : x)).join(" ")})` +
+      (options.length ? ` {${options.join(" ")}}` : "") +
+      "\n";
+  }
+  return tex;
+}
+
+/// Les mesures de la pulsation, vides, de la forme de `quantification::Mesure`
+/// : la grille d'accords de la guitare s'y pose sans partition de guitare.
+function mesuresDeLaPulsation(p) {
+  const P = p.premiers_temps ?? [];
+  const T = p.temps ?? [];
+  return P.map((debut, i) => {
+    const fin = P[i + 1] ?? Infinity;
+    let n = T.filter((t) => t >= debut - 1e-3 && t < fin - 1e-3).length;
+    if (i + 1 >= P.length) n = p.metrique ?? 4;
+    return { debut_s: debut, temps: Math.max(1, Math.min(n, 12)), evenements: [] };
+  });
+}
+
 /// L'alphaTex d'une guitare transcrite (`quantification::quantifier_accords`) :
 /// accords en tablature six cordes, avec la notation au-dessus (clé de sol,
 /// une octave au-dessus du son, comme toute partition de guitare). Corde 0 du
 /// moteur = mi grave = corde 6 de l'alphaTex. Accordage standard.
-function texGuitare(mesures, titre, p, accordage, modele, ens = null) {
+function texGuitare(mesures, titre, p, accordage, modele, ens = null, formes = null) {
   const harm = harmonie(ens);
   const guillemets = (x) => String(x).replace(/["\\]/g, " ");
   const cordes = accordage?.length ? [...accordage].reverse() : [64, 59, 55, 50, 45, 40];
-  const portee = edition.notation === "tabs" ? "\\staff {tabs}" : "\\staff {score tabs}";
+  const grille = edition.notation === "grille";
+  const portee = grille ? "\\staff {slash}" : edition.notation === "tabs" ? "\\staff {tabs}" : "\\staff {score tabs}";
   const tete =
-    `\\title "${guillemets(titre)}" \\subtitle "Transcription automatique (${modele === "muscriptor-medium" ? "MuScriptor" : "Basic Pitch"}) — à vérifier à l'oreille"` +
+    `\\title "${guillemets(titre)}" \\subtitle "${grille ? "Grille d'accords, une barre par temps" : `Transcription automatique (${modele === "muscriptor-medium" ? "MuScriptor" : "Basic Pitch"})`} — à vérifier à l'oreille"` +
     ` \\tempo ${tempoDe(p)}\n` +
-    `\\track "Guitare" ${portee} \\tuning (${cordes.map(nomMidi).join(" ")}) \\displaytranspose 12\n`;
+    `\\track "Guitare" ${portee} \\tuning (${cordes.map(nomMidi).join(" ")}) \\displaytranspose 12\n` +
+    texDiagrammes(ens, formes);
+  if (grille) {
+    // Une barre oblique par temps, l'accord au-dessus : le rythme de la
+    // main droite reste à l'oreille.
+    const parTemps = mesures.map((m) => ({
+      ...m,
+      evenements: Array.from({ length: m.temps }, () => ({ seiziemes: 4, jeu: { hauteur: 40, corde: 0, frette: 0 }, lie: false })),
+    }));
+    return tete + corpsMelodique(parTemps, p, (jeux, d) => `0.6.${d}`, { harm });
+  }
   return tete + corpsMelodique(mesures, p, (jeux, d, lie) => {
     const places = jeux.filter((j) => j.corde !== null && j.frette !== null);
     if (!places.length) return null;
@@ -369,7 +422,8 @@ function texPiano(mesures, titre, p, modele, ens = null) {
 /// `memoire-pratique.js`).
 edition.notation = (() => {
   try {
-    return localStorage.getItem("notation-basse") === "tabs" ? "tabs" : "score+tabs";
+    const n = localStorage.getItem("notation-basse");
+    return n === "tabs" || n === "grille" ? n : "score+tabs";
   } catch {
     return "score+tabs";
   }
@@ -559,6 +613,8 @@ const transcriptions = new Map();
 /// nouvelle (une partie de plus change l'harmonie).
 const ensembles = new Map();
 let revisionEnsemble = 0;
+/// Les accords (morceau et empreinte) dont le doigté de guitare a été redemandé.
+const doigtesReposes = new Set();
 function ensemble(id) {
   if (id === undefined) return null;
   if (!ensembles.has(id)) {
@@ -566,6 +622,17 @@ function ensemble(id) {
     e.promesse = invoke("ensemble_du_morceau", { id })
       .then((v) => {
         e.pret = v;
+        // Le doigté de la guitare suit ces accords (`accords_guides`) :
+        // s'ils ont changé depuis, le moteur le repose, sans retranscrire.
+        // Une fois par accords : la réponse reposée garde la même empreinte.
+        const fait = `${id}:${v?.signature}`;
+        if (v && !doigtesReposes.has(fait)) {
+          doigtesReposes.add(fait);
+          for (const qualite of [true, false]) {
+            const g = transcriptions.get(cleTranscription(id, "guitar", qualite));
+            if (g?.pret && g.pret.accords_guides !== v.signature) transcriptions.delete(cleTranscription(id, "guitar", qualite));
+          }
+        }
       })
       .catch((err) => journal("ensemble", err, "warn"))
       .finally(() => {
@@ -1106,7 +1173,10 @@ async function montrerPartition() {
     const accord = instrument === "bass" ? (tr?.pret?.accordage ?? []).join(",") : "";
     // Tonalité et accords de l'ensemble (6 déc.) : la partie se redessine
     // quand ils arrivent, ou changent avec une partition nouvelle.
-    const ens = tr?.pret && instrument !== "drums" ? ensemble(edition.source?.id) : null;
+    // La grille d'accords de la guitare n'attend pas sa partition : les
+    // accords des autres parties lui suffisent.
+    const grilleAccords = instrument === "guitar" && edition.notation === "grille";
+    const ens = (tr?.pret || grilleAccords) && instrument !== "drums" ? ensemble(edition.source?.id) : null;
     const harm = ens?.pret ?? null;
     const cle = `${edition.source?.id ?? ""}:${instrument}:${tr?.pret ? `transcrit${tr.revision ?? 0}` : "grille"}:${edition.notation}:${tr?.qualite ? "qualite" : "rapide"}:${basses}:${edition.sections?.length ?? 0}:${accord}:${harm ? `ens${ens.revision}` : ""}`;
     if (partition.source !== cle) {
@@ -1114,12 +1184,15 @@ async function montrerPartition() {
       const titre = txt(edition.source?.title, "?");
       partition.temps = null;
       partition.batterie = null;
-      const tex = !tr?.pret
+      const guidee = tr?.pret?.accords_guides === harm?.signature ? tr?.pret?.formes : null;
+      const tex = grilleAccords && harm
+        ? texGuitare(tr?.pret?.mesures ?? mesuresDeLaPulsation(p), titre, p, null, null, harm, guidee)
+        : !tr?.pret
         ? (harmonie(null), texGrille(p, titre, instrument))
         : instrument === "drums"
           ? (harmonie(null), texBatterie(tr.pret.mesures, titre, p, tr.pret.coups))
           : instrument === "guitar"
-            ? texGuitare(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele, harm)
+            ? texGuitare(tr.pret.mesures, titre, p, tr.pret.accordage, tr.pret.modele, harm, guidee)
             : instrument === "vocals"
               ? texVoix(tr.pret.mesures, titre, p, tr.pret.modele, tr.pret.paroles, tr.pret.source_paroles, harm)
               : instrument === "piano"
@@ -1191,6 +1264,7 @@ function chargerPartition(api, tex, cle, transcription = null) {
       imp.initFromString(tex, api.settings);
       const score = imp.readScore();
       silencesInvisibles(score);
+      sansDiagrammeVide(score);
       mesuresEgales(score);
       if (transcription) marquerCorrigees(score, transcription, partition.temps);
       api.renderScore(score);
@@ -1223,6 +1297,16 @@ function mesuresEgales(score) {
     t.defaultSystemsLayout = MESURES_PAR_LIGNE;
     t.systemsLayout = [];
   }
+}
+
+/// Un accord nommé sans être déclaré (`{ch "Am"}` sur la basse, la voix, le
+/// piano) n'a pas de frettes : son nom reste au-dessus de la portée, sans
+/// diagramme vide.
+function sansDiagrammeVide(score) {
+  for (const piste of score.tracks)
+    for (const portee of piste.staves)
+      for (const accord of portee.chords?.values?.() ?? [])
+        if (!accord.strings?.length) accord.showDiagram = false;
 }
 
 /// Les silences des voix secondaires (les pieds, en batterie) restent dans le
@@ -1289,8 +1373,12 @@ function majUsage() {
   for (const b of document.querySelectorAll("#decomptes [data-decompte]")) {
     b.classList.toggle("segment--actif", Number(b.dataset.decompte) === edition.decompte);
   }
+  // La grille d'accords n'est qu'à la guitare ; la basse la lit en
+  // partition + tab.
+  const notation = edition.notation === "grille" && instrument !== "guitar" ? "score+tabs" : edition.notation;
   for (const b of document.querySelectorAll("#notations [data-notation]")) {
-    b.classList.toggle("segment--actif", b.dataset.notation === edition.notation);
+    b.classList.toggle("segment--actif", b.dataset.notation === notation);
+    if (b.dataset.notation === "grille") b.hidden = instrument !== "guitar";
   }
   etabli.classList.toggle("etabli--pratiquer", pratiquer);
   // 24 nov. : en Pratiquer, la hauteur du centre va à la partition — les

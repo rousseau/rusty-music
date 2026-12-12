@@ -1157,7 +1157,7 @@ export const commands = {
 	 *  calculées (rien n'est transcrit ici) ; `None` sans partition à hauteurs.
 	 *  Quelques millisecondes : recalculé à chaque partition nouvelle.
 	 */
-	ensemble_du_morceau: (id: number) => __TAURI_INVOKE<VueEnsemble | null>("ensemble_du_morceau", { id }),
+	ensemble_du_morceau: (id: number) => __TAURI_INVOKE<VueEnsemble_Serialize | null>("ensemble_du_morceau", { id }),
 	/**
 	 *  Vrai si les poids de MuScriptor sont sur la machine (dossier des modèles
 	 *  ou cache Hugging Face) : l'utilisateur doit les télécharger lui-même,
@@ -3521,6 +3521,32 @@ export type FiltresPlaylist_Serialize = {
 	energie: NiveauEnergie | null,
 	popularite: NiveauPopularite | null,
 	ecoute: NiveauEcoute | null,
+};
+
+/**
+ *  Une forme d'accord : la frette de chaque corde, de la grave (mi2) à
+ *  l'aiguë (mi4) ; `None` : corde étouffée.
+ */
+export type Forme = Forme_Serialize | Forme_Deserialize;
+
+/**
+ *  Une forme d'accord : la frette de chaque corde, de la grave (mi2) à
+ *  l'aiguë (mi4) ; `None` : corde étouffée.
+ */
+export type Forme_Deserialize = {
+	frettes: [(number | null), (number | null), (number | null), (number | null), (number | null), (number | null)],
+	/**  Frette du barré, s'il y en a un. */
+	barre?: number | null,
+};
+
+/**
+ *  Une forme d'accord : la frette de chaque corde, de la grave (mi2) à
+ *  l'aiguë (mi4) ; `None` : corde étouffée.
+ */
+export type Forme_Serialize = {
+	frettes: [(number | null), (number | null), (number | null), (number | null), (number | null), (number | null)],
+	/**  Frette du barré, s'il y en a un. */
+	barre: number | null,
 };
 
 /**  Un coup reçu de la batterie. */
@@ -5964,11 +5990,52 @@ export type VueEcoute_Serialize = {
  *  `transcription::ensemble`) : la tonalité commune, armure de toutes les
  *  partitions, et les accords, écrits au-dessus des portées.
  */
-export type VueEnsemble = {
+export type VueEnsemble = VueEnsemble_Serialize | VueEnsemble_Deserialize;
+
+/**
+ *  Ce que les partitions d'un morceau disent ensemble (6 déc.,
+ *  `transcription::ensemble`) : la tonalité commune, armure de toutes les
+ *  partitions, et les accords, écrits au-dessus des portées.
+ */
+export type VueEnsemble_Deserialize = {
 	tonalite: Tonalite,
 	accords: AccordMorceau[],
 	/**  Les parties qui y ont contribué (« bass », « guitar »…). */
 	parties: string[],
+	/**
+	 *  Pour chaque accord, au même rang, la forme de guitare par défaut
+	 *  (ouverte, ou la plus basse sur le manche) : le diagramme quand le
+	 *  doigté de la guitare n'en a pas retenu (`VueTranscription::formes`).
+	 */
+	formes: (Forme_Deserialize | null)[],
+	/**
+	 *  L'empreinte des accords (`ensemble::signature`) : la guitare dont
+	 *  `accords_guides` diffère a un doigté à reposer.
+	 */
+	signature: string,
+};
+
+/**
+ *  Ce que les partitions d'un morceau disent ensemble (6 déc.,
+ *  `transcription::ensemble`) : la tonalité commune, armure de toutes les
+ *  partitions, et les accords, écrits au-dessus des portées.
+ */
+export type VueEnsemble_Serialize = {
+	tonalite: Tonalite,
+	accords: AccordMorceau[],
+	/**  Les parties qui y ont contribué (« bass », « guitar »…). */
+	parties: string[],
+	/**
+	 *  Pour chaque accord, au même rang, la forme de guitare par défaut
+	 *  (ouverte, ou la plus basse sur le manche) : le diagramme quand le
+	 *  doigté de la guitare n'en a pas retenu (`VueTranscription::formes`).
+	 */
+	formes: (Forme_Serialize | null)[],
+	/**
+	 *  L'empreinte des accords (`ensemble::signature`) : la guitare dont
+	 *  `accords_guides` diffère a un doigté à reposer.
+	 */
+	signature: string,
 };
 
 /**  Ce que l'interface sonde de la préparation. */
@@ -6272,6 +6339,17 @@ export type VueTranscription_Deserialize = {
 	paroles?: Syllabe[],
 	/**  D'où viennent ces paroles : « lrc », « tags », « lrclib ». */
 	source_paroles?: string | null,
+	/**
+	 *  Guitare : la forme d'accord retenue par le doigté pour chaque accord
+	 *  de l'ensemble ([`VueEnsemble`]), au même rang — le diagramme à
+	 *  montrer ; vide si les accords n'ont pas guidé le doigté.
+	 */
+	formes?: (Forme_Deserialize | null)[],
+	/**
+	 *  L'empreinte des accords qui ont guidé le doigté
+	 *  (`ensemble::signature`) ; vide : aucun.
+	 */
+	accords_guides?: string,
 };
 
 /**
@@ -6325,5 +6403,16 @@ export type VueTranscription_Serialize = {
 	paroles?: Syllabe[],
 	/**  D'où viennent ces paroles : « lrc », « tags », « lrclib ». */
 	source_paroles?: string,
+	/**
+	 *  Guitare : la forme d'accord retenue par le doigté pour chaque accord
+	 *  de l'ensemble ([`VueEnsemble`]), au même rang — le diagramme à
+	 *  montrer ; vide si les accords n'ont pas guidé le doigté.
+	 */
+	formes: (Forme_Serialize | null)[],
+	/**
+	 *  L'empreinte des accords qui ont guidé le doigté
+	 *  (`ensemble::signature`) ; vide : aucun.
+	 */
+	accords_guides: string,
 };
 

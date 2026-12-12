@@ -187,6 +187,13 @@ async function guitareEtVoixTranscrites(page) {
       tonalite: { tonique: 1, mineur: true, armure: 4, confiance: 0.87 },
       accords: Array.from({ length: 8 }, (_, m) => [accord(m, 0, "E", 4), accord(m, 8, "C#m", 1)]).flat(),
       parties: ["guitar", "vocals", "piano"],
+      // Les formes par défaut (mi ouvert, do♯ mineur barré en 4e case) et
+      // l'empreinte des accords.
+      formes: Array.from({ length: 8 }, () => [
+        { frettes: [0, 2, 2, 1, 0, 0], barre: null },
+        { frettes: [null, 4, 6, 6, 5, 4], barre: 4 },
+      ]).flat(),
+      signature: "0123456789abcdef",
     };
     const jeu = (hauteur, corde, frette) => ({ hauteur, corde, frette });
     const silence = (seiziemes) => ({ seiziemes, jeu: null, lie: false, confiance: 1, note: null });
