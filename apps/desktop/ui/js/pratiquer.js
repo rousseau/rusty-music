@@ -9,6 +9,7 @@ import { positionnerPlayhead, varianteParDefaut } from "./etabli-stems.js";
 import { CHOIX, nommer } from "./accordage.js";
 import { brancherCorrection, majCorrection, marquerCorrigees } from "./corriger.js";
 import { apresDecompte, brancherCoach, calibrageDemande, majCoach } from "./coach.js";
+import { mesuresEgales, mesuresParLigne } from "./partition-lignes.js";
 
 /* ------------------------------------------------------- pratiquer */
 
@@ -920,8 +921,8 @@ async function creerPartition() {
     // La seconde voix (les pieds, en batterie) en noir comme la première :
     // alphaTab la grise par défaut. Pas de nuance « f » par défaut.
     // Mise en page « du modèle » : chaque mesure prend la même largeur
-    // (`displayScale` 1 partout), MESURES_PAR_LIGNE par ligne — voir
-    // `mesuresEgales`.
+    // (`displayScale` 1 partout), autant par ligne que la largeur le permet
+    // — voir `partition-lignes.js`.
     display: {
       layoutMode: "page",
       systemsLayoutMode: "useModelLayout",
@@ -986,6 +987,7 @@ async function creerPartition() {
     partition.moletteA = performance.now();
   }, { passive: true });
   partition.api = api;
+  suivreLargeur(api);
   brancherCorrection(api);
   brancherCoach(api);
   return api;
@@ -1191,7 +1193,7 @@ function chargerPartition(api, tex, cle, transcription = null) {
       imp.initFromString(tex, api.settings);
       const score = imp.readScore();
       silencesInvisibles(score);
-      mesuresEgales(score);
+      mesuresEgales(score, mesuresPourLaPlace(api, score));
       if (transcription) marquerCorrigees(score, transcription, partition.temps);
       api.renderScore(score);
       if (partition.echec === cle) partition.echec = null;
@@ -1210,19 +1212,29 @@ function chargerPartition(api, tex, cle, transcription = null) {
   });
 }
 
-/// Autant de mesures par ligne, toutes de la même largeur : le musicien lit
-/// le temps à la place du curseur, qui avance alors à vitesse constante
-/// (demande du 24 oct.). alphaTab, par défaut, élargit les mesures chargées
-/// en notes — le curseur ralentissait dans les doubles croches et filait
-/// dans les rondes.
-const MESURES_PAR_LIGNE = 4;
-function mesuresEgales(score) {
-  score.defaultSystemsLayout = MESURES_PAR_LIGNE;
-  score.systemsLayout = [];
-  for (const t of score.tracks) {
-    t.defaultSystemsLayout = MESURES_PAR_LIGNE;
-    t.systemsLayout = [];
-  }
+/// Les mesures par ligne que permet la largeur du centre
+/// (`partition-lignes.js`).
+function mesuresPourLaPlace(api, score) {
+  const largeur = $("partition-rendu").clientWidth || $("partition").clientWidth;
+  return mesuresParLigne(score, largeur, api.settings.display.scale);
+}
+
+/// Le centre a changé de largeur (fenêtre, poignées du rail ou du panneau
+/// droit, 12 déc.) : la partition se remet en lignes si le nombre de
+/// mesures par ligne change — sinon alphaTab l'étire ou la serre seul.
+function suivreLargeur(api) {
+  let attente = null;
+  new ResizeObserver(() => {
+    clearTimeout(attente);
+    attente = setTimeout(() => {
+      const score = api.score;
+      if (!score || $("partition-rendu").hidden || !$("partition-rendu").clientWidth) return;
+      const n = mesuresPourLaPlace(api, score);
+      if (n === score.defaultSystemsLayout) return;
+      mesuresEgales(score, n);
+      api.render();
+    }, 150);
+  }).observe($("partition"));
 }
 
 /// Les silences des voix secondaires (les pieds, en batterie) restent dans le

@@ -2161,6 +2161,40 @@ test("Partition de piano : deux portées accolées, main droite en clé de sol, 
   if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-piano.png" });
 });
 
+test("Partition de voix sur le portable : moins de mesures par ligne quand les paroles serrent, quatre quand la place revient", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 912 });
+  await guitareEtVoixTranscrites(page);
+  // Une voix dense : douze notes par mesure, une syllabe chacune.
+  await page.evaluate(() => {
+    const t = window.__FIXTURES__.transcrire;
+    window.__FIXTURES__.transcrire = (a) => {
+      const r = t(a);
+      if (a.instrument !== "vocals") return r;
+      r.mesures = r.mesures.map((m, i) => ({
+        ...m,
+        evenements: Array.from({ length: 12 }, (_, k) => ({
+          seiziemes: k % 3 ? 1 : 2, jeu: { hauteur: 64 + ((k + i) % 5), corde: null, frette: null }, lie: false, confiance: 1, note: 12 * i + k,
+        })),
+      }));
+      const mots = "when we were young we used to sing along the lonely road".split(" ");
+      r.paroles = Array.from({ length: 96 }, (_, i) => ({ note: i, texte: mots[i % mots.length] }));
+      return r;
+    };
+  });
+  await pratiquerAlbum(page, 0);
+  await page.click('#instruments [data-instrument="vocals"]');
+  await expect(page.locator("#partition-rendu .at-surface")).toBeVisible();
+  const parLigne = () =>
+    page.evaluate(async () => (await import("./js/pratiquer.js")).partition.api.score.defaultSystemsLayout);
+  const etroit = await parLigne();
+  expect(etroit).toBeGreaterThanOrEqual(1);
+  expect(etroit).toBeLessThan(4);
+  // Le 27 pouces : la fenêtre s'élargit, la partition se remet en lignes.
+  await page.setViewportSize({ width: 2560, height: 1340 });
+  await expect.poll(parLigne).toBe(4);
+  expect(await erreursJs(page, erreurs)).toEqual([]);
+});
+
 test("E4 : jouer la batterie transcrite sur sa batterie MIDI, chaque note jugée sur la partition", async ({ page }) => {
   await batterieTranscrite(page);
   await pratiquerAlbum(page, 0);
