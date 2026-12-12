@@ -1126,6 +1126,15 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
 .centre--partition .fil { padding: 10px var(--gouttiere); align-items: center; }
 .centre--partition .fil h1 { font-size: var(--t-titre); }
 .centre--partition .enchainement__nom { display: none; }
+/* Replier le panneau droit (12 déc.) : seulement la partition à l'écran ;
+   repliée, la colonne de l'inspecteur tombe à zéro et sa poignée disparaît.
+   Le choix vaut pour cet appareil (`js/pratiquer.js`). */
+.fil__replier { margin-left: auto; flex: none; white-space: nowrap; }
+.fil__replier[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.centre:not(.centre--partition) .fil__replier { display: none; }
+.atelier--large:has(.centre--partition) { grid-template-columns: var(--largeur-rail) 1fr 0; }
+.atelier--large:has(.centre--partition) > .inspecteur,
+.atelier--large:has(.centre--partition) > .poignee--droite { display: none; }
 .enchainement__pas, .enchainement__fermer {
   font: inherit; background: none; border: 1px solid var(--line); color: var(--txt);
   cursor: pointer; padding: 2px 9px; line-height: 1.2;

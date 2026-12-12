@@ -2104,6 +2104,7 @@ test("Un accord qui commence sur une durée pointée : la partition s'affiche, e
       };
     });
   await expect.poll(basse).toMatchObject({ nom: "Basse" });
+  await expect.poll(async () => (await basse())?.accords.slice(0, 2)).toEqual(["D#m", "A#m"]);
   const b = await basse();
   expect(b.accords.slice(0, 2)).toEqual(["D#m", "A#m"]);
   expect(b.pointees.slice(0, 2)).toEqual([0, 1]);
@@ -2161,7 +2162,7 @@ test("Partition de piano : deux portées accolées, main droite en clé de sol, 
   if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-piano.png" });
 });
 
-test("Partition de voix sur le portable : moins de mesures par ligne quand les paroles serrent, quatre quand la place revient", async ({ page }) => {
+test("Partition de voix sur le portable : moins de mesures par ligne quand les paroles serrent, plus quand le panneau droit se replie, quatre sur un grand écran", async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 912 });
   await guitareEtVoixTranscrites(page);
   // Une voix dense : douze notes par mesure, une syllabe chacune.
@@ -2189,6 +2190,18 @@ test("Partition de voix sur le portable : moins de mesures par ligne quand les p
   const etroit = await parLigne();
   expect(etroit).toBeGreaterThanOrEqual(1);
   expect(etroit).toBeLessThan(4);
+  // Replier le panneau droit : l'inspecteur disparaît, la partition gagne
+  // sa largeur ; le rouvrir le rend.
+  const largeur = () => page.locator("#partition").evaluate((el) => el.clientWidth);
+  const avant = await largeur();
+  await page.click("#replier-droite");
+  await expect(page.locator("#replier-droite")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("aside.inspecteur")).toBeHidden();
+  await expect.poll(largeur).toBeGreaterThan(avant + 250);
+  await expect.poll(parLigne).toBeGreaterThan(etroit);
+  await page.click("#replier-droite");
+  await expect(page.locator("aside.inspecteur")).toBeVisible();
+  await expect.poll(largeur).toBe(avant);
   // Le 27 pouces : la fenêtre s'élargit, la partition se remet en lignes.
   await page.setViewportSize({ width: 2560, height: 1340 });
   await expect.poll(parLigne).toBe(4);

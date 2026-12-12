@@ -1266,6 +1266,39 @@ document.addEventListener("hauteur-appliquee", () => {
   if (edition.usage === "pratiquer" && enStems()) montrerPartition();
 });
 
+/// Replier le panneau droit quand la partition est à l'écran (12 déc.) : sur
+/// le portable, les 300 px de l'inspecteur reviennent à la partition, qui se
+/// remet en lignes d'elle-même (`suivreLargeur`). L'inspecteur reste le seul
+/// (Règle 1) : replié, pas remplacé ; hors de Pratiquer, il revient. Le choix
+/// vaut pour cet appareil.
+const CLE_LARGE = "rusty-music.pratiquer-large";
+function poserRepli(replie) {
+  document.querySelector(".atelier").classList.toggle("atelier--large", replie);
+  const b = $("replier-droite");
+  b.setAttribute("aria-pressed", String(replie));
+  b.textContent = replie ? "⇤ panneau" : "replier ⇥";
+  b.title = replie
+    ? "Rouvrir le panneau de droite (le morceau, sa pochette)"
+    : "Replier le panneau de droite : la partition prend sa largeur";
+}
+try {
+  poserRepli(localStorage.getItem(CLE_LARGE) === "1");
+} catch {
+  poserRepli(false);
+}
+$("replier-droite").addEventListener("click", () => {
+  const replie = !document.querySelector(".atelier").classList.contains("atelier--large");
+  try {
+    if (replie) localStorage.setItem(CLE_LARGE, "1");
+    else localStorage.removeItem(CLE_LARGE);
+  } catch {
+    /* stockage indisponible : le choix vaut pour la session */
+  }
+  poserRepli(replie);
+  // Les vues dessinées qui écoutent `resize` (comme pour les poignées).
+  dispatchEvent(new Event("resize"));
+});
+
 $("songsterr").addEventListener("click", () => {
   const src = edition.source;
   if (!src?.title) return;
