@@ -4097,7 +4097,7 @@ export type MemoirePratique = MemoirePratique_Serialize | MemoirePratique_Deseri
  *  de l'interface s'applique.
  */
 export type MemoirePratique_Deserialize = {
-	/**  `"bass"` ou `"drums"`. */
+	/**  `"bass"`, `"drums"`, `"guitar"`, `"vocals"` ou `"piano"`. */
 	instrument?: string | null,
 	/**  `"score+tabs"` ou `"tabs"`. */
 	notation?: string | null,
@@ -4121,7 +4121,7 @@ export type MemoirePratique_Deserialize = {
  *  de l'interface s'applique.
  */
 export type MemoirePratique_Serialize = {
-	/**  `"bass"` ou `"drums"`. */
+	/**  `"bass"`, `"drums"`, `"guitar"`, `"vocals"` ou `"piano"`. */
 	instrument: string | null,
 	/**  `"score+tabs"` ou `"tabs"`. */
 	notation: string | null,

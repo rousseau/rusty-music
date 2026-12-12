@@ -31,7 +31,7 @@ pub struct BouclePratique {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MemoirePratique {
-    /// `"bass"` ou `"drums"`.
+    /// `"bass"`, `"drums"`, `"guitar"`, `"vocals"` ou `"piano"`.
     pub instrument: Option<String>,
     /// `"score+tabs"` ou `"tabs"`.
     pub notation: Option<String>,
@@ -70,7 +70,7 @@ impl MemoirePratique {
             return Err("tonalité hors de deux octaves".into());
         }
         if let Some(i) = &self.instrument {
-            if i != "bass" && i != "drums" {
+            if !["bass", "drums", "guitar", "vocals", "piano"].contains(&i.as_str()) {
                 return Err(format!("instrument inconnu : {i}"));
             }
         }

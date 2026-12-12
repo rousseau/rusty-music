@@ -2889,6 +2889,16 @@ fn la_memoire_de_pratiquer_se_garde_et_se_rend() {
         assert_eq!(n, 0, "{table}");
     }
 
+    // Les cinq instruments du rail sont retenus.
+    for i in ["bass", "drums", "guitar", "vocals", "piano"] {
+        MemoirePratique {
+            instrument: Some(i.into()),
+            ..Default::default()
+        }
+        .verifier()
+        .unwrap();
+    }
+
     // Ce qu'aucun geste ne produit est refusé.
     for faux in [
         MemoirePratique {
