@@ -2076,6 +2076,41 @@ test("Partitions de guitare et de voix : accords en tablature six cordes, voix e
   if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-voix.png" });
 });
 
+test("Voix : le curseur passe sur chaque note au moment où elle sonne, pas à vitesse constante d'un bord à l'autre de la mesure", async ({ page }) => {
+  await guitareEtVoixTranscrites(page);
+  await pratiquerAlbum(page, 0);
+  await page.click('#instruments [data-instrument="vocals"]');
+  const mesure = () =>
+    page.evaluate(async () => {
+      const { abscisseDansMesure, partition } = await import("./js/pratiquer.js");
+      const table = partition.api?.boundsLookup ?? partition.api?.renderer?.boundsLookup;
+      if (partition.api?.score?.tracks[0].name !== "Voix" || !table) return null;
+      const m = table.findMasterBarByIndex(0);
+      // La pulsation de la fixture : un temps toutes les 0,5 s depuis 0,5 s ;
+      // la première mesure va de 0,5 à 2,5 s.
+      const temps = Array.from({ length: 32 }, (_, i) => 0.5 + i / 2);
+      const x = (t) => abscisseDansMesure(m, t, 0.5, 2.5, temps);
+      const notes = m.bars[0].beats.map((b) => ({ t: 0.5 + (b.beat.playbackStart / 960) * 0.5, tete: b.onNotesX }));
+      return {
+        notes: notes.map((n) => ({ ...n, curseur: x(n.t) })),
+        bord: { gauche: m.realBounds.x, droit: m.realBounds.x + m.realBounds.w },
+        milieu: x((notes[2].t + notes[3].t) / 2),
+        fin: x(2.5),
+      };
+    });
+  await expect.poll(mesure).not.toBeNull();
+  const r = await mesure();
+  expect(r.notes).toHaveLength(4);
+  // Sur la tête de chaque note quand elle sonne — la première aussi, après
+  // la clé et l'armure, et non au bord gauche de la mesure.
+  for (const n of r.notes) expect(Math.abs(n.curseur - n.tete)).toBeLessThan(0.5);
+  expect(r.notes[0].curseur).toBeGreaterThan(r.bord.gauche + 1);
+  // Entre deux notes, entre leurs têtes ; au bout de la mesure, au bord droit.
+  expect(r.milieu).toBeGreaterThan(r.notes[2].tete);
+  expect(r.milieu).toBeLessThan(r.notes[3].tete);
+  expect(Math.abs(r.fin - r.bord.droit)).toBeLessThan(0.5);
+});
+
 test("Un accord qui commence sur une durée pointée : la partition s'affiche, et une partition refusée ne laisse pas l'ancienne", async ({ page }) => {
   await basseTranscrite(page);
   // 12 déc. (« About Damn Time ») : un accord posé sur une note pointée

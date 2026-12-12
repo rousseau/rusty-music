@@ -1022,10 +1022,53 @@ function suivreCurseur() {
   }
 }
 
-/// Le curseur de temps : dans la mesure jouée, il glisse du bord gauche au
-/// bord droit au prorata du temps écoulé entre ses deux premiers temps. Les
-/// mesures ayant toutes la même largeur (`mesuresEgales`), il avance à vitesse
-/// constante tant que le tempo l'est — le repère du musicien (24 oct.).
+/// Ticks alphaTab par noire (le temps de nos mesures, `\\ts (n 4)`), quand
+/// la mesure ne donne pas sa durée.
+const TICKS_NOIRE = 960;
+
+/// L'abscisse du curseur à l'instant `t` dans la mesure `[debut, fin[` :
+/// sur la tête de chaque note au moment où elle sonne, et d'une note à la
+/// suivante au prorata du temps. alphaTab n'espace pas les notes au prorata
+/// de leur durée — une syllabe longue, une altération, la clé en début de
+/// ligne élargissent leur place — : glisser d'un bord à l'autre de la mesure
+/// à vitesse constante faisait passer le curseur sur une note avant ou après
+/// qu'on l'entende, surtout à la voix (12 déc.). Le temps se lit sur les
+/// temps détectés `T` de la mesure, comme la quantification l'a posé.
+function abscisseDansMesure(m, t, debut, fin, T) {
+  const x = m.realBounds;
+  const temps = T.filter((u) => u >= debut - 1e-3 && u < fin - 1e-3);
+  if (!temps.length || temps[0] - debut > 0.05) temps.unshift(debut);
+  temps.push(fin);
+  let k = 0;
+  while (k + 2 < temps.length && temps[k + 1] <= t) k++;
+  const q = k + Math.min(1, Math.max(0, (t - temps[k]) / Math.max(1e-3, temps[k + 1] - temps[k])));
+  // La durée que la partition donne à la mesure (sa métrique), au cas où
+  // elle ne compterait pas autant de temps que la pulsation en a détecté.
+  const n = temps.length - 1;
+  const duree = m.bars?.[0]?.bar?.masterBar?.calculateDuration?.() || n * TICKS_NOIRE;
+  const ticks = (q / n) * duree;
+  // Les attaques de la première portée, toutes voix confondues, puis le bord
+  // droit de la mesure à la fin du dernier temps.
+  const points = new Map();
+  for (const b of m.bars?.[0]?.beats ?? []) {
+    const debutB = b.beat?.playbackStart;
+    const xb = b.onNotesX ?? b.realBounds?.x;
+    if (Number.isFinite(debutB) && Number.isFinite(xb) && !points.has(debutB)) points.set(debutB, xb);
+  }
+  const p = [...points].filter(([d]) => d < duree).sort((a, b) => a[0] - b[0]);
+  if (!p.length) return x.x + (ticks / duree) * x.w;
+  p.push([duree, x.x + x.w]);
+  if (ticks <= p[0][0]) return p[0][1];
+  let j = 0;
+  while (j + 2 < p.length && p[j + 1][0] <= ticks) j++;
+  const [d0, x0] = p[j];
+  const [d1, x1] = p[j + 1];
+  return x0 + ((ticks - d0) / Math.max(1, d1 - d0)) * (x1 - x0);
+}
+
+/// Le curseur de temps : dans la mesure jouée, il passe sur chaque note au
+/// moment où elle sonne (`abscisseDansMesure`). Les mesures ont toutes la
+/// même largeur (`mesuresEgales`), le repère du musicien (24 oct.).
 function placerCurseur() {
   partition.image = requestAnimationFrame(placerCurseur);
   const P = edition.pulsation?.premiers_temps;
@@ -1047,7 +1090,6 @@ function placerCurseur() {
   while (i + 1 < P.length && P[i + 1] <= t) i++;
   // La dernière mesure n'a pas de premier temps suivant : la durée moyenne.
   const duree = i + 1 < P.length ? P[i + 1] - P[i] : P.length > 1 ? (P[P.length - 1] - P[0]) / (P.length - 1) : 2;
-  const f = Math.min(1, Math.max(0, (t - P[i]) / duree));
   const m = table.findMasterBarByIndex(i);
   const x = m?.realBounds;
   const y = m?.lineAlignedBounds ?? m?.visualBounds;
@@ -1059,7 +1101,8 @@ function placerCurseur() {
   const r = rendu.getBoundingClientRect();
   c.hidden = false;
   c.style.height = `${y.h}px`;
-  c.style.transform = `translate(${s.left - r.left + x.x + f * x.w}px, ${s.top - r.top + y.y}px)`;
+  const ax = abscisseDansMesure(m, t, P[i], P[i] + duree, edition.pulsation.temps ?? []);
+  c.style.transform = `translate(${s.left - r.left + ax}px, ${s.top - r.top + y.y}px)`;
 }
 
 async function montrerPartition() {
@@ -1609,6 +1652,6 @@ function remplacerBasse(entree, vue) {
 }
 
 export {
-  basseAffichee, bassesJouees, batterieAffichee, cacherPartition, guitareAffichee, calculerPartition, lancerDecompte, majUsage,
+  abscisseDansMesure, basseAffichee, bassesJouees, batterieAffichee, cacherPartition, guitareAffichee, calculerPartition, lancerDecompte, majUsage,
   montrerPartition, oublierPartitions, partition, partitionAttendue, positionMoteur, remplacerBasse,
 };
