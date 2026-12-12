@@ -90,6 +90,10 @@ pub mod route {
     /// `GET` : les playlists et les rangées d'accueil du Mac
     /// ([`crate::selections::Selections`]).
     pub const SELECTIONS: &str = "/v1/selections";
+    /// `POST` [`crate::selections::DemandeEsprit`] : une playlist « dans
+    /// l'esprit de » un morceau, un album ou un artiste
+    /// ([`crate::selections::Esprit`]).
+    pub const ESPRIT: &str = "/v1/esprit";
 }
 
 /// Ce que le câble dépose sur l'iPhone.
@@ -248,6 +252,9 @@ pub struct Client {
     agent: ureq::Agent,
     /// Sans délai global : un fichier audio peut mettre une minute à venir.
     fichiers: ureq::Agent,
+    /// Pour un calcul : le premier graphe des voisins prend plusieurs
+    /// dizaines de secondes à construire.
+    calculs: ureq::Agent,
     base: String,
     autorisation: String,
 }
@@ -269,6 +276,12 @@ impl Client {
             .http_status_as_error(false)
             .build()
             .into();
+        let calculs: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_millis(1500)))
+            .timeout_recv_response(Some(Duration::from_secs(120)))
+            .http_status_as_error(false)
+            .build()
+            .into();
         let mut derniere = Error::Reseau("aucune adresse où chercher le Mac".into());
         let adresses = preferee.into_iter().chain(
             a.adresses
@@ -280,6 +293,7 @@ impl Client {
             let client = Self {
                 agent: agent.clone(),
                 fichiers: fichiers.clone(),
+                calculs: calculs.clone(),
                 base: format!("http://{adresse}:{}", a.port),
                 autorisation: a.autorisation(),
             };
@@ -373,6 +387,33 @@ impl Client {
         }
         attendre(code, 200, route::SELECTIONS)?;
         json(&corps).map(Some)
+    }
+
+    /// Une playlist « dans l'esprit de », calculée par l'ordinateur ; `None`
+    /// d'un ordinateur qui ne sait pas encore le faire (version antérieure).
+    pub fn esprit(
+        &self,
+        demande: &crate::selections::DemandeEsprit,
+    ) -> Result<Option<crate::selections::Esprit>> {
+        let corps = serde_json::to_vec(demande).map_err(|e| Error::Parsing(e.to_string()))?;
+        let url = format!("{}{}", self.base, route::ESPRIT);
+        let reseau = |e: ureq::Error| Error::Reseau(format!("{} : {e}", route::ESPRIT));
+        let mut reponse = self
+            .calculs
+            .post(&url)
+            .header("Authorization", &self.autorisation)
+            .header("Content-Type", "application/json")
+            .send(&corps[..])
+            .map_err(reseau)?;
+        let code = reponse.status().as_u16();
+        let corps = reponse.body_mut().read_to_vec().map_err(reseau)?;
+        match code {
+            401 => Err(refus()),
+            404 => Ok(None),
+            200 => json(&corps).map(Some),
+            // Le calcul a échoué (aucun morceau analysé…) : son message.
+            _ => Err(Error::Reseau(String::from_utf8_lossy(&corps).into_owned())),
+        }
     }
 
     /// Télécharge le fichier `rel` du catalogue dans `dest`.

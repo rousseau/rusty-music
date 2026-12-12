@@ -2116,6 +2116,52 @@ test("Accords de l'ensemble : diagrammes à la guitare, nom seul à la voix, gri
   await expect(page.locator('#notations [data-notation="grille"]')).toBeHidden();
 });
 
+test("Un accord qui commence sur une durée pointée : la partition s'affiche, et une partition refusée ne laisse pas l'ancienne", async ({ page }) => {
+  await basseTranscrite(page);
+  // 12 déc. (« About Damn Time ») : un accord posé sur une note pointée
+  // s'écrivait `8{d}{ch "A#m"}`, que l'alphaTex refuse — toute la basse
+  // avec, et la batterie restait affichée.
+  await page.evaluate(() => {
+    window.__FIXTURES__.ensemble_du_morceau = {
+      tonalite: { tonique: 3, mineur: true, armure: 6, confiance: 0.78 },
+      accords: [
+        { debut_s: 0.5, fin_s: 0.625, fondamentale: 3, nom: "D#m", mesure: 0, seizieme: 0 },
+        { debut_s: 0.625, fin_s: 2.5, fondamentale: 10, nom: "A#m", mesure: 0, seizieme: 1 },
+      ],
+      parties: ["bass"],
+    };
+  });
+  await pratiquerAlbum(page, 0);
+  await page.click('#instruments [data-instrument="bass"]');
+  const basse = () =>
+    page.evaluate(async () => {
+      const { partition } = await import("./js/pratiquer.js");
+      const beats = partition.api?.score?.tracks[0].staves[0].bars[0].voices[0].beats;
+      return beats && {
+        nom: partition.api.score.tracks[0].name,
+        accords: beats.map((b) => b.chord?.name ?? ""),
+        pointees: beats.map((b) => b.dots),
+      };
+    });
+  await expect.poll(basse).toMatchObject({ nom: "Basse" });
+  const b = await basse();
+  expect(b.accords.slice(0, 2)).toEqual(["D#m", "A#m"]);
+  expect(b.pointees.slice(0, 2)).toEqual([0, 1]);
+  expect(await appels(page, "journal_ui").then((a) => a.filter((x) => x.niveau === "error"))).toEqual([]);
+
+  // Une partition refusée (ici, l'importeur forcé à l'échec) : le message
+  // à la place de la partition précédente, jamais celle-ci.
+  await page.evaluate(() => {
+    alphaTab.importer.AlphaTexImporter.prototype.readScore = () => {
+      throw new Error("alphaTex refusé (essai)");
+    };
+  });
+  await page.click('#instruments [data-instrument="drums"]');
+  await expect(page.locator("#partition-aide")).toContainText("n'a pas pu s'afficher");
+  await expect(page.locator("#partition-rendu")).toBeHidden();
+  expect((await appels(page, "journal_ui")).some((x) => x.niveau === "error" && x.message.includes("alphaTex refusé"))).toBe(true);
+});
+
 test("Partition de piano : deux portées accolées, main droite en clé de sol, main gauche en clé de fa", async ({ page }) => {
   await guitareEtVoixTranscrites(page);
   await pratiquerAlbum(page, 0);

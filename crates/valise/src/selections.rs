@@ -49,6 +49,39 @@ pub struct Playlist {
     pub pistes: Vec<String>,
 }
 
+/// D'où part une playlist « dans l'esprit de » : un morceau, son album ou
+/// son artiste, toujours désignés par le chemin d'origine d'un morceau — le
+/// téléphone n'a pas les identifiants MusicBrainz, et un nom d'album seul est
+/// ambigu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Depart {
+    Morceau,
+    Album,
+    Artiste,
+}
+
+/// Corps de `route::ESPRIT` : une errance sonique de `pistes` morceaux depuis
+/// `chemin`, calculée sur l'ordinateur (le graphe des voisins CLAP n'est pas
+/// sur le téléphone).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DemandeEsprit {
+    pub depart: Depart,
+    pub chemin: String,
+    pub pistes: usize,
+    /// Graine du tirage : deux demandes de suite donnent deux playlists.
+    pub graine: u64,
+}
+
+/// Réponse de `route::ESPRIT`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Esprit {
+    /// « Dans l'esprit de « … » », comme sur le bureau.
+    pub nom: String,
+    /// Dans l'ordre de l'errance, par chemin d'origine.
+    pub pistes: Vec<String>,
+}
+
 /// Les sélections du jour `date` (AAAA-MM-JJ), pour le modèle d'empreintes
 /// `modele`. Une page d'accueil impossible à calculer (base sans empreintes,
 /// par exemple) laisse les rangées aux derniers ajouts.

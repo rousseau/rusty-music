@@ -60,6 +60,9 @@ const partition = {
   // 1 pieds), rang du temps dans la voix (`texBatterie`). Le coach (E4,
   // `coach.js`) s'en sert pour colorer la note qu'il juge ; `null` sinon.
   batterie: null,
+  // La clé (`partition.source`) d'une partition qu'alphaTab a refusée
+  // (`montrerEchec`).
+  echec: null,
 };
 
 /// Charge un script une seule fois, même appelé plusieurs fois. Le
@@ -226,15 +229,15 @@ function texTablature(mesures, titre, p, accordage, modele, ens = null) {
       const durees = decouperDuree(e.seiziemes);
       const jeu = e.jeu;
       if (!jeu || jeu.corde === null || jeu.frette === null) {
-        durees.forEach((d, k) => poser(`r.${d}${k === 0 ? effetAccord(ch) : ""}`, d, null));
+        durees.forEach((d, k) => poser(avecAccord(`r.${d}`, k === 0 ? ch : null), d, null));
         continue;
       }
       const corde = cordes.length - jeu.corde;
       durees.forEach((d, k) =>
-        poser((e.lie || k > 0 ? `-.${corde}.${d}` : `${jeu.frette}.${corde}.${d}`) + (k === 0 ? effetAccord(ch) : ""), d, e.note),
+        poser(avecAccord(e.lie || k > 0 ? `-.${corde}.${d}` : `${jeu.frette}.${corde}.${d}`, k === 0 ? ch : null), d, e.note),
       );
     }
-    if (!temps.length) poser(`r.${m.temps === 4 ? "1" : "4"}${effetAccord(accords.get(i)?.[0]?.nom)}`, m.temps === 4 ? "1" : "4", null);
+    if (!temps.length) poser(avecAccord(`r.${m.temps === 4 ? "1" : "4"}`, accords.get(i)?.[0]?.nom), m.temps === 4 ? "1" : "4", null);
     partition.temps.push(carte);
     return t + temps.join(" ");
   });
@@ -374,10 +377,10 @@ function corpsMelodique(mesures, p, ecrire, { cle = "G2", maitre = true, harm = 
       const jeux = e.jeu ? [e.jeu, ...(e.accord ?? [])] : [];
       durees.forEach((d, k) => {
         const tex = jeux.length ? ecrire(jeux, d, e.lie || k > 0, e.note, e) : null;
-        poser((tex ?? `r.${d}`) + (k === 0 ? effetAccord(ch) : ""), d, tex ? e.note : null);
+        poser(avecAccord(tex ?? `r.${d}`, k === 0 ? ch : null), d, tex ? e.note : null);
       });
     }
-    if (!temps.length) poser(`r.${m.temps === 4 ? "1" : "4"}${effetAccord(accords?.get(i)?.[0]?.nom)}`, m.temps === 4 ? "1" : "4", null);
+    if (!temps.length) poser(avecAccord(`r.${m.temps === 4 ? "1" : "4"}`, accords?.get(i)?.[0]?.nom), m.temps === 4 ? "1" : "4", null);
     partition.temps.push(carte);
     return t + temps.join(" ");
   });
@@ -495,8 +498,16 @@ function couperAuxAccords(evenements, accords) {
   return sortie;
 }
 
-/// Le nom d'accord d'un temps alphaTex, à mettre après sa durée.
-const effetAccord = (ch) => (ch ? `{ch "${String(ch).replace(/["\\]/g, " ")}"}` : "");
+/// Un temps alphaTex avec le nom d'accord qui commence sur lui (`ch`, ou
+/// null). Les effets d'un temps tiennent dans **un seul** bloc après la
+/// durée : une durée pointée (`8{d}`) a déjà le sien, l'accord y entre
+/// (`8{d ch "A#m"}`) — `8{d}{ch "A#m"}` est refusé par alphaTab, et toute la
+/// partition avec (« About Damn Time », 12 déc. : la batterie restait affichée).
+function avecAccord(tex, ch) {
+  if (!ch) return tex;
+  const effet = `ch "${String(ch).replace(/["\\]/g, " ")}"`;
+  return tex.endsWith("}") ? `${tex.slice(0, -1)} ${effet}}` : `${tex}{${effet}}`;
+}
 
 /// Les pièces d'ADTOF en articulations Guitar Pro (`\articulation defaults`).
 const ARTICULATIONS = {
@@ -1194,7 +1205,7 @@ async function montrerPartition() {
         const corrigee = instrument === "bass" && tr?.pret ? tr.pret : null;
         partition.chargement = chargerPartition(api, tex, cle, corrigee);
       }
-    }
+    } else if (partition.echec === cle) montrerEchec(cle);
   } catch (e) {
     $("partition-aide").hidden = false;
     $("partition-aide").textContent = `La partition n'a pas pu s'afficher : ${String(e)}`;
@@ -1220,6 +1231,17 @@ async function montrerPartition() {
   }, 50);
 }
 
+/// Une partition refusée par alphaTab : jamais l'ancienne à sa place (la
+/// batterie restait affichée sous le nom de la basse, 12 déc.), mais le
+/// message, dans l'aide du centre.
+function montrerEchec(cle) {
+  if (partition.source !== cle) return;
+  $("partition-rendu").hidden = true;
+  $("partition-jauge").hidden = true;
+  $("partition-aide").hidden = false;
+  $("partition-aide").textContent = "Cette partition n'a pas pu s'afficher : alphaTab refuse son écriture (le détail est au journal).";
+}
+
 /// Charge un alphaTex et attend la fin de son rendu (5 s au plus : un rendu
 /// qui ne finit pas ne doit pas bloquer les suivants).
 function chargerPartition(api, tex, cle, transcription = null) {
@@ -1234,10 +1256,11 @@ function chargerPartition(api, tex, cle, transcription = null) {
     };
     const minuteur = setTimeout(() => fin("délai dépassé"), 5000);
     off = api.renderFinished.on(() => fin("rendu"));
+    let imp = null;
     try {
       // Par l'importeur plutôt qu'`api.tex` : la partition passe par
       // `silencesInvisibles` avant le rendu.
-      const imp = new alphaTab.importer.AlphaTexImporter();
+      imp = new alphaTab.importer.AlphaTexImporter();
       imp.initFromString(tex, api.settings);
       const score = imp.readScore();
       silencesInvisibles(score);
@@ -1245,8 +1268,17 @@ function chargerPartition(api, tex, cle, transcription = null) {
       mesuresEgales(score);
       if (transcription) marquerCorrigees(score, transcription, partition.temps);
       api.renderScore(score);
+      if (partition.echec === cle) partition.echec = null;
     } catch (e) {
-      journal("partition", e?.stack ?? e, "error");
+      // Ce qu'alphaTab reproche à l'alphaTex (ligne:colonne), que la pile
+      // seule ne dit pas.
+      const diagnostics = [imp?.lexerDiagnostics, imp?.parserDiagnostics, imp?.semanticDiagnostics]
+        .flatMap((d) => (d ? [...d] : []))
+        .filter((d) => d.severity >= 2)
+        .map((d) => `${d.start?.line}:${d.start?.col} ${d.message}`);
+      journal("partition", [e?.message ?? e, ...diagnostics, e?.stack ?? ""].join("\n"), "error");
+      partition.echec = cle;
+      montrerEchec(cle);
       fin("échec");
     }
   });

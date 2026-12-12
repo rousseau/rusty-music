@@ -5,20 +5,27 @@
 //! ce que le catalogue ne porte pas (pas encore, ou plus) est laissé de côté.
 //! Le fichier arrive avec le catalogue (`distant::prendre_selections`) et
 //! reste lisible hors de portée du Mac.
+//!
+//! Les playlists « dans l'esprit de » un morceau, un album ou un artiste
+//! (`jouer_esprit`), elles, se demandent à l'ordinateur au moment même : le
+//! graphe des voisins CLAP n'existe que là.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension};
 use rusty_music_core::Library;
-use rusty_music_valise::selections::{Playlist, Selections};
+use rusty_music_valise::selections::{DemandeEsprit, Depart, Playlist, Selections};
 use serde::Serialize;
 use tauri::State;
 
-use crate::{distant, echec, lecteur, verrou, Etat};
+use crate::{distant, echec, gain_pour, lecteur, verrou, wifi, Etat};
 
 /// Pochettes de la mosaïque d'une playlist.
 const MOSAIQUE: usize = 4;
+
+/// Longueur d'une playlist « dans l'esprit de », comme le ✦ du bureau.
+const ESPRIT_PISTES: usize = 20;
 
 #[derive(Serialize)]
 pub(crate) struct SelectionsVue {
@@ -188,4 +195,104 @@ pub(crate) fn jouer_playlist(etat: State<Etat>, id: i64, rang: usize) -> Result<
     let mut garde = lecteur(&etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
     player.play_depuis(&file, rang).map_err(echec)
+}
+
+#[derive(Serialize)]
+pub(crate) struct EspritVue {
+    nom: String,
+    /// Pistes jouées : celles que le catalogue porte.
+    pistes: usize,
+}
+
+/// Le chemin d'origine d'un morceau de l'album `album_id`.
+fn un_morceau_de(etat: &Etat, album_id: &str) -> Result<String, String> {
+    let valise = verrou(&etat.valise);
+    let v = valise.as_ref().ok_or("aucune valise ouverte")?;
+    v.lib
+        .conn
+        .query_row(
+            "SELECT t.path FROM tracks t JOIN valise_fichier f ON f.track_id = t.id
+              WHERE f.album_id = ?1 ORDER BY t.track_no LIMIT 1",
+            params![album_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(echec)?
+        .ok_or_else(|| "album vide".into())
+}
+
+/// Demande à l'ordinateur du catalogue ouvert une playlist « dans l'esprit
+/// de » l'album `album_id` ou de son artiste, ou, sans album, du morceau en
+/// cours ; la joue. Dans l'esprit du morceau en cours, celui-ci continue sans
+/// coupure et la playlist le suit, comme le ✦ du bureau.
+#[tauri::command(async)]
+pub(crate) fn jouer_esprit(
+    etat: State<Etat>,
+    depart: Depart,
+    album_id: Option<String>,
+) -> Result<EspritVue, String> {
+    let source = verrou(&etat.valise)
+        .as_ref()
+        .and_then(|v| v.source.clone())
+        .ok_or("seul le catalogue d'un ordinateur sait faire ces playlists")?;
+    let chemin = match &album_id {
+        Some(a) => un_morceau_de(&etat, a)?,
+        None => verrou(&etat.player)
+            .as_ref()
+            .and_then(|p| p.current().map(|c| c.to_string_lossy().into_owned()))
+            .ok_or("rien n'est en lecture")?,
+    };
+    let (client, _) = wifi::joindre_avec(&etat, &source.appairage)
+        .ok_or("l'ordinateur ne répond pas sur ce réseau")?;
+    let graine = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64);
+    let esprit = client
+        .esprit(&DemandeEsprit {
+            depart,
+            chemin,
+            pistes: ESPRIT_PISTES,
+            graine,
+        })
+        .map_err(|e| {
+            tracing::warn!(erreur = %e, "playlist « dans l'esprit de » refusée");
+            echec(e)
+        })?
+        .ok_or("l'ordinateur ne sait pas encore faire ces playlists : mettre Rusty Music à jour")?;
+
+    let file: Vec<PathBuf> = {
+        let fichiers = etat.fichiers.read().unwrap_or_else(|e| e.into_inner());
+        esprit
+            .pistes
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| fichiers.contains_key(p))
+            .collect()
+    };
+    if file.is_empty() {
+        return Err("aucun morceau de cette playlist dans le catalogue".into());
+    }
+
+    // La tête est le morceau en cours : le rouvrir à l'identique et brancher
+    // la playlist derrière, sans couper le son.
+    let courant = verrou(&etat.player)
+        .as_ref()
+        .and_then(|p| p.current().map(PathBuf::from));
+    if courant.as_ref() == file.first() {
+        let fichier = distant::assurer(&etat, &file[0])?;
+        let source =
+            rusty_music_player::ouvrir(&fichier, gain_pour(&etat, &file[0])).map_err(echec)?;
+        let mut garde = lecteur(&etat)?;
+        let player = garde.as_mut().expect("ouvert par `lecteur`");
+        player.rebrancher_file(&file, source).map_err(echec)?;
+    } else {
+        distant::assurer(&etat, &file[0])?;
+        let mut garde = lecteur(&etat)?;
+        let player = garde.as_mut().expect("ouvert par `lecteur`");
+        player.play_depuis(&file, 0).map_err(echec)?;
+    }
+    Ok(EspritVue {
+        nom: esprit.nom,
+        pistes: file.len(),
+    })
 }

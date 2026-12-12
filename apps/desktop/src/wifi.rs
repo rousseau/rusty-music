@@ -23,7 +23,7 @@ use rusty_music_valise::appairage::{
     EnvoiValise, JournalVerse, Recu, ValiseRecue,
 };
 use rusty_music_valise::passage::Passage;
-use rusty_music_valise::selections::{self, Selections};
+use rusty_music_valise::selections::{self, DemandeEsprit, Esprit, Selections};
 use rusty_music_valise::valise::{self, Journal, JournalValise, Rapport, Selection};
 
 use super::*;
@@ -244,9 +244,15 @@ fn ecouter(app: &tauri::AppHandle, etat: &Etat, a: Appairage) {
             w.serveur = Some(serveur.clone());
             w.erreur = None;
             let app = app.clone();
+            // Une requête par fil : un calcul (`route::ESPRIT`, jusqu'à
+            // trente secondes quand le graphe des voisins est à construire)
+            // ne doit pas faire attendre le morceau ou le catalogue que le
+            // téléphone demande en même temps — ils tombaient en délai
+            // dépassé derrière lui.
             std::thread::spawn(move || {
                 for requete in serveur.incoming_requests() {
-                    servir(&app, requete);
+                    let app = app.clone();
+                    std::thread::spawn(move || servir(&app, requete));
                 }
             });
             tracing::info!(port = a.port, "serveur Wi-Fi du compagnon à l'écoute");
@@ -321,6 +327,8 @@ pub(crate) trait Cote {
     fn morceau(&self, chemin: &str) -> Option<PathBuf>;
     /// Les playlists et les rangées d'accueil du jour.
     fn selections(&self) -> Result<Selections, String>;
+    /// Une playlist « dans l'esprit de », calculée sur le graphe des voisins.
+    fn esprit(&self, demande: DemandeEsprit) -> Result<Esprit, String>;
 }
 
 /// Ce que le serveur répond.
@@ -404,6 +412,13 @@ pub(crate) fn traiter(a: &Appairage, r: &Requete, cote: &impl Cote) -> (u16, Cor
         ("GET", route::SELECTIONS) => match cote.selections() {
             Ok(s) => json(&s),
             Err(e) => (500, Corps::Octets(e.into_bytes())),
+        },
+        ("POST", route::ESPRIT) => match serde_json::from_slice::<DemandeEsprit>(r.corps) {
+            Ok(d) => match cote.esprit(d) {
+                Ok(e) => json(&e),
+                Err(e) => (422, Corps::Octets(e.into_bytes())),
+            },
+            Err(e) => illisible(&e),
         },
         ("POST", route::JOURNAL) => match serde_json::from_slice::<Journal>(r.corps) {
             Ok(j) => match cote.journal(j) {
@@ -669,6 +684,21 @@ impl Cote for CoteMac<'_> {
             })
             .map_err(echec)
     }
+
+    fn esprit(&self, demande: DemandeEsprit) -> Result<Esprit, String> {
+        let debut = std::time::Instant::now();
+        let issue = explorer::esprit(&self.app.state::<Etat>(), &demande);
+        let ms = debut.elapsed().as_millis() as u64;
+        match &issue {
+            Ok(e) => {
+                tracing::info!(depart = ?demande.depart, pistes = e.pistes.len(), ms, "playlist « dans l'esprit de » pour le téléphone")
+            }
+            Err(e) => {
+                tracing::warn!(depart = ?demande.depart, erreur = %e, ms, "playlist « dans l'esprit de » impossible")
+            }
+        }
+        issue
+    }
 }
 
 /// Le jour local du Mac, AAAA-MM-JJ : la graine de la page d'accueil, comme
@@ -818,6 +848,12 @@ mod tests {
         fn selections(&self) -> Result<Selections, String> {
             Ok(Selections::default())
         }
+        fn esprit(&self, d: DemandeEsprit) -> Result<Esprit, String> {
+            Ok(Esprit {
+                nom: "Esprit".into(),
+                pistes: vec![d.chemin],
+            })
+        }
     }
 
     fn passage(emis_le: i64) -> Passage {
@@ -852,6 +888,28 @@ mod tests {
             Corps::Octets(o) => o,
             autre => panic!("pas des octets : {autre:?}"),
         }
+    }
+
+    #[test]
+    fn l_esprit_se_demande_par_chemin() {
+        let a = appairage();
+        let jeton = a.autorisation();
+        let f = Faux::default();
+        let corps = serde_json::to_vec(&DemandeEsprit {
+            depart: selections::Depart::Album,
+            chemin: "/m/a.flac".into(),
+            pistes: 20,
+            graine: 7,
+        })
+        .unwrap();
+        let (code, reponse) = traiter(&a, &requete(&jeton, "POST", route::ESPRIT, &corps), &f);
+        assert_eq!(code, 200);
+        let e: Esprit = serde_json::from_slice(&octets(reponse)).unwrap();
+        assert_eq!(e.pistes, ["/m/a.flac"]);
+        assert_eq!(
+            traiter(&a, &requete(&jeton, "POST", route::ESPRIT, b"{}"), &f).0,
+            400
+        );
     }
 
     #[test]

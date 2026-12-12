@@ -3,6 +3,7 @@
 //! sélection, anneau d'albums.
 
 use super::*;
+use rusty_music_valise::selections::{DemandeEsprit, Depart, Esprit};
 
 /// Reprojette des positions `[lon, lat]` en mètres locaux (équirectangulaire).
 ///
@@ -891,27 +892,142 @@ pub(crate) fn path_album(
     seed: u64,
     bruit: Option<f32>,
 ) -> Result<Vec<TrackRow>, String> {
-    let ids: Vec<i64> = {
+    let ids = {
         let lib = verrou(&etat.lib);
-        lib.tracks_of_album(&album, artist.as_deref())
-            .map_err(echec)?
-            .into_iter()
-            .map(|t| t.id)
-            .collect()
+        ids_album(&lib, &album, artist.as_deref())?
     };
+    errance_depuis_le_centre(&etat, &ids, steps, seed, bruit, "cet album")
+}
 
-    let vecteurs = charger_vecteurs(&etat)?;
-    let pivot = *rusty_music_analysis::chemin::parcours(&vecteurs, &ids)
+fn ids_album(lib: &Library, album: &str, artist: Option<&str>) -> Result<Vec<i64>, String> {
+    Ok(lib
+        .tracks_of_album(album, artist)
+        .map_err(echec)?
+        .into_iter()
+        .map(|t| t.id)
+        .collect())
+}
+
+fn ids_artiste(lib: &Library, artist: &str, mbid: Option<&str>) -> Result<Vec<i64>, String> {
+    let mut ids = Vec::new();
+    for album in lib.albums_of_artist(mbid, artist).map_err(echec)? {
+        ids.extend(ids_album(lib, &album.name, album.artist.as_deref())?);
+    }
+    Ok(ids)
+}
+
+/// Une errance partie du morceau le plus central de `ids` : `chemin::parcours`
+/// donne ce pivot — le morceau dont l'empreinte est la plus proche de la
+/// moyenne — et écarte déjà les morceaux sans empreinte.
+fn errance_depuis_le_centre(
+    etat: &State<Etat>,
+    ids: &[i64],
+    steps: usize,
+    seed: u64,
+    bruit: Option<f32>,
+    quoi: &str,
+) -> Result<Vec<TrackRow>, String> {
+    let vecteurs = charger_vecteurs(etat)?;
+    let pivot = *rusty_music_analysis::chemin::parcours(&vecteurs, ids)
         .first()
-        .ok_or("aucun morceau analysé pour cet album")?;
-
-    let route = construire_graphe(&etat, &vecteurs)?.errance(
+        .ok_or_else(|| format!("aucun morceau analysé pour {quoi}"))?;
+    let route = construire_graphe(etat, &vecteurs)?.errance(
         pivot,
         steps,
         seed,
         bruit.unwrap_or(BRUIT_DEFAUT),
     );
-    pistes_de(&etat, &route)
+    pistes_de(etat, &route)
+}
+
+/// Les `n` premières pistes, chaque morceau une seule fois : deux pistes de
+/// même artiste et même titre (casse et espaces de bord ignorés) sont le même
+/// morceau, la seconde est laissée.
+fn sans_doublons(pistes: Vec<TrackRow>, n: usize) -> Vec<TrackRow> {
+    let cle = |t: &TrackRow| {
+        let norme = |s: &Option<String>| s.as_deref().unwrap_or("").trim().to_lowercase();
+        (norme(&t.artist), norme(&t.title))
+    };
+    let mut vus = std::collections::HashSet::new();
+    pistes
+        .into_iter()
+        .filter(|t| t.title.is_none() || vus.insert(cle(t)))
+        .take(n)
+        .collect()
+}
+
+/// Playlist « dans l'esprit de » demandée par le compagnon iOS
+/// (`route::ESPRIT`) : les mêmes errances que le bouton ✦ du morceau ou de
+/// l'album et que « Radio à partir de » l'artiste, au bruit par défaut.
+/// Tout part du chemin d'un morceau, que la base retrouve.
+pub(crate) fn esprit(etat: &State<Etat>, d: &DemandeEsprit) -> Result<Esprit, String> {
+    let pas = d.pistes.clamp(2, 100);
+    // Une errance saute volontiers d'un morceau à sa copie (même album rangé
+    // deux fois, compilation) : on en tire le double, et `sans_doublons`
+    // ramène à `pas`.
+    let tirage = pas * 2;
+    let (t, album_artist) = {
+        let lib = verrou(&etat.lib);
+        let t = lib
+            .pistes_par_chemins(std::slice::from_ref(&d.chemin))
+            .map_err(echec)?
+            .into_iter()
+            .next()
+            .ok_or("ce morceau n'est plus dans la bibliothèque")?;
+        let album_artist: Option<String> = lib
+            .conn
+            .query_row(
+                "SELECT album_artist FROM tracks WHERE id = ?1",
+                [t.id],
+                |r| r.get(0),
+            )
+            .map_err(echec)?;
+        (t, album_artist)
+    };
+    let (nom, pistes) = match d.depart {
+        Depart::Morceau => {
+            let vecteurs = charger_vecteurs(etat)?;
+            let route =
+                construire_graphe(etat, &vecteurs)?.errance(t.id, tirage, d.graine, BRUIT_DEFAUT);
+            if route.is_empty() {
+                return Err("ce morceau n'est pas encore analysé".into());
+            }
+            let titre = t.title.clone().unwrap_or_default();
+            (
+                format!("Dans l'esprit de « {titre} »"),
+                pistes_de(etat, &route)?,
+            )
+        }
+        Depart::Album => {
+            let album = t.album.clone().ok_or("ce morceau n'a pas d'album")?;
+            let ids = {
+                let lib = verrou(&etat.lib);
+                ids_album(
+                    &lib,
+                    &album,
+                    album_artist.as_deref().or(t.artist.as_deref()),
+                )?
+            };
+            let pistes = errance_depuis_le_centre(etat, &ids, tirage, d.graine, None, "cet album")?;
+            (format!("Dans l'esprit de « {album} »"), pistes)
+        }
+        Depart::Artiste => {
+            let artiste = t.artist.clone().ok_or("ce morceau n'a pas d'artiste")?;
+            let ids = {
+                let lib = verrou(&etat.lib);
+                ids_artiste(&lib, &artiste, t.artist_mbid.as_deref())?
+            };
+            let pistes = errance_depuis_le_centre(etat, &ids, pas, d.graine, None, "cet artiste")?;
+            (format!("Radio à partir de {artiste}"), pistes)
+        }
+    };
+    Ok(Esprit {
+        nom,
+        pistes: sans_doublons(pistes, pas)
+            .into_iter()
+            .map(|t| t.path)
+            .collect(),
+    })
 }
 
 /// Playlist « dans l'esprit de l'artiste » — même principe que [`path_album`],
@@ -928,35 +1044,11 @@ pub(crate) fn path_artist(
     seed: u64,
     bruit: Option<f32>,
 ) -> Result<Vec<TrackRow>, String> {
-    let ids: Vec<i64> = {
+    let ids = {
         let lib = verrou(&etat.lib);
-        let albums = lib
-            .albums_of_artist(mbid.as_deref(), &artist)
-            .map_err(echec)?;
-        let mut ids = Vec::new();
-        for album in albums {
-            ids.extend(
-                lib.tracks_of_album(&album.name, album.artist.as_deref())
-                    .map_err(echec)?
-                    .into_iter()
-                    .map(|t| t.id),
-            );
-        }
-        ids
+        ids_artiste(&lib, &artist, mbid.as_deref())?
     };
-
-    let vecteurs = charger_vecteurs(&etat)?;
-    let pivot = *rusty_music_analysis::chemin::parcours(&vecteurs, &ids)
-        .first()
-        .ok_or("aucun morceau analysé pour cet artiste")?;
-
-    let route = construire_graphe(&etat, &vecteurs)?.errance(
-        pivot,
-        steps,
-        seed,
-        bruit.unwrap_or(BRUIT_DEFAUT),
-    );
-    pistes_de(&etat, &route)
+    errance_depuis_le_centre(&etat, &ids, steps, seed, bruit, "cet artiste")
 }
 
 /// Playlist mélangée de tous les morceaux d'un artiste — un vrai tirage
@@ -1110,5 +1202,29 @@ mod tests {
             (est_m - 730.0).abs() < 40.0,
             "~730 m attendus, obtenu {est_m}"
         );
+    }
+
+    #[test]
+    fn la_copie_d_un_morceau_est_laissee() {
+        let piste = |id: i64, artiste: &str, titre: &str| TrackRow {
+            id,
+            path: format!("/m/{id}.mp3"),
+            title: Some(titre.into()),
+            artist: Some(artiste.into()),
+            album: None,
+            track_no: None,
+            year: None,
+            duration_ms: None,
+            artist_mbid: None,
+        };
+        let pistes = vec![
+            piste(1, "Propellerheads", "Spybreak!"),
+            piste(2, "propellerheads ", "Spybreak!"),
+            piste(3, "Propellerheads", "Bang On!"),
+            piste(4, "Autre", "Spybreak!"),
+            piste(5, "Autre", "Encore"),
+        ];
+        let ids: Vec<i64> = sans_doublons(pistes, 3).iter().map(|t| t.id).collect();
+        assert_eq!(ids, [1, 3, 4]);
     }
 }
