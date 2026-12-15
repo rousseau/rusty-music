@@ -1035,6 +1035,13 @@ function signalerPistesIgnorees(ignorees) {
   alerteTransport(`Illisible : ${nom} — suivante`);
 }
 
+/// Le moteur a vu la lecture figée, même après avoir rouvert la sortie
+/// (`playback_state.sortie_muette`, relevé une seule fois) : il s'est mis en
+/// pause, ce qui arrête le vinyle. Seul un redémarrage de l'app rend le son.
+function signalerSortieMuette(muette) {
+  if (muette) alerteTransport("Sortie audio muette : relancer Rusty Music");
+}
+
 async function mesuresDuTransport(t) {
   const vise = t.path;
   let d;
@@ -1434,5 +1441,5 @@ export {
   dernierArtisteOuvert, favorisChemins, inspecter, inspecterAlbum, inspectionCourante, lancerLecture,
   majAutourArtiste, majIndexActif, majMinuteur, masquerAutourArtiste, mesuresDuTransport,
   ouvrirAlbumsArtiste, pisteSelectionnee, poser, qualiteDuTransport, rafraichirMinuteur,
-  scrollActuel, selectionner, signalerPistesIgnorees, texteCompte,
+  scrollActuel, selectionner, signalerPistesIgnorees, signalerSortieMuette, texteCompte,
 };

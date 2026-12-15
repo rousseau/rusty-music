@@ -199,6 +199,10 @@ pub(crate) struct EtatLecture {
     /// Un multipiste de stems est chargé. L'interface s'y aligne : c'est le
     /// moteur qui sait ce qui sonne, pas la copie qu'elle en garde.
     stems: bool,
+    /// La lecture ne progressait pas, même après réouverture de la sortie :
+    /// le moteur s'est mis en pause. Relevé une seule fois ; l'interface dit
+    /// de relancer l'app (`Player::surveiller_sortie`).
+    sortie_muette: bool,
 }
 
 /// Une piste que le lecteur a sautée : fichier disparu, corrompu ou non décodé.
@@ -593,6 +597,7 @@ pub(crate) fn playback_state(etat: State<Etat>) -> Result<EtatLecture, String> {
     let minuteur = etat_du_minuteur(&etat);
     let stems = verrou(&etat.stems).is_some();
     let mut player = verrou(&etat.player);
+    let sortie_muette = player.surveiller_sortie();
     let ignorees = player
         .prendre_echecs()
         .into_iter()
@@ -614,6 +619,7 @@ pub(crate) fn playback_state(etat: State<Etat>) -> Result<EtatLecture, String> {
         ignorees,
         minuteur,
         stems,
+        sortie_muette,
     })
 }
 

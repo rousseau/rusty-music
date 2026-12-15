@@ -2116,6 +2116,41 @@ test("Accords de l'ensemble : diagrammes à la guitare, nom seul à la voix, gri
   await expect(page.locator('#notations [data-notation="grille"]')).toBeHidden();
 });
 
+test("Voix : le curseur passe sur chaque note au moment où elle sonne, pas à vitesse constante d'un bord à l'autre de la mesure", async ({ page }) => {
+  await guitareEtVoixTranscrites(page);
+  await pratiquerAlbum(page, 0);
+  await page.click('#instruments [data-instrument="vocals"]');
+  const mesure = () =>
+    page.evaluate(async () => {
+      const { abscisseDansMesure, partition } = await import("./js/pratiquer.js");
+      const table = partition.api?.boundsLookup ?? partition.api?.renderer?.boundsLookup;
+      if (partition.api?.score?.tracks[0].name !== "Voix" || !table) return null;
+      const m = table.findMasterBarByIndex(0);
+      // La pulsation de la fixture : un temps toutes les 0,5 s depuis 0,5 s ;
+      // la première mesure va de 0,5 à 2,5 s.
+      const temps = Array.from({ length: 32 }, (_, i) => 0.5 + i / 2);
+      const x = (t) => abscisseDansMesure(m, t, 0.5, 2.5, temps);
+      const notes = m.bars[0].beats.map((b) => ({ t: 0.5 + (b.beat.playbackStart / 960) * 0.5, tete: b.onNotesX }));
+      return {
+        notes: notes.map((n) => ({ ...n, curseur: x(n.t) })),
+        bord: { gauche: m.realBounds.x, droit: m.realBounds.x + m.realBounds.w },
+        milieu: x((notes[2].t + notes[3].t) / 2),
+        fin: x(2.5),
+      };
+    });
+  await expect.poll(mesure).not.toBeNull();
+  const r = await mesure();
+  expect(r.notes).toHaveLength(4);
+  // Sur la tête de chaque note quand elle sonne — la première aussi, après
+  // la clé et l'armure, et non au bord gauche de la mesure.
+  for (const n of r.notes) expect(Math.abs(n.curseur - n.tete)).toBeLessThan(0.5);
+  expect(r.notes[0].curseur).toBeGreaterThan(r.bord.gauche + 1);
+  // Entre deux notes, entre leurs têtes ; au bout de la mesure, au bord droit.
+  expect(r.milieu).toBeGreaterThan(r.notes[2].tete);
+  expect(r.milieu).toBeLessThan(r.notes[3].tete);
+  expect(Math.abs(r.fin - r.bord.droit)).toBeLessThan(0.5);
+});
+
 test("Un accord qui commence sur une durée pointée : la partition s'affiche, et une partition refusée ne laisse pas l'ancienne", async ({ page }) => {
   await basseTranscrite(page);
   // 12 déc. (« About Damn Time ») : un accord posé sur une note pointée
@@ -2144,6 +2179,7 @@ test("Un accord qui commence sur une durée pointée : la partition s'affiche, e
       };
     });
   await expect.poll(basse).toMatchObject({ nom: "Basse" });
+  await expect.poll(async () => (await basse())?.accords.slice(0, 2)).toEqual(["D#m", "A#m"]);
   const b = await basse();
   expect(b.accords.slice(0, 2)).toEqual(["D#m", "A#m"]);
   expect(b.pointees.slice(0, 2)).toEqual([0, 1]);
@@ -2199,6 +2235,52 @@ test("Partition de piano : deux portées accolées, main droite en clé de sol, 
   expect(p.sousTitre).toContain("MuScriptor), mains devinées");
   expect(await appels(page, "transcrire")).toContainEqual(expect.objectContaining({ instrument: "piano", qualite: true }));
   if (process.env.CAPTURES) await page.screenshot({ path: "test-results/partition-piano.png" });
+});
+
+test("Partition de voix sur le portable : moins de mesures par ligne quand les paroles serrent, plus quand le panneau droit se replie, quatre sur un grand écran", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 912 });
+  await guitareEtVoixTranscrites(page);
+  // Une voix dense : douze notes par mesure, une syllabe chacune.
+  await page.evaluate(() => {
+    const t = window.__FIXTURES__.transcrire;
+    window.__FIXTURES__.transcrire = (a) => {
+      const r = t(a);
+      if (a.instrument !== "vocals") return r;
+      r.mesures = r.mesures.map((m, i) => ({
+        ...m,
+        evenements: Array.from({ length: 12 }, (_, k) => ({
+          seiziemes: k % 3 ? 1 : 2, jeu: { hauteur: 64 + ((k + i) % 5), corde: null, frette: null }, lie: false, confiance: 1, note: 12 * i + k,
+        })),
+      }));
+      const mots = "when we were young we used to sing along the lonely road".split(" ");
+      r.paroles = Array.from({ length: 96 }, (_, i) => ({ note: i, texte: mots[i % mots.length] }));
+      return r;
+    };
+  });
+  await pratiquerAlbum(page, 0);
+  await page.click('#instruments [data-instrument="vocals"]');
+  await expect(page.locator("#partition-rendu .at-surface")).toBeVisible();
+  const parLigne = () =>
+    page.evaluate(async () => (await import("./js/pratiquer.js")).partition.api.score.defaultSystemsLayout);
+  const etroit = await parLigne();
+  expect(etroit).toBeGreaterThanOrEqual(1);
+  expect(etroit).toBeLessThan(4);
+  // Replier le panneau droit : l'inspecteur disparaît, la partition gagne
+  // sa largeur ; le rouvrir le rend.
+  const largeur = () => page.locator("#partition").evaluate((el) => el.clientWidth);
+  const avant = await largeur();
+  await page.click("#replier-droite");
+  await expect(page.locator("#replier-droite")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("aside.inspecteur")).toBeHidden();
+  await expect.poll(largeur).toBeGreaterThan(avant + 250);
+  await expect.poll(parLigne).toBeGreaterThan(etroit);
+  await page.click("#replier-droite");
+  await expect(page.locator("aside.inspecteur")).toBeVisible();
+  await expect.poll(largeur).toBe(avant);
+  // Le 27 pouces : la fenêtre s'élargit, la partition se remet en lignes.
+  await page.setViewportSize({ width: 2560, height: 1340 });
+  await expect.poll(parLigne).toBe(4);
+  expect(await erreursJs(page, erreurs)).toEqual([]);
 });
 
 test("E4 : jouer la batterie transcrite sur sa batterie MIDI, chaque note jugée sur la partition", async ({ page }) => {

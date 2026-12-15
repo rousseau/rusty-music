@@ -3174,6 +3174,12 @@ export type EtatLecture_Deserialize = {
 	 *  moteur qui sait ce qui sonne, pas la copie qu'elle en garde.
 	 */
 	stems: boolean,
+	/**
+	 *  La lecture ne progressait pas, même après réouverture de la sortie :
+	 *  le moteur s'est mis en pause. Relevé une seule fois ; l'interface dit
+	 *  de relancer l'app (`Player::surveiller_sortie`).
+	 */
+	sortie_muette: boolean,
 };
 
 export type EtatLecture_Serialize = {
@@ -3203,6 +3209,12 @@ export type EtatLecture_Serialize = {
 	 *  moteur qui sait ce qui sonne, pas la copie qu'elle en garde.
 	 */
 	stems: boolean,
+	/**
+	 *  La lecture ne progressait pas, même après réouverture de la sortie :
+	 *  le moteur s'est mis en pause. Relevé une seule fois ; l'interface dit
+	 *  de relancer l'app (`Player::surveiller_sortie`).
+	 */
+	sortie_muette: boolean,
 };
 
 /**  Ce que l'interface en affiche. */
@@ -4123,7 +4135,7 @@ export type MemoirePratique = MemoirePratique_Serialize | MemoirePratique_Deseri
  *  de l'interface s'applique.
  */
 export type MemoirePratique_Deserialize = {
-	/**  `"bass"` ou `"drums"`. */
+	/**  `"bass"`, `"drums"`, `"guitar"`, `"vocals"` ou `"piano"`. */
 	instrument?: string | null,
 	/**  `"score+tabs"` ou `"tabs"`. */
 	notation?: string | null,
@@ -4147,7 +4159,7 @@ export type MemoirePratique_Deserialize = {
  *  de l'interface s'applique.
  */
 export type MemoirePratique_Serialize = {
-	/**  `"bass"` ou `"drums"`. */
+	/**  `"bass"`, `"drums"`, `"guitar"`, `"vocals"` ou `"piano"`. */
 	instrument: string | null,
 	/**  `"score+tabs"` ou `"tabs"`. */
 	notation: string | null,

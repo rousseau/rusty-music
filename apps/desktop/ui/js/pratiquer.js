@@ -9,6 +9,7 @@ import { positionnerPlayhead, varianteParDefaut } from "./etabli-stems.js";
 import { CHOIX, nommer } from "./accordage.js";
 import { brancherCorrection, majCorrection, marquerCorrigees } from "./corriger.js";
 import { apresDecompte, brancherCoach, calibrageDemande, majCoach } from "./coach.js";
+import { mesuresEgales, mesuresParLigne } from "./partition-lignes.js";
 
 /* ------------------------------------------------------- pratiquer */
 
@@ -987,8 +988,8 @@ async function creerPartition() {
     // La seconde voix (les pieds, en batterie) en noir comme la première :
     // alphaTab la grise par défaut. Pas de nuance « f » par défaut.
     // Mise en page « du modèle » : chaque mesure prend la même largeur
-    // (`displayScale` 1 partout), MESURES_PAR_LIGNE par ligne — voir
-    // `mesuresEgales`.
+    // (`displayScale` 1 partout), autant par ligne que la largeur le permet
+    // — voir `partition-lignes.js`.
     display: {
       layoutMode: "page",
       systemsLayoutMode: "useModelLayout",
@@ -1053,6 +1054,7 @@ async function creerPartition() {
     partition.moletteA = performance.now();
   }, { passive: true });
   partition.api = api;
+  suivreLargeur(api);
   brancherCorrection(api);
   brancherCoach(api);
   return api;
@@ -1087,10 +1089,53 @@ function suivreCurseur() {
   }
 }
 
-/// Le curseur de temps : dans la mesure jouée, il glisse du bord gauche au
-/// bord droit au prorata du temps écoulé entre ses deux premiers temps. Les
-/// mesures ayant toutes la même largeur (`mesuresEgales`), il avance à vitesse
-/// constante tant que le tempo l'est — le repère du musicien (24 oct.).
+/// Ticks alphaTab par noire (le temps de nos mesures, `\\ts (n 4)`), quand
+/// la mesure ne donne pas sa durée.
+const TICKS_NOIRE = 960;
+
+/// L'abscisse du curseur à l'instant `t` dans la mesure `[debut, fin[` :
+/// sur la tête de chaque note au moment où elle sonne, et d'une note à la
+/// suivante au prorata du temps. alphaTab n'espace pas les notes au prorata
+/// de leur durée — une syllabe longue, une altération, la clé en début de
+/// ligne élargissent leur place — : glisser d'un bord à l'autre de la mesure
+/// à vitesse constante faisait passer le curseur sur une note avant ou après
+/// qu'on l'entende, surtout à la voix (12 déc.). Le temps se lit sur les
+/// temps détectés `T` de la mesure, comme la quantification l'a posé.
+function abscisseDansMesure(m, t, debut, fin, T) {
+  const x = m.realBounds;
+  const temps = T.filter((u) => u >= debut - 1e-3 && u < fin - 1e-3);
+  if (!temps.length || temps[0] - debut > 0.05) temps.unshift(debut);
+  temps.push(fin);
+  let k = 0;
+  while (k + 2 < temps.length && temps[k + 1] <= t) k++;
+  const q = k + Math.min(1, Math.max(0, (t - temps[k]) / Math.max(1e-3, temps[k + 1] - temps[k])));
+  // La durée que la partition donne à la mesure (sa métrique), au cas où
+  // elle ne compterait pas autant de temps que la pulsation en a détecté.
+  const n = temps.length - 1;
+  const duree = m.bars?.[0]?.bar?.masterBar?.calculateDuration?.() || n * TICKS_NOIRE;
+  const ticks = (q / n) * duree;
+  // Les attaques de la première portée, toutes voix confondues, puis le bord
+  // droit de la mesure à la fin du dernier temps.
+  const points = new Map();
+  for (const b of m.bars?.[0]?.beats ?? []) {
+    const debutB = b.beat?.playbackStart;
+    const xb = b.onNotesX ?? b.realBounds?.x;
+    if (Number.isFinite(debutB) && Number.isFinite(xb) && !points.has(debutB)) points.set(debutB, xb);
+  }
+  const p = [...points].filter(([d]) => d < duree).sort((a, b) => a[0] - b[0]);
+  if (!p.length) return x.x + (ticks / duree) * x.w;
+  p.push([duree, x.x + x.w]);
+  if (ticks <= p[0][0]) return p[0][1];
+  let j = 0;
+  while (j + 2 < p.length && p[j + 1][0] <= ticks) j++;
+  const [d0, x0] = p[j];
+  const [d1, x1] = p[j + 1];
+  return x0 + ((ticks - d0) / Math.max(1, d1 - d0)) * (x1 - x0);
+}
+
+/// Le curseur de temps : dans la mesure jouée, il passe sur chaque note au
+/// moment où elle sonne (`abscisseDansMesure`). Les mesures ont toutes la
+/// même largeur (`mesuresEgales`), le repère du musicien (24 oct.).
 function placerCurseur() {
   partition.image = requestAnimationFrame(placerCurseur);
   const P = edition.pulsation?.premiers_temps;
@@ -1112,7 +1157,6 @@ function placerCurseur() {
   while (i + 1 < P.length && P[i + 1] <= t) i++;
   // La dernière mesure n'a pas de premier temps suivant : la durée moyenne.
   const duree = i + 1 < P.length ? P[i + 1] - P[i] : P.length > 1 ? (P[P.length - 1] - P[0]) / (P.length - 1) : 2;
-  const f = Math.min(1, Math.max(0, (t - P[i]) / duree));
   const m = table.findMasterBarByIndex(i);
   const x = m?.realBounds;
   const y = m?.lineAlignedBounds ?? m?.visualBounds;
@@ -1124,7 +1168,8 @@ function placerCurseur() {
   const r = rendu.getBoundingClientRect();
   c.hidden = false;
   c.style.height = `${y.h}px`;
-  c.style.transform = `translate(${s.left - r.left + x.x + f * x.w}px, ${s.top - r.top + y.y}px)`;
+  const ax = abscisseDansMesure(m, t, P[i], P[i] + duree, edition.pulsation.temps ?? []);
+  c.style.transform = `translate(${s.left - r.left + ax}px, ${s.top - r.top + y.y}px)`;
 }
 
 async function montrerPartition() {
@@ -1265,7 +1310,7 @@ function chargerPartition(api, tex, cle, transcription = null) {
       const score = imp.readScore();
       silencesInvisibles(score);
       sansDiagrammeVide(score);
-      mesuresEgales(score);
+      mesuresEgales(score, mesuresPourLaPlace(api, score));
       if (transcription) marquerCorrigees(score, transcription, partition.temps);
       api.renderScore(score);
       if (partition.echec === cle) partition.echec = null;
@@ -1284,19 +1329,29 @@ function chargerPartition(api, tex, cle, transcription = null) {
   });
 }
 
-/// Autant de mesures par ligne, toutes de la même largeur : le musicien lit
-/// le temps à la place du curseur, qui avance alors à vitesse constante
-/// (demande du 24 oct.). alphaTab, par défaut, élargit les mesures chargées
-/// en notes — le curseur ralentissait dans les doubles croches et filait
-/// dans les rondes.
-const MESURES_PAR_LIGNE = 4;
-function mesuresEgales(score) {
-  score.defaultSystemsLayout = MESURES_PAR_LIGNE;
-  score.systemsLayout = [];
-  for (const t of score.tracks) {
-    t.defaultSystemsLayout = MESURES_PAR_LIGNE;
-    t.systemsLayout = [];
-  }
+/// Les mesures par ligne que permet la largeur du centre
+/// (`partition-lignes.js`).
+function mesuresPourLaPlace(api, score) {
+  const largeur = $("partition-rendu").clientWidth || $("partition").clientWidth;
+  return mesuresParLigne(score, largeur, api.settings.display.scale);
+}
+
+/// Le centre a changé de largeur (fenêtre, poignées du rail ou du panneau
+/// droit, 12 déc.) : la partition se remet en lignes si le nombre de
+/// mesures par ligne change — sinon alphaTab l'étire ou la serre seul.
+function suivreLargeur(api) {
+  let attente = null;
+  new ResizeObserver(() => {
+    clearTimeout(attente);
+    attente = setTimeout(() => {
+      const score = api.score;
+      if (!score || $("partition-rendu").hidden || !$("partition-rendu").clientWidth) return;
+      const n = mesuresPourLaPlace(api, score);
+      if (n === score.defaultSystemsLayout) return;
+      mesuresEgales(score, n);
+      api.render();
+    }, 150);
+  }).observe($("partition"));
 }
 
 /// Un accord nommé sans être déclaré (`{ch "Am"}` sur la basse, la voix, le
@@ -1336,6 +1391,39 @@ function cacherPartition() {
 // (`majCoach`, V35) et au bandeau ; la tablature, elle, ne bouge pas (V37).
 document.addEventListener("hauteur-appliquee", () => {
   if (edition.usage === "pratiquer" && enStems()) montrerPartition();
+});
+
+/// Replier le panneau droit quand la partition est à l'écran (12 déc.) : sur
+/// le portable, les 300 px de l'inspecteur reviennent à la partition, qui se
+/// remet en lignes d'elle-même (`suivreLargeur`). L'inspecteur reste le seul
+/// (Règle 1) : replié, pas remplacé ; hors de Pratiquer, il revient. Le choix
+/// vaut pour cet appareil.
+const CLE_LARGE = "rusty-music.pratiquer-large";
+function poserRepli(replie) {
+  document.querySelector(".atelier").classList.toggle("atelier--large", replie);
+  const b = $("replier-droite");
+  b.setAttribute("aria-pressed", String(replie));
+  b.textContent = replie ? "⇤ panneau" : "replier ⇥";
+  b.title = replie
+    ? "Rouvrir le panneau de droite (le morceau, sa pochette)"
+    : "Replier le panneau de droite : la partition prend sa largeur";
+}
+try {
+  poserRepli(localStorage.getItem(CLE_LARGE) === "1");
+} catch {
+  poserRepli(false);
+}
+$("replier-droite").addEventListener("click", () => {
+  const replie = !document.querySelector(".atelier").classList.contains("atelier--large");
+  try {
+    if (replie) localStorage.setItem(CLE_LARGE, "1");
+    else localStorage.removeItem(CLE_LARGE);
+  } catch {
+    /* stockage indisponible : le choix vaut pour la session */
+  }
+  poserRepli(replie);
+  // Les vues dessinées qui écoutent `resize` (comme pour les poignées).
+  dispatchEvent(new Event("resize"));
 });
 
 $("songsterr").addEventListener("click", () => {
@@ -1652,6 +1740,6 @@ function remplacerBasse(entree, vue) {
 }
 
 export {
-  basseAffichee, bassesJouees, batterieAffichee, cacherPartition, guitareAffichee, calculerPartition, lancerDecompte, majUsage,
+  abscisseDansMesure, basseAffichee, bassesJouees, batterieAffichee, cacherPartition, guitareAffichee, calculerPartition, lancerDecompte, majUsage,
   montrerPartition, oublierPartitions, partition, partitionAttendue, positionMoteur, remplacerBasse,
 };

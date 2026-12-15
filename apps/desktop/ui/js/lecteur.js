@@ -8,7 +8,7 @@ import {
 import {
   alerteTransportActive, inspecter, lancerLecture, majMinuteur, mesuresDuTransport,
   pisteSelectionnee, qualiteDuTransport, rafraichirMinuteur, selectionner,
-  signalerPistesIgnorees,
+  signalerPistesIgnorees, signalerSortieMuette,
 } from "./ecouter.js";
 import {
   filtrerEcoute,
@@ -1032,6 +1032,7 @@ async function battement() {
   majDureeFile();
   majMinuteur(e.minuteur);
   signalerPistesIgnorees(e.ignorees);
+  signalerSortieMuette(e.sortie_muette);
   // Le curseur de volume part à 100 dans la page ; le lecteur, lui, peut avoir
   // repris le volume de la session précédente. Une seule fois : ensuite c'est
   // le curseur qui commande.
