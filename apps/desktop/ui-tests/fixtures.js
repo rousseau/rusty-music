@@ -239,6 +239,7 @@ const fixtures = {
     ignorees: [],
     minuteur: null,
     stems: !!e.stems,
+    sortie_muette: false,
   }),
   lama_disponibilite: { local: "absent", etat: "pret", modeles: ["gemma4:e4b"], detail: null },
   lama_telecharger: null,

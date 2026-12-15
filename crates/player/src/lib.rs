@@ -20,6 +20,7 @@ use tracing::debug;
 pub mod amelioration;
 pub mod aura;
 pub mod gapless;
+mod garde;
 pub mod horloge;
 pub mod instrument;
 pub mod latence;
@@ -535,6 +536,9 @@ pub struct Player {
     /// Le mode scratch du vinyle, quand il est armé : le lecteur principal
     /// est alors en pause et la source de [`scratch`] joue à sa place.
     platine: Option<scratch::Platine>,
+    /// Surveille qu'une lecture lancée avance vraiment — voir [`garde`] et
+    /// [`Self::surveiller_sortie`].
+    garde: garde::GardeMuette,
 }
 
 /// Ouvre la sortie audio par défaut du système et retient sa fréquence. Rend
@@ -652,6 +656,7 @@ impl Player {
             avant_melange: Vec::new(),
             echecs: Vec::new(),
             platine: None,
+            garde: garde::GardeMuette::default(),
         })
     }
 
@@ -795,6 +800,36 @@ impl Player {
                 raison: raison.to_string(),
             },
         );
+    }
+
+    /// À appeler au sondage, pendant la lecture : vérifie que la position
+    /// avance. Figée plus de deux secondes, la sortie est rouverte et
+    /// la piste reprise au même endroit ; figée encore après, le lecteur se
+    /// met en pause et rend `true` (une fois) : la sortie ne répond plus, et
+    /// l'interface doit le dire plutôt que de faire tourner le vinyle dans le
+    /// silence. Voir `garde.rs`.
+    pub fn surveiller_sortie(&mut self) -> bool {
+        let actif = self.platine.is_none() && !self.inner.is_paused() && self.index().is_some();
+        let position = self.inner.get_pos();
+        match self
+            .garde
+            .observer(actif, position, std::time::Instant::now())
+        {
+            garde::Verdict::Rien => false,
+            garde::Verdict::Relancer => {
+                tracing::warn!(?position, "lecture figée : réouverture de la sortie audio");
+                if self.recharger_courante().is_ok() && !position.is_zero() {
+                    let _ = self.deplacer_borne(position);
+                }
+                self.garde.oublier();
+                false
+            }
+            garde::Verdict::Muette => {
+                tracing::error!("lecture toujours figée après réouverture : sortie audio muette");
+                self.inner.pause();
+                true
+            }
+        }
     }
 
     /// Rend les pistes sautées depuis le dernier appel, et les oublie.
@@ -1640,6 +1675,36 @@ mod tests {
     /// Reprendre une session charge la piste visée **en pause**, à la bonne
     /// position, avec les réglages mémorisés ; une session qui arrive après
     /// qu'on a lancé autre chose ne l'écrase pas. Ouvre la sortie audio.
+    /// Sur une vraie sortie, une lecture qui joue avance : la garde ne la
+    /// prend jamais pour muette, ni ne rouvre la sortie.
+    /// À lancer avec `cargo test -p rusty-music-player -- --ignored`.
+    #[test]
+    #[ignore]
+    fn une_lecture_vivante_n_est_pas_muette() {
+        let dossier =
+            std::env::temp_dir().join(format!("rusty-music-garde-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).expect("dossier");
+        let piste = dossier.join("silence.wav");
+        ecrire_wav(&piste, 48_000); // 6 s à 8 kHz
+        let mut player = Player::new().expect("sortie audio indisponible");
+        player.set_volume(0.0);
+        player.play(std::slice::from_ref(&piste)).expect("lecture");
+        let epoque = player.epoque;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(
+                !player.surveiller_sortie(),
+                "lecture vivante prise pour muette"
+            );
+        }
+        assert_eq!(
+            player.epoque, epoque,
+            "la sortie a été rouverte sans raison"
+        );
+        assert!(player.position() >= Duration::from_secs(3));
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
+
     #[test]
     #[ignore]
     fn restaurer_reprend_en_pause_a_la_bonne_position() {
