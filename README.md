@@ -81,6 +81,23 @@ nécessaires au build et le plan de Paris (~0,9 Go, empreintes vérifiées), pui
 construit `.app` et `.dmg` dans `target/release/bundle/`. Compte 15-30 min au
 premier lancement.
 
+**Linux** — l'application tourne très bien sous Linux, construite depuis les
+sources (pas encore de paquet). Essayée au quotidien sur un iMac 5K de 2014
+(Radeon R9 M295X, Vulkan par RADV) sous Bazzite, compilée dans une
+distrobox Fedora 43 : lecture, analyse de la bibliothèque, touches média et
+« En cours de lecture » du bureau (MPRIS), serveur pour le compagnon iOS.
+Paquets nécessaires sous Fedora (noms voisins ailleurs) :
+
+```bash
+sudo dnf install gcc clang cmake webkit2gtk4.1-devel gtk3-devel libsoup3-devel \
+  librsvg2-devel libappindicator-gtk3-devel openssl-devel alsa-lib-devel \
+  dbus-devel vulkan-loader mesa-vulkan-drivers
+./scripts/telecharger-modeles.sh
+cargo build --release -p rusty-music-desktop   # ≈ 15 min, binaire dans target/release/
+```
+
+`scripts/release.sh` reste propre à macOS (`.app`, `.dmg`).
+
 ## Modèles
 
 Douze modèles, ≈ 3,3 Go si tout est téléchargé (≈ 2,0 Go sans MuScriptor).
