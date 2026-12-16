@@ -7,7 +7,7 @@ attend d'une contribution.
 
 Prérequis :
 
-- **Rust 1.82+** (`rustup` ; le dépôt épingle `stable` via `rust-toolchain.toml`)
+- **Rust 1.95+** (`rustup` ; le dépôt épingle `stable` via `rust-toolchain.toml`)
   et un **compilateur C** (`rusqlite` compile SQLite depuis les sources).
 - **Les modèles**, hors dépôt (liste et tailles : `README.md`, section
   « Modèles ») :
