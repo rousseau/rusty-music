@@ -145,6 +145,7 @@ mod tests {
             cache: dossier.join("cache"),
             distant: Mutex::new(crate::distant::EtatDistant::default()),
             telechargements: Mutex::new(std::collections::HashSet::new()),
+            lecture: Mutex::new(None),
         };
         assert!(joindre(&etat).is_none());
         assert!(!fichier.exists());

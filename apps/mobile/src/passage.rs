@@ -59,8 +59,8 @@ fn valise_pour(dossier: &Path, passage: &Passage) -> Option<String> {
 }
 
 /// Lit et applique le passage du Mac, déposé au câble ou en attente sur le
-/// Wi-Fi, s'il y en a un.
-pub(crate) fn recevoir(etat: &Etat) -> Result<Option<Recu>, String> {
+/// Wi-Fi (si `wifi`), s'il y en a un.
+pub(crate) fn recevoir(etat: &Etat, wifi: bool) -> Result<Option<Recu>, String> {
     let chemin = etat.dossier.join(FICHIER);
     if chemin.is_file() {
         let lu = Passage::lire(&chemin);
@@ -76,6 +76,9 @@ pub(crate) fn recevoir(etat: &Etat) -> Result<Option<Recu>, String> {
         return appliquer(etat, &passage).map(Some);
     }
 
+    if !wifi {
+        return Ok(None);
+    }
     let Some((client, _)) = wifi::joindre(etat) else {
         return Ok(None);
     };
