@@ -8089,3 +8089,32 @@ transcription de l'application ; `mir_eval`, décalage cherché à ±3 s) :
 Pistes ouvertes, non faites : recaler la voix d'un demi-ton sur l'accord,
 une grille de temps commune, retirer la fuite guitare/piano, signaler les
 notes suspectes.
+
+## Pratiquer : diagrammes et doigtés de guitare guidés par les accords — 6 déc. 2026
+
+Constat à l'essai de « Do Nothing » (The Smile, 5 déc.) : les doigtés de
+guitare ne sont pas ceux du guitariste. Le doigté ne voyait que les notes
+transcrites, souvent incomplètes ; rien ne le poussait vers la forme que
+plaque un guitariste. Plan et détail : `docs/plan-accords.md`.
+
+**Accords.** Ceux de l'ensemble des partitions (entrée précédente). Une
+première version détectait les accords à l'audio par ChordMini (ChordNet
+« 2E1D », ONNX, CQT de librosa refaite en Rust, parité 1e-4 en log) ; elle
+n'a jamais tourné sur un vrai morceau (Hugging Face injoignable depuis
+l'environnement de travail) et a été retirée au profit de l'ensemble, déjà
+mesuré sur Isophonics. Elle reste dans l'historique de la PR 5.
+
+**Doigtés.** Formes CAGED pour 15 natures, accords de puissance compris,
+chacune vérifiée note à note par un test. Un doigté qui tombe dans une
+forme de l'accord coûte 2 de moins. Exemple du test : si3 et ré4 seuls,
+sans accord, si à vide et ré en 7e case sur sol ; sous un sol majeur, le
+barré en 3e case. Les accords de l'ensemble dépendent de la guitare
+elle-même : le doigté se pose sur l'ensemble calculé avec ses notes, et
+garde l'empreinte des accords ; une partie de plus qui les change le fait
+reposer, sans retranscrire.
+
+**Partitions.** Diagrammes au-dessus de la guitare (la forme retenue par le
+doigté, sinon la forme par défaut), et un bouton « Grille » (barres
+obliques, un temps par barre). alphaTab crée seul un accord nommé sans être
+déclaré : sur la basse, la voix et le piano, `sansDiagrammeVide` lui retire
+son diagramme vide.
