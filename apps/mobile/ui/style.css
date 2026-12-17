@@ -44,8 +44,10 @@ button:active { opacity: .6; }
 .bouton-icone--principal { width: 72px; height: 72px; }
 .bouton-icone--petit { width: var(--cible); height: var(--cible); color: var(--mut); }
 
-/* Verre dépoli, commun au retour et au lecteur. */
-.retour, .lecteur, .album__lire {
+/* Verre dépoli, commun au retour et au lecteur : deux éléments fixes. Pas
+   sur le ▶ des pochettes : un flou par carte, des centaines dans la grille,
+   recalculés à chaque image du défilement, le faisaient saccader. */
+.retour, .lecteur {
   background: var(--verre);
   -webkit-backdrop-filter: saturate(180%) blur(22px);
   backdrop-filter: saturate(180%) blur(22px);
@@ -141,6 +143,7 @@ button:active { opacity: .6; }
   box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
 }
 .album__lire {
+  background: rgba(27, 24, 19, .82);
   position: absolute; right: 8px; bottom: 8px;
   width: var(--cible); height: var(--cible); border-radius: 50%;
   display: grid; place-items: center; color: var(--txt);
@@ -149,7 +152,7 @@ button:active { opacity: .6; }
 .album__lire .icone { width: 20px; height: 20px; margin-left: 2px; }
 .grille .album__lire, .rangee__defile .album__lire { right: 5px; bottom: 5px; width: 32px; height: 32px; }
 .grille .album__lire .icone, .rangee__defile .album__lire .icone { width: 15px; height: 15px; }
-.album__pochette { border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
+.album__pochette { border-radius: 8px; box-shadow: 0 2px 6px rgba(0, 0, 0, .3); }
 .album__nom { font-size: 13px; font-weight: 500; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .album__artiste { font-size: 12px; color: var(--mut); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

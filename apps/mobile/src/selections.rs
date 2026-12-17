@@ -121,7 +121,7 @@ fn playlist(etat: &Etat, id: i64) -> Result<Vec<Trouvee>, String> {
     pistes_presentes(&v.lib, p)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn selections(etat: State<Etat>) -> Result<SelectionsVue, String> {
     let Some(s) = lire(&etat) else {
         return Ok(SelectionsVue {
@@ -177,7 +177,7 @@ pub(crate) fn selections(etat: State<Etat>) -> Result<SelectionsVue, String> {
     Ok(SelectionsVue { rangees, playlists })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn pistes_playlist(etat: State<Etat>, id: i64) -> Result<Vec<PistePlaylist>, String> {
     Ok(playlist(&etat, id)?.into_iter().map(|t| t.vue).collect())
 }

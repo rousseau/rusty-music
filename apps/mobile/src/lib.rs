@@ -6,10 +6,17 @@
 //! `rusty_music_valise::valise`) et la joue avec le même lecteur que le bureau.
 //! La file porte les chemins **d'origine** des morceaux (leur identité dans
 //! la base) ; `Player::set_resolveur` les traduit en fichiers de la valise.
+//!
+//! Toute commande qui touche à la base, aux fichiers ou au lecteur est
+//! déclarée `#[tauri::command(async)]` : sans cela Tauri l'exécute sur le fil
+//! principal, et l'interface reste figée le temps qu'elle rende (ouverture
+//! d'une valise, file de lecture, ou simple attente du verrou du lecteur pendant
+//! qu'une piste s'ouvre).
 
 mod distant;
 mod en_cours;
 mod passage;
+mod pochettes;
 mod selections;
 mod session;
 mod session_audio;
@@ -79,6 +86,9 @@ pub(crate) struct Etat {
     distant: Mutex<distant::EtatDistant>,
     /// Les morceaux en cours de téléchargement, un seul fil par morceau.
     telechargements: Mutex<HashSet<PathBuf>>,
+    /// Le dernier état de lecture lu, rendu à l'écran quand le lecteur est
+    /// occupé (une piste s'ouvre) plutôt que de l'attendre.
+    lecture: Mutex<Option<EtatLecture>>,
 }
 
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -193,7 +203,7 @@ pub(crate) fn retirer_valises_remplacees(dossier: &Path, ouverte: Option<&Path>)
 }
 
 /// Les valises du dossier : chaque sous-dossier qui porte un `valise.json`.
-#[tauri::command]
+#[tauri::command(async)]
 fn valises(etat: State<Etat>) -> Result<Vec<ValiseResume>, String> {
     {
         let ouverte = verrou(&etat.valise);
@@ -223,7 +233,7 @@ fn valises(etat: State<Etat>) -> Result<Vec<ValiseResume>, String> {
 }
 
 /// Ouvre une valise et rend ses albums, dans l'ordre de la valise.
-#[tauri::command]
+#[tauri::command(async)]
 fn ouvrir_valise(etat: State<Etat>, nom: String) -> Result<Vec<AlbumVue>, String> {
     ouvrir(&etat, &nom)
 }
@@ -323,7 +333,7 @@ fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
 
 /// Au lancement : rouvre la valise de la dernière session et reprend sa file
 /// en pause. `None` s'il n'y a rien à reprendre.
-#[tauri::command]
+#[tauri::command(async)]
 fn reprendre(etat: State<Etat>) -> Result<Option<Reprise>, String> {
     retirer_valises_remplacees(&etat.dossier, None);
     let Some(nom) = session::valise_la_plus_recente(&etat.dossier) else {
@@ -339,10 +349,16 @@ fn reprendre(etat: State<Etat>) -> Result<Option<Reprise>, String> {
 
 /// Un passage du Mac (`passage.rs`) : demandé au lancement, avant
 /// [`reprendre`], et à chaque retour au premier plan. Hors du fil principal :
-/// il peut attendre le Mac sur le Wi-Fi.
+/// il peut attendre le Mac sur le Wi-Fi. `wifi: false` ne regarde que le
+/// passage déposé au câble : au lancement, l'écran n'attend pas le Mac (loin
+/// de lui, chaque adresse essayée coûte jusqu'à quelques secondes) ; celui du
+/// Wi-Fi est demandé ensuite, une fois la dernière session affichée.
 #[tauri::command(async)]
-fn recevoir_passage(etat: State<Etat>) -> Result<Option<passage::Recu>, String> {
-    let recu = passage::recevoir(&etat)?;
+fn recevoir_passage(
+    etat: State<Etat>,
+    wifi: Option<bool>,
+) -> Result<Option<passage::Recu>, String> {
+    let recu = passage::recevoir(&etat, wifi.unwrap_or(true))?;
     if recu.is_some() {
         en_cours::afficher(lecture_courante(&etat).as_ref());
     }
@@ -369,7 +385,7 @@ fn synchro_etat(etat: State<Etat>) -> synchro::EtatSynchro {
 }
 
 /// Les catalogues des ordinateurs présents sur le téléphone, un par ordinateur.
-#[tauri::command]
+#[tauri::command(async)]
 fn bibliotheque(etat: State<Etat>) -> Vec<distant::Resume> {
     distant::resumes(&etat.dossier)
 }
@@ -439,7 +455,7 @@ fn sans_copies(pistes: Vec<(PisteVue, PathBuf)>) -> Vec<(PisteVue, PathBuf)> {
     gardees
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pistes(etat: State<Etat>, album_id: String) -> Result<Vec<PisteVue>, String> {
     let valise = verrou(&etat.valise);
     let v = valise.as_ref().ok_or("aucune valise ouverte")?;
@@ -448,25 +464,6 @@ fn pistes(etat: State<Etat>, album_id: String) -> Result<Vec<PisteVue>, String> 
         .into_iter()
         .map(|(p, _)| p)
         .collect())
-}
-
-/// La pochette d'un album, en URL `data:` (JPEG écrit par l'export).
-#[tauri::command]
-fn pochette(etat: State<Etat>, album_id: String) -> Result<Option<String>, String> {
-    let valise = verrou(&etat.valise);
-    let v = valise.as_ref().ok_or("aucune valise ouverte")?;
-    let chemin: Option<String> = v
-        .lib
-        .conn
-        .query_row(
-            "SELECT pochette FROM valise_album WHERE id = ?1",
-            params![album_id],
-            |r| r.get(0),
-        )
-        .map_err(echec)?;
-    Ok(chemin
-        .and_then(|c| std::fs::read(v.racine.join(c)).ok())
-        .map(|o| format!("data:image/jpeg;base64,{}", base64(&o))))
 }
 
 /// Ouvre la sortie audio au premier besoin, résolveur et gain branchés.
@@ -571,12 +568,12 @@ pub(crate) fn transport(etat: &Etat, geste: Geste) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn basculer_pause(etat: State<Etat>) -> Result<(), String> {
     transport(&etat, Geste::Pause(None))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn suivante(etat: State<Etat>) -> Result<(), String> {
     transport(&etat, Geste::Suivante)
 }
@@ -596,7 +593,7 @@ fn precedente(etat: State<Etat>) -> Result<(), String> {
     transport(&etat, Geste::Precedente)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn aller_a(etat: State<Etat>, position_ms: u64) -> Result<(), String> {
     transport(&etat, Geste::AllerA(Duration::from_millis(position_ms)))
 }
@@ -623,7 +620,7 @@ fn ajouter_album(etat: State<Etat>, album_id: String) -> Result<(), String> {
 }
 
 /// La file du lecteur, avec ce qu'il faut pour l'afficher.
-#[tauri::command]
+#[tauri::command(async)]
 fn file_lecture(etat: State<Etat>) -> Result<FileVue, String> {
     let (file, rang, retirable) = {
         let garde = verrou(&etat.player);
@@ -701,7 +698,7 @@ fn sauter_a(etat: State<Etat>, rang: usize) -> Result<(), String> {
 
 /// Retire de la file la piste de rang `rang`, si elle n'est pas déjà confiée
 /// à la sortie (la piste en cours et celle préchargée ne se retirent pas).
-#[tauri::command]
+#[tauri::command(async)]
 fn retirer_de_la_file(etat: State<Etat>, rang: usize) -> Result<(), String> {
     let mut garde = verrou(&etat.player);
     let Some(player) = garde.as_mut() else {
@@ -767,9 +764,25 @@ pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
     })
 }
 
-#[tauri::command]
+/// Sondé par l'écran deux fois par seconde. `jouer`, `sauter_a`… tiennent le
+/// verrou du lecteur le temps d'ouvrir le fichier (et, dans le catalogue, de
+/// le recevoir) : on rend alors le dernier état connu au lieu d'attendre.
+#[tauri::command(async)]
 fn etat_lecture(etat: State<Etat>) -> Option<EtatLecture> {
-    lecture_courante(&etat)
+    if lecteur_occupe(&etat) {
+        return verrou(&etat.lecture).clone();
+    }
+    let l = lecture_courante(&etat);
+    *verrou(&etat.lecture) = l.clone();
+    l
+}
+
+/// Le verrou du lecteur est-il tenu ailleurs en ce moment ?
+fn lecteur_occupe(etat: &Etat) -> bool {
+    matches!(
+        etat.player.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    )
 }
 
 /// Mémoire d'écoute, au même seuil que le bureau ([`SuiviEcoute`]) : une
@@ -867,33 +880,6 @@ fn precharger_suivante(etat: &Etat) {
     }
 }
 
-/// Encodage base64 sans dépendance, comme sur le bureau.
-fn base64(octets: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::with_capacity(octets.len().div_ceil(3) * 4);
-    for bloc in octets.chunks(3) {
-        let b = [
-            bloc[0],
-            *bloc.get(1).unwrap_or(&0),
-            *bloc.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        s.push(T[(n >> 18) as usize & 63] as char);
-        s.push(T[(n >> 12) as usize & 63] as char);
-        s.push(if bloc.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        s.push(if bloc.len() > 2 {
-            T[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    s
-}
-
 /// Le dossier des valises : `$RUSTY_VALISES` s'il est posé, sinon le dossier
 /// Documents de l'app (sur iOS, celui que le Finder montre).
 fn dossier_valises(app: &tauri::App) -> PathBuf {
@@ -919,6 +905,7 @@ pub fn run() {
     session_audio::configurer();
 
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(pochettes::PROTOCOLE, pochettes::servir)
         .setup(|app| {
             let dossier = dossier_valises(app);
             tracing::info!(dossier = %dossier.display(), "dossier des valises");
@@ -940,6 +927,7 @@ pub fn run() {
                 cache,
                 distant: Mutex::new(distant::EtatDistant::default()),
                 telechargements: Mutex::new(HashSet::new()),
+                lecture: Mutex::new(None),
             });
             // Les morceaux de la bibliothèque distante qui suivent dans la
             // file, sur leur propre fil : un téléchargement ne doit pas
@@ -965,7 +953,9 @@ pub fn run() {
                     let etat = handle.state::<Etat>();
                     precharger_suivante(&etat);
                     suivre_ecoute(&etat, &mut ecoute);
-                    affiche.battement(lecture_courante(&etat).as_ref());
+                    let lecture = lecture_courante(&etat);
+                    affiche.battement(lecture.as_ref());
+                    *verrou(&etat.lecture) = lecture;
                     // Session toutes les cinq secondes, comme le bureau : iOS
                     // peut fermer l'app suspendue sans prévenir.
                     if tour.is_multiple_of(20) {
@@ -982,7 +972,6 @@ pub fn run() {
             valises,
             ouvrir_valise,
             pistes,
-            pochette,
             reprendre,
             recevoir_passage,
             mac_wifi,
