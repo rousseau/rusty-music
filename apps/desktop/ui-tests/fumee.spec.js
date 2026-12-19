@@ -3349,8 +3349,10 @@ test("Parcours : un album lu se dessine au centre dans ses quatre affichages ; u
   }
   // Ruban : un clic sur le deuxième morceau le lit.
   await page.click('[data-parcours="ruban"]');
+  // Le ruban n'existe qu'une fois redessiné (à l'image suivante).
+  await page.waitForTimeout(150);
   const boite = await page.locator("#parcours-canevas").boundingBox();
   await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height - 90);
-  expect((await appels(page, "jump_to")).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await appels(page, "jump_to")).length).toBeGreaterThan(0);
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
