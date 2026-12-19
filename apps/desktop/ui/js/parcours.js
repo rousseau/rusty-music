@@ -12,16 +12,24 @@ import "./accueil.js"; // l'ordre d'exécution : voir main.js
 // courante, qui trace déjà la route.
 //
 // Quatre affichages de la même file, au choix (mémorisé par appareil) :
-//  - Ruban : la forme de la playlist — une longueur par morceau au prorata de
-//    sa durée, dans la couleur de sa famille ; l'énergie en aire, le tempo en
-//    pointillés ; le curseur suit la lecture, un clic lit le morceau visé.
-//  - Constellation : la bibliothèque entière, estompée (positions t-SNE du
-//    Nuage, Règle 2), la route de la playlist et une comète à la lecture.
-//  - Artistes : un disque par artiste (sa pochette), dans l'ordre d'écoute,
-//    d'aire proportionnelle à son temps dans la playlist, relié à son année ;
-//    l'anneau se remplit à mesure qu'on l'écoute.
-//  - Pochette : la pochette du morceau redessinée pendant qu'il joue, d'une
-//    manière qui dépend de sa famille (trame, mosaïque, traits, taches).
+//  - Ruban : la forme de la playlist — une barre arrondie par morceau, de
+//    largeur sa durée, de hauteur son énergie, dans la couleur de sa famille ;
+//    le tempo en courbe lisse ; une vignette par morceau, l'artiste sous chaque
+//    suite de ses morceaux ; le morceau en cours se remplit, un clic lit le
+//    morceau visé.
+//  - Constellation : la bibliothèque estompée (positions t-SNE du Nuage,
+//    Règle 2), la route de la playlist et une comète à la lecture ; cadrée sur
+//    la route, zoomable (molette, pincement), déplaçable, double-clic recadre.
+//  - Artistes : un mur de pochettes dans l'ordre d'écoute, la taille selon le
+//    temps de l'artiste dans la playlist, une barre d'écoute sous chacune.
+//  - Pochette : la pochette nette sur son propre flou ; ses couleurs s'en
+//    écoulent en particules le long d'un champ de flux (vitesse = tempo,
+//    nombre = énergie).
+//
+// Reprise esthétique du 20 déc. 2026, après essai : la crête aléatoire du
+// ruban (une fausse donnée), les liens croisés des artistes vers la frise des
+// années et les quatre styles de la pochette (trame, mosaïque, traits,
+// taches) jugés « étranges » sont abandonnés.
 //
 // Données : la file (`fileAttente.pistes`), les points de `map_view` (famille,
 // position t-SNE, tempo, énergie, année) et les pochettes (`pochette`) — rien
@@ -50,10 +58,18 @@ const parcours = {
   cleFond: "",
   images: new Map(), // chemin → HTMLImageElement | null (pochettes)
   raf: 0,
-  // Pochette : ce qui est déjà dessiné, pour reprendre sans tout refaire.
-  toile: null,
+  // Constellation : la vue (centre t-SNE, pixels par unité), automatique
+  // (cadrée sur la route) tant qu'on ne l'a pas zoomée ou déplacée.
+  vue: null,
+  vueAuto: true,
+  vuePour: "",
+  geoConst: null,
+  // Pochette : le fond flou, les traînées, les particules du morceau.
   toilePour: "",
-  toileFaits: 0,
+  fondPochette: null,
+  trace: null,
+  particules: [],
+  tPrec: null,
   echantillon: null,
 };
 
@@ -162,295 +178,521 @@ function mmss(s) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
 }
 
-/* ------------------------------------------------------------ affichages */
+/* ------------------------------------------------------------ outils de dessin */
 
 const M = 22; // marge intérieure du canevas
+const POLICE = "system-ui, sans-serif";
+const borne = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 
-function ruban(g, W, H, ms, ou, c) {
+/// Le pouls du morceau en cours (0..1), au tempo ; immobile sans mouvement.
+function pouls(t, bpm) {
+  return reduit.matches ? 0.5 : 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * ((bpm ?? 90) / 60));
+}
+
+/// Un rectangle aux coins arrondis (chemin seul).
+function arrondi(g, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+/// Une couleur CSS quelconque, avec une opacité : `rgba(…)`.
+const cacheAlpha = new Map();
+let gAlpha = null;
+function alpha(col, a) {
+  const cle = `${col}|${a}`;
+  let v = cacheAlpha.get(cle);
+  if (v) return v;
+  gAlpha ??= document.createElement("canvas").getContext("2d");
+  gAlpha.fillStyle = "#000";
+  gAlpha.fillStyle = col;
+  const s = gAlpha.fillStyle;
+  const [r, gg, b] = s[0] === "#"
+    ? [1, 3, 5].map((k) => parseInt(s.slice(k, k + 2), 16))
+    : s.match(/[\d.]+/g).map(Number);
+  v = `rgba(${r},${gg},${b},${a})`;
+  if (cacheAlpha.size > 2000) cacheAlpha.clear();
+  cacheAlpha.set(cle, v);
+  return v;
+}
+
+/// Le texte s'il tient dans `w`, sinon raccourci ; "" si rien de lisible ne tient.
+function ajuster(g, texte, w) {
+  if (g.measureText(texte).width <= w) return texte;
+  let n = texte.length - 1;
+  while (n > 2 && g.measureText(`${texte.slice(0, n)}…`).width > w) n--;
+  return n > 2 ? `${texte.slice(0, n)}…` : "";
+}
+
+/// Une image dessinée pour remplir le rectangle (recadrée au centre).
+function remplir(g, img, x, y, w, h) {
+  const k = Math.max(w / img.width, h / img.height);
+  const sw = w / k, sh = h / k;
+  g.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, x, y, w, h);
+}
+
+/// La pochette dans un carré arrondi ; à défaut, les initiales sur la couleur.
+function vignette(g, path, nom, x, y, s, r, col, c) {
+  const img = image(path);
+  g.save();
+  arrondi(g, x, y, s, s, r);
+  g.clip();
+  if (img) remplir(g, img, x, y, s, s);
+  else {
+    g.fillStyle = c.panel2;
+    g.fillRect(x, y, s, s);
+    g.fillStyle = alpha(col, 0.35);
+    g.fillRect(x, y, s, s);
+    if (s >= 22) {
+      g.fillStyle = c.txt;
+      g.font = `600 ${Math.round(s * 0.34)}px ${POLICE}`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(nom.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase(), x + s / 2, y + s / 2);
+      g.textBaseline = "alphabetic";
+      g.textAlign = "left";
+    }
+  }
+  g.restore();
+}
+
+/// La ligne d'explication, toujours au même endroit, en bas à gauche.
+function legende(g, H, c, texte, surImage = false) {
+  g.font = `11px ${POLICE}`;
+  g.textAlign = "left";
+  if (surImage) {
+    // Sur une image : un cartouche, pour rester lisible.
+    g.fillStyle = alpha(c.panel, 0.78);
+    arrondi(g, M - 8, H - 28, g.measureText(texte).width + 16, 22, 11);
+    g.fill();
+  }
+  g.fillStyle = c.mut;
+  g.fillText(texte, M, H - 12);
+}
+
+/* ------------------------------------------------------------ affichages */
+
+/* ---- Ruban : la forme de la playlist ---- */
+
+function ruban(g, W, H, ms, ou, c, t) {
   const total = ms.reduce((s, m) => s + m.duree, 0);
   const L = W - 2 * M;
   const X = (s) => M + (s / total) * L;
-  const haut = 44, bas = H - 112;
   const debuts = [];
   let s = 0;
   for (const m of ms) { debuts.push(s); s += m.duree; }
 
-  g.font = "11px system-ui, sans-serif";
-  g.fillStyle = c.mut;
-  g.fillText("énergie (aire) · tempo (pointillés)", M, 24);
+  // De bas en haut : légende, années, artistes, vignettes, puis les barres.
+  const tv = 34; // hauteur des vignettes
+  const yAnnees = H - 34, yNoms = H - 50, yTrait = H - 64;
+  const yb = yTrait - 8 - tv;
+  const bas = yb - 14, haut = 46;
+  const hMax = bas - haut;
 
+  // Les barres : hauteur = énergie ; le morceau en cours se remplit.
   ms.forEach((m, i) => {
-    const x0 = X(debuts[i]), x1 = X(debuts[i] + m.duree);
+    const xa = X(debuts[i]), xz = X(debuts[i] + m.duree);
+    const jeu = Math.min(3, (xz - xa) * 0.12);
+    const x0 = xa + jeu / 2, w = Math.max(1, xz - xa - jeu);
     const e = m.p?.energy;
-    const h = (bas - haut) * Math.min(1, (e ?? 0.25) / 0.7);
-    g.globalAlpha = i === ou.rang ? 0.95 : i < ou.rang ? 0.6 : 0.32;
-    g.fillStyle = e == null ? c.line : couleurFamille(m.p, c.teintes, c.mut);
-    // Une crête légère, propre au morceau (son id), pour que l'aire ne soit
-    // pas un simple rectangle — l'enveloppe réelle reste à brancher.
-    let graine = (m.t.id * 2654435761) >>> 0;
-    const alea = () => ((graine = (graine * 1664525 + 1013904223) >>> 0) / 4294967296);
-    g.beginPath();
-    g.moveTo(x0 + 1, bas);
-    for (let x = x0 + 1; x <= x1 - 1; x += 2) g.lineTo(x, bas - h * (0.72 + 0.28 * alea()));
-    g.lineTo(x1 - 1, bas);
-    g.closePath();
+    const h = hMax * (0.14 + 0.86 * borne(e ?? 0.3));
+    const col = e == null ? c.mut : couleurFamille(m.p, c.teintes, c.mut);
+    const passe = i < ou.rang, actif = i === ou.rang;
+    const fort = actif ? 0.42 : passe ? 0.62 : 0.2;
+    const gr = g.createLinearGradient(0, bas - h, 0, bas);
+    gr.addColorStop(0, alpha(col, fort));
+    gr.addColorStop(1, alpha(col, fort * 0.25));
+    g.fillStyle = gr;
+    arrondi(g, x0, bas - h, w, h, Math.min(7, w / 3));
     g.fill();
-  });
-  g.globalAlpha = 1;
-
-  g.setLineDash([3, 4]);
-  g.strokeStyle = c.txt;
-  g.lineWidth = 1.2;
-  ms.forEach((m, i) => {
-    const bpm = m.p?.bpm;
-    if (bpm == null) return;
-    const y = bas - Math.min(1, Math.max(0, (bpm - 55) / 125)) * (bas - haut);
-    g.beginPath();
-    g.moveTo(X(debuts[i]) + 2, y);
-    g.lineTo(X(debuts[i] + m.duree) - 2, y);
-    g.stroke();
-  });
-  g.setLineDash([]);
-
-  const yb = bas + 12;
-  ms.forEach((m, i) => {
-    const x0 = X(debuts[i]), x1 = X(debuts[i] + m.duree);
-    const actif = i === ou.rang;
-    g.fillStyle = actif ? couleurFamille(m.p, c.teintes, c.accent) : c.panel2;
-    g.fillRect(x0 + 1, yb, x1 - x0 - 2, 30);
-    g.save();
-    g.beginPath();
-    g.rect(x0 + 4, yb, x1 - x0 - 8, 30);
-    g.clip();
-    g.fillStyle = actif ? c.bg : c.txt;
-    g.font = `${actif ? "600 " : ""}11px system-ui, sans-serif`;
-    g.fillText(m.artiste, x0 + 5, yb + 19);
-    g.restore();
-  });
-
-  // Les années, sous le ruban, quand elles changent.
-  g.fillStyle = c.mut;
-  g.font = "11px system-ui, sans-serif";
-  let derniere = null, xLibre = -Infinity;
-  ms.forEach((m, i) => {
-    const x = X(debuts[i]) + 4;
-    if (m.annee && m.annee !== derniere && x > xLibre) {
-      g.fillText(String(m.annee), x, yb + 50);
-      xLibre = x + 40;
-      derniere = m.annee;
+    if (actif) {
+      // La partie écoutée, pleine.
+      const f = borne(ou.dans / m.duree);
+      g.save();
+      arrondi(g, x0, bas - h, w, h, Math.min(7, w / 3));
+      g.clip();
+      const gp = g.createLinearGradient(0, bas - h, 0, bas);
+      gp.addColorStop(0, alpha(col, 1));
+      gp.addColorStop(1, alpha(col, 0.45));
+      g.fillStyle = gp;
+      g.fillRect(x0, bas - h, w * f, h);
+      g.restore();
+      g.strokeStyle = alpha(col, 0.9);
+      g.lineWidth = 1.5;
+      arrondi(g, x0 + 0.75, bas - h + 0.75, w - 1.5, h - 1.5, Math.min(7, w / 3));
+      g.stroke();
+    } else if (!passe) {
+      g.strokeStyle = alpha(col, 0.4);
+      g.lineWidth = 1;
+      arrondi(g, x0 + 0.5, bas - h + 0.5, w - 1, h - 1, Math.min(7, w / 3));
+      g.stroke();
     }
   });
 
+  // Le tempo : une courbe lisse par le milieu de chaque morceau.
+  const pts = [];
+  ms.forEach((m, i) => {
+    const bpm = m.p?.bpm;
+    if (bpm == null) return;
+    pts.push([X(debuts[i] + m.duree / 2), bas - borne((bpm - 55) / 125) * hMax, i]);
+  });
+  if (pts.length > 1) {
+    g.strokeStyle = alpha(c.txt, 0.55);
+    g.lineWidth = 1.5;
+    g.lineJoin = "round";
+    // Catmull-Rom : la courbe passe par chaque point, sans boucle.
+    g.beginPath();
+    g.moveTo(pts[0][0], pts[0][1]);
+    for (let k = 0; k < pts.length - 1; k++) {
+      const p0 = pts[Math.max(0, k - 1)], p1 = pts[k], p2 = pts[k + 1], p3 = pts[Math.min(pts.length - 1, k + 2)];
+      g.bezierCurveTo(
+        p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+        p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+        p2[0], p2[1],
+      );
+    }
+    g.stroke();
+  }
+  for (const [x, y, i] of pts) {
+    const actif = i === ou.rang;
+    g.fillStyle = actif ? c.txt : c.panel;
+    g.strokeStyle = alpha(c.txt, actif ? 1 : 0.6);
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.arc(x, y, actif ? 3.5 + pouls(t, ms[i].p?.bpm) : 2.5, 0, 2 * Math.PI);
+    g.fill();
+    g.stroke();
+  }
+
+  // Les vignettes : une pochette par morceau, tant qu'elles ont la place.
+  ms.forEach((m, i) => {
+    const xa = X(debuts[i]), xz = X(debuts[i] + m.duree);
+    const w = xz - xa - 2;
+    if (w < 3) return;
+    const actif = i === ou.rang;
+    const col = couleurFamille(m.p, c.teintes, c.accent);
+    g.globalAlpha = actif ? 1 : i < ou.rang ? 0.7 : 0.45;
+    if (w >= 14) {
+      g.save();
+      arrondi(g, xa + 1, yb, w, tv, 5);
+      g.clip();
+      const img = image(m.t.path);
+      if (img) remplir(g, img, xa + 1, yb, w, tv);
+      else {
+        g.fillStyle = alpha(col, 0.35);
+        g.fillRect(xa + 1, yb, w, tv);
+      }
+      g.restore();
+    } else {
+      g.fillStyle = col;
+      arrondi(g, xa + 1, yb, w, tv, 2);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    if (actif) {
+      g.strokeStyle = col;
+      g.lineWidth = 2;
+      arrondi(g, xa, yb - 1, w + 2, tv + 2, 6);
+      g.stroke();
+    }
+  });
+
+  // Les artistes : un trait par suite de morceaux du même artiste, le nom s'il tient.
+  const suites = [];
+  ms.forEach((m, i) => {
+    const der = suites[suites.length - 1];
+    if (der && der.artiste === m.artiste) der.fin = i;
+    else suites.push({ artiste: m.artiste, debut: i, fin: i, annee: m.annee });
+  });
+  let anneePrec = null, xLibre = -Infinity;
+  for (const su of suites) {
+    const xa = X(debuts[su.debut]) + 2, xz = X(debuts[su.fin] + ms[su.fin].duree) - 2;
+    const actif = ou.rang >= su.debut && ou.rang <= su.fin;
+    g.strokeStyle = actif ? c.txt : c.line;
+    g.lineWidth = actif ? 1.5 : 1;
+    g.beginPath();
+    g.moveTo(xa, yTrait - 4);
+    g.lineTo(xa, yTrait);
+    g.lineTo(xz, yTrait);
+    g.lineTo(xz, yTrait - 4);
+    g.stroke();
+    g.font = `${actif ? "600 " : ""}11px ${POLICE}`;
+    const nom = ajuster(g, su.artiste, xz - xa);
+    if (nom) {
+      g.fillStyle = actif ? c.txt : c.mut;
+      g.fillText(nom, xa, yNoms);
+    }
+    if (su.annee && su.annee !== anneePrec && xa > xLibre) {
+      g.font = `10px ${POLICE}`;
+      g.fillStyle = c.mut;
+      g.fillText(String(su.annee), xa, yAnnees);
+      xLibre = xa + 34;
+      anneePrec = su.annee;
+    }
+  }
+
+  // Le curseur de lecture et le temps.
   const xc = X(ou.depuis);
   g.strokeStyle = c.txt;
-  g.lineWidth = 2;
+  g.lineWidth = 1.5;
   g.beginPath();
-  g.moveTo(xc, haut - 6);
-  g.lineTo(xc, yb + 34);
+  g.moveTo(xc, haut - 4);
+  g.lineTo(xc, yb + tv + 2);
   g.stroke();
+  g.font = `600 11px ${POLICE}`;
+  const lib = `${mmss(ou.depuis)} / ${mmss(total)}`;
+  const lw = g.measureText(lib).width + 16;
+  const lx = borne(xc - lw / 2, M, W - M - lw);
   g.fillStyle = c.txt;
-  g.font = "600 11px system-ui, sans-serif";
-  g.fillText(`${mmss(ou.depuis)} / ${mmss(total)}`, Math.min(xc + 6, W - M - 80), haut - 10);
+  arrondi(g, lx, haut - 26, lw, 20, 10);
+  g.fill();
+  g.fillStyle = c.panel;
+  g.fillText(lib, lx + 8, haut - 12);
+
+  legende(g, H, c, "hauteur : énergie · courbe : tempo · un clic lit le morceau visé");
   return { X, debuts, yb };
 }
 
-function versEcran(p, W, H) {
+/* ---- Constellation : la route dans la bibliothèque, zoomable ---- */
+
+/// Le cadrage par défaut : la route de la playlist, avec de la marge.
+function cadrage(ms, W, H) {
   const b = parcours.bornes;
-  const sx = (W - 2 * M) / Math.max(1e-6, b.x1 - b.x0);
-  const sy = (H - 2 * M - 16) / Math.max(1e-6, b.y1 - b.y0);
-  const sc = Math.min(sx, sy);
-  const ox = (W - (b.x1 - b.x0) * sc) / 2, oy = (H - 16 - (b.y1 - b.y0) * sc) / 2;
-  return [ox + (p.x - b.x0) * sc, oy + (p.y - b.y0) * sc];
+  const pts = ms.map((m) => m.p).filter(Boolean);
+  let x0 = b.x0, x1 = b.x1, y0 = b.y0, y1 = b.y1;
+  if (pts.length) {
+    x0 = Math.min(...pts.map((p) => p.x)); x1 = Math.max(...pts.map((p) => p.x));
+    y0 = Math.min(...pts.map((p) => p.y)); y1 = Math.max(...pts.map((p) => p.y));
+  }
+  const w = Math.max(x1 - x0, (b.x1 - b.x0) * 0.18) * 1.35;
+  const h = Math.max(y1 - y0, (b.y1 - b.y0) * 0.18) * 1.35;
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, sc: Math.min((W - 2 * M) / w, (H - 2 * M - 24) / h) };
 }
+
+/// L'échelle qui montre toute la bibliothèque (bornes du zoom).
+function echelleBiblio(W, H) {
+  const b = parcours.bornes;
+  return Math.min((W - 2 * M) / Math.max(1e-6, b.x1 - b.x0), (H - 2 * M - 24) / Math.max(1e-6, b.y1 - b.y0));
+}
+
+const versEcran = (p, v, W, H) => [W / 2 + (p.x - v.cx) * v.sc, (H - 24) / 2 + (p.y - v.cy) * v.sc];
 
 function constellation(g, W, H, ms, ou, c, t) {
   if (!parcours.bornes) return vide(g, W, H, c, "La carte n'est pas encore calculée : lance l'analyse depuis Bibliothèque.");
-  const cle = `${W}x${H}:${parcours.points.size}:${document.documentElement.dataset.theme ?? ""}`;
+  const cleFile = `${ms.length}:${ms[0].t.id}:${ms[ms.length - 1].t.id}`;
+  if (parcours.vuePour !== cleFile) {
+    parcours.vuePour = cleFile;
+    parcours.vueAuto = true;
+  }
+  if (parcours.vueAuto || !parcours.vue) parcours.vue = cadrage(ms, W, H);
+  const v = parcours.vue;
+  parcours.geoConst = { W, H, sc0: echelleBiblio(W, H) };
+  const zoom = v.sc / parcours.geoConst.sc0;
+
+  // Le fond : toute la bibliothèque, estompée ; refait quand la vue change.
+  const cle = `${W}x${H}:${v.cx}:${v.cy}:${v.sc}:${parcours.points.size}:${document.documentElement.dataset.theme ?? ""}`;
   if (parcours.cleFond !== cle) {
-    const f = document.createElement("canvas");
+    const f = parcours.fond ?? document.createElement("canvas");
     const dpr = window.devicePixelRatio || 1;
     f.width = Math.round(W * dpr);
     f.height = Math.round(H * dpr);
     const gf = f.getContext("2d");
     gf.setTransform(dpr, 0, 0, dpr, 0, 0);
-    gf.globalAlpha = 0.22;
+    gf.clearRect(0, 0, W, H);
+    const r = borne(0.9 + 0.45 * Math.sqrt(zoom), 1, 4);
+    gf.globalAlpha = 0.3;
     for (const p of parcours.points.values()) {
-      const [x, y] = versEcran(p, W, H);
+      const [x, y] = versEcran(p, v, W, H);
+      if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
       gf.fillStyle = couleurFamille(p, c.teintes, c.mut);
-      gf.fillRect(x, y, 2, 2);
+      if (r < 1.6) gf.fillRect(x - r, y - r, 2 * r, 2 * r);
+      else {
+        gf.beginPath();
+        gf.arc(x, y, r, 0, 2 * Math.PI);
+        gf.fill();
+      }
     }
     parcours.fond = f;
     parcours.cleFond = cle;
   }
   g.drawImage(parcours.fond, 0, 0, W, H);
 
-  const etapes = ms.map((m) => (m.p ? versEcran(m.p, W, H) : null));
+  const etapes = ms.map((m) => (m.p ? versEcran(m.p, v, W, H) : null));
   const presentes = etapes.map((e, i) => [e, i]).filter(([e]) => e);
   // La route : parcourue pleine, à venir en pointillés.
   g.lineCap = "round";
   for (let k = 1; k < presentes.length; k++) {
     const [a, ia] = presentes[k - 1], [b, ib] = presentes[k];
     const faite = ib <= ou.rang;
-    g.strokeStyle = faite ? couleurFamille(ms[ia].p, c.teintes, c.accent) : c.mut;
-    g.lineWidth = faite ? 2.4 : 1.2;
-    g.setLineDash(faite ? [] : [2, 5]);
-    g.globalAlpha = faite ? 0.9 : 0.6;
+    g.strokeStyle = faite ? alpha(couleurFamille(ms[ia].p, c.teintes, c.accent), 0.9) : alpha(c.txt, 0.35);
+    g.lineWidth = faite ? 2.5 : 1.3;
+    g.setLineDash(faite ? [] : [3, 6]);
     g.beginPath();
     g.moveTo(a[0], a[1]);
     g.lineTo(b[0], b[1]);
     g.stroke();
   }
   g.setLineDash([]);
-  g.globalAlpha = 1;
-  g.font = "11px system-ui, sans-serif";
+
+  // Les étapes ; le numéro dès qu'on a zoomé, l'artiste quand il change.
+  const rel = v.sc / cadrage(ms, W, H).sc;
+  const etiquettes = [];
   let artistePrec = null;
-  const etiquettes = []; // boîtes déjà posées : une étiquette ne couvre pas l'autre
   presentes.forEach(([[x, y], i]) => {
-    const actif = i === ou.rang;
-    g.fillStyle = i <= ou.rang ? couleurFamille(ms[i].p, c.teintes, c.accent) : c.line;
+    const actif = i === ou.rang, faite = i <= ou.rang;
+    const col = couleurFamille(ms[i].p, c.teintes, c.accent);
+    const r = actif ? 7 : rel > 1.6 ? 6 : 4;
     g.beginPath();
-    g.arc(x, y, actif ? 6 : 4, 0, 7);
+    g.arc(x, y, r, 0, 2 * Math.PI);
+    g.fillStyle = faite ? col : c.panel;
     g.fill();
-    if (ms[i].artiste !== artistePrec || actif) {
-      g.font = `${actif ? "600 " : ""}11px system-ui, sans-serif`;
-      const b = { x: x + 9, y: y - 19, w: g.measureText(ms[i].artiste).width, h: 14 };
+    g.strokeStyle = faite ? c.panel : alpha(c.txt, 0.55);
+    g.lineWidth = 1.5;
+    g.stroke();
+    if (rel > 1.6) {
+      g.font = `600 9px ${POLICE}`;
+      g.textAlign = "center";
+      g.fillStyle = faite ? c.panel : c.txt;
+      g.fillText(String(i + 1), x, y + 3);
+      g.textAlign = "left";
+    }
+    if (ms[i].artiste !== artistePrec || actif || rel > 2.5) {
+      g.font = `${actif ? "600 " : ""}11px ${POLICE}`;
+      const texte = rel > 2.5 ? `${ms[i].artiste} — ${txt(ms[i].t.title, "")}` : ms[i].artiste;
+      const b = { x: x + 10, y: y - 20, w: g.measureText(texte).width, h: 14 };
       const libre = !etiquettes.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
       if (libre || actif) {
         g.fillStyle = actif ? c.txt : c.mut;
-        g.fillText(ms[i].artiste, b.x, y - 8);
+        g.fillText(texte, b.x, y - 9);
         etiquettes.push(b);
       }
     }
     artistePrec = ms[i].artiste;
   });
+
   // La comète : entre le morceau en cours et le suivant, au prorata.
   const ici = etapes[ou.rang];
   if (ici) {
     const la = etapes[ou.rang + 1] ?? ici;
     const f = Math.min(1, ou.dans / (ms[ou.rang]?.duree || 1));
     const cx = ici[0] + (la[0] - ici[0]) * f, cy = ici[1] + (la[1] - ici[1]) * f;
-    const bpm = ms[ou.rang].p?.bpm ?? 90;
-    const pouls = reduit.matches ? 0.5 : 0.5 + 0.5 * Math.sin(t * 6.283 * (bpm / 60));
-    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, 20 + 8 * pouls);
-    gr.addColorStop(0, c.txt);
-    gr.addColorStop(1, "transparent");
-    g.globalAlpha = 0.85;
+    const p = pouls(t, ms[ou.rang].p?.bpm);
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, 18 + 8 * p);
+    gr.addColorStop(0, alpha(c.txt, 0.85));
+    gr.addColorStop(1, alpha(c.txt, 0));
     g.fillStyle = gr;
     g.beginPath();
-    g.arc(cx, cy, 30, 0, 7);
+    g.arc(cx, cy, 28, 0, 2 * Math.PI);
     g.fill();
-    g.globalAlpha = 1;
   }
-  g.fillStyle = c.mut;
-  g.fillText("Toute la bibliothèque, estompée · la route de la playlist · la lueur suit la lecture", M, H - 10);
+  legende(g, H, c, `la bibliothèque estompée, la route de la playlist · molette ou pincement : zoom (×${zoom.toFixed(1)}) · glisser : déplacer · double-clic : recadrer`);
 }
+
+/* ---- Artistes : un mur de pochettes, dans l'ordre d'écoute ---- */
 
 function artistes(g, W, H, ms, ou, c, t) {
   const parArtiste = new Map();
-  let debut = 0;
   ms.forEach((m, i) => {
-    const a = parArtiste.get(m.artiste) ?? { nom: m.artiste, duree: 0, ecoute: 0, annees: [], idx: [], p: m.p, path: m.t.path };
+    const a = parArtiste.get(m.artiste) ?? { nom: m.artiste, duree: 0, ecoute: 0, annees: [], n: 0, p: m.p, path: m.t.path };
     a.duree += m.duree;
     a.ecoute += i < ou.rang ? m.duree : i === ou.rang ? ou.dans : 0;
     if (m.annee) a.annees.push(m.annee);
-    a.idx.push(i);
+    a.n++;
     parArtiste.set(m.artiste, a);
-    debut += m.duree;
   });
   const A = [...parArtiste.values()];
-  const annees = A.flatMap((a) => a.annees);
-  const y0 = annees.length ? Math.min(...annees) - 1 : 1990;
-  const y1 = annees.length ? Math.max(...annees) + 1 : 2000;
-  const base = H - 40;
-  const Xa = (y) => M + 20 + ((y - y0) / Math.max(1, y1 - y0)) * (W - 2 * M - 40);
-
-  g.strokeStyle = c.line;
-  g.lineWidth = 1;
-  g.beginPath();
-  g.moveTo(M + 20, base);
-  g.lineTo(W - M - 20, base);
-  g.stroke();
-  g.fillStyle = c.mut;
-  g.font = "11px system-ui, sans-serif";
-  g.textAlign = "center";
-  const pasAn = Math.max(1, Math.ceil((y1 - y0) / 10));
-  for (let y = Math.ceil(y0 / pasAn) * pasAn; y <= y1; y += pasAn) g.fillText(String(y), Xa(y), base + 18);
-
-  const pas = (W - 2 * M) / Math.max(1, A.length);
   const maxD = Math.max(...A.map((a) => a.duree));
-  const rMax = Math.min(pas * 0.42, (H - 170) / 4, 54);
-  const cy = Math.max(80, (H - 120) * 0.42);
+  const taille = (a) => 0.55 + 0.45 * Math.sqrt(a.duree / maxD);
+  const ecartX = 22, ecartY = 18, texteH = 46;
+  const zoneW = W - 2 * M, zoneH = H - 2 * M - 24;
+
+  // Des rangées qui coulent ; la taille de base la plus grande qui tient.
+  const disposer = (base) => {
+    const rangees = [];
+    let r = { items: [], w: 0, h: 0 };
+    for (const a of A) {
+      const s = base * taille(a);
+      if (r.items.length && r.w + ecartX + s > zoneW) {
+        rangees.push(r);
+        r = { items: [], w: 0, h: 0 };
+      }
+      r.w += (r.items.length ? ecartX : 0) + s;
+      r.h = Math.max(r.h, s);
+      r.items.push({ a, s });
+    }
+    rangees.push(r);
+    const h = rangees.reduce((x, rg) => x + rg.h + texteH, 0) + ecartY * (rangees.length - 1);
+    return { rangees, h };
+  };
+  let lo = 16, hi = 230;
+  for (let k = 0; k < 18; k++) {
+    const mi = (lo + hi) / 2;
+    if (disposer(mi).h <= zoneH) lo = mi;
+    else hi = mi;
+  }
+  const { rangees, h } = disposer(lo);
   const actifNom = ms[ou.rang]?.artiste;
-  A.forEach((a, k) => {
-    const r = Math.max(10, rMax * Math.sqrt(a.duree / maxD));
-    const cx = M + pas * (k + 0.5);
-    const actif = a.nom === actifNom;
-    const pouls = actif && !reduit.matches ? 0.5 + 0.5 * Math.sin(t * 6.283 * ((ms[ou.rang].p?.bpm ?? 90) / 60)) : 0;
-    const coul = couleurFamille(a.p, c.teintes, c.accent);
-    const decal = k % 2 ? 26 : 0; // libellés en quinconce quand ils sont serrés
-    const an = a.annees.length ? a.annees.reduce((s, x) => s + x, 0) / a.annees.length : null;
-    if (an) {
-      g.globalAlpha = actif ? 0.9 : 0.35;
-      g.strokeStyle = coul;
-      g.beginPath();
-      g.moveTo(cx, cy + r + 36 + (pas < 90 ? decal : 0));
-      g.lineTo(Xa(an), base - 4);
-      g.stroke();
-      g.fillStyle = coul;
-      g.beginPath();
-      g.arc(Xa(an), base, actif ? 4 : 3, 0, 7);
-      g.fill();
-    }
-    g.globalAlpha = actif ? 1 : a.ecoute > 0 ? 0.85 : 0.5;
-    const R = r + pouls * 3;
-    const img = image(a.path);
-    g.save();
-    g.beginPath();
-    g.arc(cx, cy, R, 0, 7);
-    g.clip();
-    if (img) g.drawImage(img, cx - R, cy - R, 2 * R, 2 * R);
-    else {
+  let y = M + Math.max(0, (zoneH - h) / 2);
+  for (const rg of rangees) {
+    let x = (W - rg.w) / 2;
+    for (const { a, s } of rg.items) {
+      const actif = a.nom === actifNom;
+      const fini = a.ecoute >= a.duree - 0.5;
+      const col = couleurFamille(a.p, c.teintes, c.accent);
+      const yc = y + rg.h - s;
+      g.globalAlpha = actif || fini || a.ecoute > 0 ? 1 : 0.55;
+      // Ombre douce, plus marquée pour l'artiste en cours.
+      g.save();
+      g.shadowColor = actif ? alpha(col, 0.55) : "rgba(0,0,0,0.35)";
+      g.shadowBlur = actif ? 22 + 10 * pouls(t, ms[ou.rang].p?.bpm) : 14;
+      g.shadowOffsetY = actif ? 0 : 5;
       g.fillStyle = c.panel2;
-      g.fillRect(cx - R, cy - R, 2 * R, 2 * R);
-      g.fillStyle = c.txt;
-      g.font = `600 ${Math.round(R * 0.6)}px system-ui, sans-serif`;
-      g.fillText(a.nom.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase(), cx, cy + R * 0.22);
+      arrondi(g, x, yc, s, s, Math.max(4, s * 0.06));
+      g.fill();
+      g.restore();
+      vignette(g, a.path, a.nom, x, yc, s, Math.max(4, s * 0.06), col, c);
+      if (actif) {
+        g.strokeStyle = col;
+        g.lineWidth = 2;
+        arrondi(g, x - 1, yc - 1, s + 2, s + 2, Math.max(5, s * 0.06 + 1));
+        g.stroke();
+      }
+      // La barre d'écoute : ce qu'on a entendu de cet artiste.
+      const yBarre = y + rg.h + 8;
+      if (a.ecoute > 0) {
+        g.fillStyle = c.line;
+        arrondi(g, x, yBarre, s, 3, 1.5);
+        g.fill();
+        g.fillStyle = col;
+        arrondi(g, x, yBarre, Math.max(3, s * borne(a.ecoute / a.duree)), 3, 1.5);
+        g.fill();
+      }
+      g.textAlign = "center";
+      g.font = `${actif ? "600 " : ""}12px ${POLICE}`;
+      g.fillStyle = actif ? c.txt : fini ? c.txt : c.mut;
+      g.fillText(ajuster(g, a.nom, s + ecartX - 4), x + s / 2, yBarre + 19);
+      const an = a.annees.length
+        ? Math.min(...a.annees) === Math.max(...a.annees) ? `${a.annees[0]}` : `${Math.min(...a.annees)}–${Math.max(...a.annees)}`
+        : "";
+      g.font = `11px ${POLICE}`;
+      g.fillStyle = c.mut;
+      const sous = [an, `${a.n} titre${a.n > 1 ? "s" : ""}`, `${Math.max(1, Math.round(a.duree / 60))} min`].filter(Boolean).join(" · ");
+      g.fillText(ajuster(g, sous, s + ecartX - 4), x + s / 2, yBarre + 34);
+      g.textAlign = "left";
+      g.globalAlpha = 1;
+      x += s + ecartX;
     }
-    g.restore();
-    g.strokeStyle = coul;
-    g.lineWidth = 4;
-    g.beginPath();
-    g.arc(cx, cy, R + 3, -Math.PI / 2, -Math.PI / 2 + (a.ecoute / a.duree) * 2 * Math.PI);
-    g.stroke();
-    const yl = cy + r + 18 + (pas < 90 ? decal : 0);
-    g.save();
-    g.font = `${actif ? "600 " : ""}11px system-ui, sans-serif`;
-    g.fillStyle = actif ? c.txt : c.mut;
-    const nom = a.nom.length > 22 ? `${a.nom.slice(0, 21)}…` : a.nom;
-    g.fillText(nom, cx, yl);
-    g.fillStyle = c.mut;
-    g.fillText(`${a.idx.length} titre${a.idx.length > 1 ? "s" : ""} · ${Math.max(1, Math.round(a.duree / 60))} min`, cx, yl + 13);
-    g.restore();
-    g.globalAlpha = 1;
-  });
-  g.textAlign = "left";
+    y += rg.h + texteH + ecartY;
+  }
+  legende(g, H, c, "dans l'ordre d'écoute · taille : temps dans la playlist · la barre suit la lecture");
 }
 
-/* ---- Pochette : la pochette redessinée selon la famille ---- */
-
-/// Le style d'après le nom de la famille ; à défaut, d'après l'énergie.
-function styleDe(p) {
-  const n = nomFamille(p).toLowerCase();
-  if (/rock|metal|punk|grunge|hardcore|noise/.test(n)) return "trame";
-  if (/electro|électro|techno|house|dance|edm|trance|synth|drum|dub|idm|hip|rap|trip/.test(n)) return "mosaique";
-  if (/jazz|blues|soul|funk|swing|bop|r&b|gospel/.test(n)) return "traits";
-  if (/classique|classical|ambient|folk|acoust|baroque|piano|néo|neo|calme|chill|world/.test(n)) return "taches";
-  const e = p?.energy;
-  if (e == null) return "traits";
-  return e > 0.6 ? "trame" : e < 0.35 ? "taches" : "traits";
-}
-
-const NOM_STYLE = { trame: "trame", mosaique: "mosaïque", traits: "traits d'encre", taches: "taches" };
+/* ---- Pochette : la pochette nette, et ses couleurs qui s'en écoulent ---- */
 
 function echantillonner(img) {
   const n = 96;
@@ -468,135 +710,143 @@ function pixel(e, u, v) {
   const k = (y * e.n + x) * 4;
   return [e.d[k], e.d[k + 1], e.d[k + 2]];
 }
-const lum = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 
-/// Pose `n` marques de plus sur la toile ; `alea` est la suite du morceau, pour
-/// que deux passages sur le même morceau donnent la même image.
-function poserMarques(g, S, e, style, n, alea, bpm) {
-  for (let k = 0; k < n; k++) {
-    const u = alea(), v = alea();
-    const px = pixel(e, u, v);
-    const l = lum(px);
-    const x = u * S, y = v * S;
-    if (style === "trame") {
-      // Trame de demi-ton : une grille tournée, le point d'autant plus gros
-      // que l'image est sombre.
-      const pas = S / 48;
-      const a = 0.26;
-      const gx = Math.round((x * Math.cos(a) + y * Math.sin(a)) / pas) * pas;
-      const gy = Math.round((-x * Math.sin(a) + y * Math.cos(a)) / pas) * pas;
-      const X = gx * Math.cos(a) - gy * Math.sin(a), Y = gx * Math.sin(a) + gy * Math.cos(a);
-      g.fillStyle = `rgb(${px[0]},${px[1]},${px[2]})`;
-      g.beginPath();
-      g.arc(X, Y, (pas / 2) * (1.15 - l), 0, 7);
-      g.fill();
-    } else if (style === "mosaique") {
-      // Pavés, et de temps en temps une bande décalée, au tempo.
-      const tailles = [S / 12, S / 24, S / 48];
-      const t = tailles[Math.floor(alea() * 3)];
-      const X = Math.floor(x / t) * t, Y = Math.floor(y / t) * t;
-      const c = pixel(e, (X + t / 2) / S, (Y + t / 2) / S);
-      g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-      g.fillRect(X, Y, t, t);
-      if (alea() < 0.012 * ((bpm ?? 110) / 110)) {
-        const h = S / 64 * (1 + Math.floor(alea() * 3));
-        const dx = (alea() - 0.5) * S * 0.08;
-        g.globalCompositeOperation = "lighter";
-        g.globalAlpha = 0.35;
-        g.drawImage(g.canvas, 0, Y, g.canvas.width, h * (g.canvas.width / S), dx, Y, S, h);
-        g.globalAlpha = 1;
-        g.globalCompositeOperation = "source-over";
-      }
-    } else if (style === "traits") {
-      // Traits d'encre le long des contours : perpendiculaires au gradient de
-      // luminance, d'autant plus longs que la zone est sombre.
-      const d = 1 / e.n;
-      const gx = lum(pixel(e, u + d, v)) - lum(pixel(e, u - d, v));
-      const gy = lum(pixel(e, u, v + d)) - lum(pixel(e, u, v - d));
-      const ang = Math.atan2(gy, gx) + Math.PI / 2;
-      const len = S * (0.012 + 0.03 * (1 - l));
-      g.strokeStyle = `rgba(${px[0]},${px[1]},${px[2]},0.75)`;
-      g.lineWidth = 0.6 + 1.6 * (1 - l);
-      g.beginPath();
-      g.moveTo(x - Math.cos(ang) * len, y - Math.sin(ang) * len);
-      g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-      g.stroke();
-    } else {
-      // Taches translucides, comme une aquarelle posée à petits coups.
-      const r = S * (0.006 + 0.03 * alea());
-      g.fillStyle = `rgba(${px[0]},${px[1]},${px[2]},0.22)`;
-      g.beginPath();
-      g.ellipse(x, y, r * (1 + alea()), r, alea() * Math.PI, 0, 7);
-      g.fill();
-    }
+/// Le fond : la pochette réduite puis agrandie par paliers (un flou sans
+/// `filter`, que WebKit ne garantit pas), voilée de la couleur du thème.
+function fondFlou(img, W, H, c) {
+  const dpr = window.devicePixelRatio || 1;
+  let src = document.createElement("canvas");
+  src.width = src.height = 8;
+  src.getContext("2d").drawImage(img, 0, 0, 8, 8);
+  for (const n of [24, 72]) {
+    const d = document.createElement("canvas");
+    d.width = d.height = n;
+    const gd = d.getContext("2d");
+    gd.imageSmoothingQuality = "high";
+    gd.drawImage(src, 0, 0, n, n);
+    src = d;
   }
+  const f = document.createElement("canvas");
+  f.width = Math.round(W * dpr);
+  f.height = Math.round(H * dpr);
+  const gf = f.getContext("2d");
+  gf.setTransform(dpr, 0, 0, dpr, 0, 0);
+  gf.imageSmoothingQuality = "high";
+  const k = Math.max(W, H) * 1.25;
+  gf.drawImage(src, (W - k) / 2, (H - k) / 2, k, k);
+  gf.fillStyle = alpha(c.panel, 0.5);
+  gf.fillRect(0, 0, W, H);
+  return f;
 }
 
 function pochetteArt(g, W, H, ms, ou, c, t) {
   const m = ms[ou.rang];
   if (!m) return;
   const img = image(m.t.path);
-  const S = Math.min(W - 2 * M, H - 70);
-  const x0 = (W - S) / 2, y0 = 16;
-  const style = styleDe(m.p);
+  const S = Math.max(80, Math.min(W * 0.46, H - 130, 460));
+  const x0 = (W - S) / 2, y0 = (H - 24 - S) / 2;
   if (!img) {
-    g.fillStyle = c.panel2;
-    g.fillRect(x0, y0, S, S);
-    g.fillStyle = c.mut;
-    g.font = "12px system-ui, sans-serif";
-    g.textAlign = "center";
-    g.fillText("pas de pochette pour ce morceau", W / 2, y0 + S / 2);
-    g.textAlign = "left";
+    vignette(g, m.t.path, m.artiste, x0, y0, S, 12, couleurFamille(m.p, c.teintes, c.accent), c);
+    legende(g, H, c, "pas de pochette pour ce morceau");
     return;
   }
   const dpr = window.devicePixelRatio || 1;
-  const cle = `${m.t.path}:${Math.round(S)}:${style}`;
-  if (parcours.toilePour !== cle) {
-    const toile = document.createElement("canvas");
-    toile.width = Math.round(S * dpr);
-    toile.height = Math.round(S * dpr);
-    const gt = toile.getContext("2d");
-    gt.setTransform(dpr, 0, 0, dpr, 0, 0);
-    gt.fillStyle = style === "taches" || style === "traits" ? "#f3eee4" : "#111111";
-    gt.fillRect(0, 0, S, S);
-    parcours.toile = toile;
-    parcours.toilePour = cle;
-    parcours.toileFaits = 0;
-    parcours.echantillon = echantillonner(img);
+  const cle = `${m.t.path}:${W}x${H}:${document.documentElement.dataset.theme ?? ""}`;
+  const P = parcours;
+  if (P.toilePour !== cle) {
+    P.toilePour = cle;
+    P.fondPochette = fondFlou(img, W, H, c);
+    P.echantillon = echantillonner(img);
+    P.trace = document.createElement("canvas");
+    P.trace.width = Math.round(W * dpr);
+    P.trace.height = Math.round(H * dpr);
+    P.trace.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+    P.particules = [];
+    P.tPrec = null;
     let graine = (m.t.id * 2246822519) >>> 0 || 1;
-    parcours.alea = () => {
+    P.alea = () => {
       graine ^= graine << 13; graine >>>= 0;
       graine ^= graine >>> 17;
       graine ^= graine << 5; graine >>>= 0;
       return graine / 4294967296;
     };
+    // Sans mouvement : une image fixe, la même à chaque fois.
+    if (reduit.matches) for (let k = 0; k < 240; k++) avancerParticules(m, W, H, S, x0, y0, k / 60, 1 / 60);
   }
-  // Les marques s'accumulent à mesure que le morceau avance : un quart d'emblée,
-  // tout à la fin. Sans mouvement : tout d'un coup.
-  const cible = { trame: 9000, mosaique: 6000, traits: 14000, taches: 9000 }[style];
-  const frac = reduit.matches ? 1 : 0.25 + 0.75 * Math.min(1, ou.dans / m.duree);
-  const voulu = Math.round(cible * frac);
-  const n = Math.min(voulu - parcours.toileFaits, 1500);
-  if (n > 0) {
-    const gt = parcours.toile.getContext("2d");
-    poserMarques(gt, S, parcours.echantillon, style, n, parcours.alea, m.p?.bpm);
-    parcours.toileFaits += n;
+  if (!reduit.matches) {
+    const dt = P.tPrec == null ? 1 / 60 : borne(t - P.tPrec, 0, 0.05);
+    P.tPrec = t;
+    avancerParticules(m, W, H, S, x0, y0, t, dt);
   }
-  g.drawImage(parcours.toile, x0, y0, S, S);
-  g.fillStyle = c.mut;
-  g.font = "11px system-ui, sans-serif";
-  g.textAlign = "center";
+  g.drawImage(P.fondPochette, 0, 0, W, H);
+  g.drawImage(P.trace, 0, 0, W, H);
+
+  // La pochette, nette, avec une lueur au tempo.
+  const [r, gg, b] = pixel(P.echantillon, 0.5, 0.5);
+  g.save();
+  g.shadowColor = `rgba(${r},${gg},${b},0.6)`;
+  g.shadowBlur = 30 + 14 * pouls(t, m.p?.bpm);
+  arrondi(g, x0, y0, S, S, 12);
+  g.fillStyle = c.panel;
+  g.fill();
+  g.restore();
+  g.save();
+  arrondi(g, x0, y0, S, S, 12);
+  g.clip();
+  remplir(g, img, x0, y0, S, S);
+  g.restore();
   const fam = nomFamille(m.p);
-  g.fillText(
-    `${fam ? `${fam} → ` : ""}${NOM_STYLE[style]} · l'image se complète pendant le morceau`,
-    W / 2, y0 + S + 22,
-  );
-  g.textAlign = "left";
+  const bpm = m.p?.bpm ? ` (${Math.round(m.p.bpm)} bpm)` : "";
+  legende(g, H, c, `${fam ? `${fam} · ` : ""}les couleurs de la pochette s'en écoulent au tempo${bpm}, d'autant plus nombreuses que le morceau est énergique`, true);
+}
+
+/// Les particules : nées sur le bord de la pochette, de la couleur de ce bord,
+/// elles s'en éloignent le long d'un champ de flux ; vitesse = tempo, nombre =
+/// énergie. Leurs traînées s'effacent peu à peu (`destination-out`).
+function avancerParticules(m, W, H, S, x0, y0, t, dt) {
+  const P = parcours;
+  const gt = P.trace.getContext("2d");
+  gt.globalCompositeOperation = "destination-out";
+  gt.fillStyle = `rgba(0,0,0,${borne(dt * 2.4, 0.01, 0.2)})`;
+  gt.fillRect(0, 0, W, H);
+  gt.globalCompositeOperation = "source-over";
+  const energie = m.p?.energy ?? 0.5;
+  const voulu = Math.round(90 + 420 * borne(energie));
+  const vitesse = 28 + 70 * borne((m.p?.bpm ?? 100) / 140, 0.4, 1.4);
+  const cx = x0 + S / 2, cy = y0 + S / 2;
+  const al = P.alea;
+  while (P.particules.length < voulu) {
+    const cote = Math.floor(al() * 4), u = al();
+    const [px, py, uu, vv] = cote === 0 ? [x0 + u * S, y0, u, 0.03]
+      : cote === 1 ? [x0 + S, y0 + u * S, 0.97, u]
+        : cote === 2 ? [x0 + u * S, y0 + S, u, 0.97]
+          : [x0, y0 + u * S, 0.03, u];
+    const [r, g, b] = pixel(P.echantillon, uu, vv);
+    P.particules.push({ x: px, y: py, vie: 0, duree: 2 + 4 * al(), col: `${r},${g},${b}`, ep: 0.8 + 1.8 * al() });
+  }
+  const champ = (x, y) => Math.atan2(y - cy, x - cx)
+    + 1.3 * Math.sin(x * 0.0065 + t * 0.35) * Math.cos(y * 0.0072 - t * 0.27);
+  gt.lineCap = "round";
+  P.particules = P.particules.filter((p) => {
+    const a = champ(p.x, p.y);
+    const nx = p.x + Math.cos(a) * vitesse * dt, ny = p.y + Math.sin(a) * vitesse * dt;
+    p.vie += dt / p.duree;
+    const o = Math.sin(Math.PI * borne(p.vie)) * 0.7;
+    gt.strokeStyle = `rgba(${p.col},${o})`;
+    gt.lineWidth = p.ep;
+    gt.beginPath();
+    gt.moveTo(p.x, p.y);
+    gt.lineTo(nx, ny);
+    gt.stroke();
+    p.x = nx;
+    p.y = ny;
+    return p.vie < 1 && nx > -10 && ny > -10 && nx < W + 10 && ny < H + 10;
+  });
 }
 
 function vide(g, W, H, c, texte) {
   g.fillStyle = c.mut;
-  g.font = "13px system-ui, sans-serif";
+  g.font = `13px ${POLICE}`;
   g.textAlign = "center";
   g.fillText(texte, W / 2, H / 2);
   g.textAlign = "left";
@@ -627,7 +877,7 @@ function dessinerParcours(t) {
   }
   const ou = ouEnEst(ms);
   geometrieRuban = null;
-  if (parcours.affichage === "ruban") geometrieRuban = ruban(g, r.width, r.height, ms, ou, c);
+  if (parcours.affichage === "ruban") geometrieRuban = ruban(g, r.width, r.height, ms, ou, c, t);
   else if (parcours.affichage === "constellation") constellation(g, r.width, r.height, ms, ou, c, t);
   else if (parcours.affichage === "artistes") artistes(g, r.width, r.height, ms, ou, c, t);
   else pochetteArt(g, r.width, r.height, ms, ou, c, t);
@@ -684,7 +934,7 @@ function choisirAffichage(a) {
     b.classList.toggle("segment--actif", actif);
     b.setAttribute("aria-pressed", String(actif));
   });
-  cv.style.cursor = a === "ruban" ? "pointer" : "default";
+  cv.style.cursor = a === "ruban" ? "pointer" : a === "constellation" ? "grab" : "default";
   lancer();
 }
 document.querySelectorAll("[data-parcours]").forEach((b) =>
@@ -705,6 +955,57 @@ cv.addEventListener("click", async (e) => {
   await demarrerLecture(() => invoke("jump_to", { index: i }));
 });
 
+// Constellation : la molette (ou le pincement du trackpad) zoome autour du
+// curseur, glisser déplace, double-clic revient au cadrage sur la route.
+function pointCanevas(e) {
+  const r = cv.getBoundingClientRect();
+  return [e.clientX - r.left, e.clientY - r.top];
+}
+function zoomer(mx, my, f) {
+  const v = parcours.vue, geo = parcours.geoConst;
+  if (!v || !geo) return;
+  const sc = Math.min(geo.sc0 * 60, Math.max(geo.sc0 * 0.6, v.sc * f));
+  const ox = mx - geo.W / 2, oy = my - (geo.H - 24) / 2;
+  v.cx += ox / v.sc - ox / sc;
+  v.cy += oy / v.sc - oy / sc;
+  v.sc = sc;
+  parcours.vueAuto = false;
+  lancer();
+}
+cv.addEventListener("wheel", (e) => {
+  if (parcours.affichage !== "constellation" || !parcours.vue) return;
+  e.preventDefault();
+  const [mx, my] = pointCanevas(e);
+  const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  zoomer(mx, my, Math.exp(-d * (e.ctrlKey ? 0.012 : 0.0022)));
+}, { passive: false });
+let glisse = null;
+cv.addEventListener("pointerdown", (e) => {
+  if (parcours.affichage !== "constellation" || !parcours.vue || e.button !== 0) return;
+  glisse = { x: e.clientX, y: e.clientY, cx: parcours.vue.cx, cy: parcours.vue.cy };
+  cv.setPointerCapture(e.pointerId);
+  cv.style.cursor = "grabbing";
+});
+cv.addEventListener("pointermove", (e) => {
+  if (!glisse || !parcours.vue) return;
+  const v = parcours.vue;
+  v.cx = glisse.cx - (e.clientX - glisse.x) / v.sc;
+  v.cy = glisse.cy - (e.clientY - glisse.y) / v.sc;
+  if (Math.abs(e.clientX - glisse.x) + Math.abs(e.clientY - glisse.y) > 2) parcours.vueAuto = false;
+  lancer();
+});
+const lacher = () => {
+  if (!glisse) return;
+  glisse = null;
+  if (parcours.affichage === "constellation") cv.style.cursor = "grab";
+};
+cv.addEventListener("pointerup", lacher);
+cv.addEventListener("pointercancel", lacher);
+cv.addEventListener("dblclick", () => {
+  if (parcours.affichage !== "constellation") return;
+  parcours.vueAuto = true;
+  lancer();
+});
 /// Ouvre le Parcours au centre d'Écouter. `depuis` : `true` pour garder la
 /// vue d'où l'on vient comme retour (ouverture automatique au lancement d'une
 /// playlist), `false` depuis le rail (vue de premier niveau).

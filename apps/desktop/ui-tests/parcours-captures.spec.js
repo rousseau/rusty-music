@@ -43,6 +43,13 @@ for (const theme of ["sombre", "clair"]) {
       await page.waitForTimeout(a === "pochette" ? 2500 : 1200);
       await page.screenshot({ path: path.join(DOSSIER, `parcours-${a}-${theme}.png`) });
     }
+    // Constellation zoomée (molette) autour du centre.
+    await page.click('[data-parcours="constellation"]');
+    const b = await page.locator("#parcours-canevas").boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    for (let k = 0; k < 6; k++) await page.mouse.wheel(0, -120);
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: path.join(DOSSIER, `parcours-constellation-zoom-${theme}.png`) });
     // « ← » ramène à la grille d'où l'on venait.
     await page.click("#retour");
     await expect(page.locator("#grille")).toBeVisible();

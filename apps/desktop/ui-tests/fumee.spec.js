@@ -3347,6 +3347,16 @@ test("Parcours : un album lu se dessine au centre dans ses quatre affichages ; u
     await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
     await page.waitForTimeout(150);
   }
+  // Constellation : la molette zoome, glisser déplace, double-clic recadre.
+  await page.click('[data-parcours="constellation"]');
+  const cadre = await page.locator("#parcours-canevas").boundingBox();
+  await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
+  await page.mouse.wheel(0, -300);
+  await page.mouse.down();
+  await page.mouse.move(cadre.x + cadre.width / 2 + 60, cadre.y + cadre.height / 2 + 30);
+  await page.mouse.up();
+  await page.mouse.dblclick(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
+  await page.waitForTimeout(150);
   // Ruban : un clic sur le deuxième morceau le lit.
   await page.click('[data-parcours="ruban"]');
   // Le ruban n'existe qu'une fois redessiné (à l'image suivante).
