@@ -16,12 +16,12 @@
 //   familles, ecouter-familles, fond-de-plan, modes, valise, decouvrir,
 //   bibliotheque, etabli, etabli-reglages, etabli-stems, pratiquer, memoire-pratique, corriger, coach, accordeur, retour-basse, creer, demarrage,
 //   itineraires, balade, aura, traces, relief, lieux, autotest-carte, palette, en-cours, editions,
-//   playlists, pratiquer-playlist, accueil.
+//   playlists, pratiquer-playlist, accueil, parcours.
 //
 // Ajouter un module : l'insérer dans la chaîne (son `import` de tête, celui
 // du suivant) ; le dernier reste celui qu'importe ce fichier. Un module qui
 // ne fait que déclarer (`etat-lecture.js`) n'a pas d'ordre à tenir : il reste
 // hors de la chaîne.
-import "./accueil.js";
+import "./parcours.js";
 // Hors de la chaîne : les poignées qui règlent la largeur des panneaux.
 import "./panneaux.js";

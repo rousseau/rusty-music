@@ -1,4 +1,5 @@
 import "./lama.js"; // l'ordre d'exécution : voir main.js
+import { ouvrirParcours } from "./parcours.js";
 import {
   $, duree, ecoute, enStems, estListePistes, fileAttente, invoke, isoler, LIGNE, navigation, ouvrirLien,
   pochette, remonter, signalerErreur, texteAvecLiens, txt, vue, vueEnGrille,
@@ -213,7 +214,7 @@ function poser(quoi, titre, lignes, retour = null, scroll = 0) {
   // Artistes et albums partagent le même geste de premier niveau ; le
   // commutateur du rail suit celui qui a produit la vue affichée, y compris
   // en descendant depuis un artiste vers ses albums.
-  if (quoi === "accueil" || quoi === "artistes" || quoi === "albums" || quoi === "playlists") {
+  if (quoi === "accueil" || quoi === "artistes" || quoi === "albums" || quoi === "playlists" || quoi === "parcours") {
     document.querySelectorAll("[data-vuelib]").forEach((b) =>
       b.classList.toggle("segment--actif", b.dataset.vuelib === quoi),
     );
@@ -224,12 +225,17 @@ function poser(quoi, titre, lignes, retour = null, scroll = 0) {
   // `basculerMode` (mode imposé par `RUSTY_MUSIC_MODE`, ou clic rapide) : la
   // table des écrans (`ecrans.js`) garde alors grille et liste masquées.
   const enAccueil = quoi === "accueil";
-  demander("liste", !enGrille && !enAccueil);
+  // Le Parcours (`js/parcours.js`) : la playlist en cours, dessinée.
+  const enParcours = quoi === "parcours";
+  demander("liste", !enGrille && !enAccueil && !enParcours);
   demander("grille", enGrille);
   demander("accueil-vue", enAccueil);
+  demander("parcours-vue", enParcours);
   // Le choix d'ordre ne concerne que les grilles (albums, artistes) de l'Écoute.
   majBarreTri();
-  if (enAccueil) {
+  if (enParcours) {
+    // Dessiné par sa propre boucle, relancée dès que la vue apparaît.
+  } else if (enAccueil) {
     reafficherAccueil(scroll);
   } else if (enGrille) {
     // Pas de `preparerGraphe()` ici : la grille est la vue par défaut de
@@ -420,7 +426,7 @@ function majIndexAnneesActif() {
 
 document.querySelectorAll("[data-vuelib]").forEach((b) =>
   b.addEventListener("click", () =>
-    ({ playlists: chargerPlaylists, accueil: chargerAccueil }[b.dataset.vuelib]?.() ?? charger(b.dataset.vuelib)).catch((e) =>
+    ({ playlists: chargerPlaylists, accueil: chargerAccueil, parcours: () => ouvrirParcours(false) }[b.dataset.vuelib]?.() ?? charger(b.dataset.vuelib)).catch((e) =>
       remonter(e, "parcourir"),
     ),
   ),
