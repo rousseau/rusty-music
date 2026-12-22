@@ -1186,6 +1186,7 @@ fn main() {
             scratch_main,
             scratch_sortir,
             spectre_transport,
+            grille_lecture,
             start_superres,
             superres_state,
             superres_disponible,

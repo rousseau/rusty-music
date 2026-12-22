@@ -1252,3 +1252,59 @@ pub(crate) fn enregistrer_touches_media(app: tauri::AppHandle) {
     // tomber couperait l'écoute des touches.
     app.manage(gestionnaire);
 }
+
+/// La grille de battements du morceau joué : ce qui fait battre la pochette du
+/// transport et l'anneau du morceau dans le nuage, et règle la dérive du fond
+/// de la vue « En cours » (`ui/js/pouls.js`).
+#[derive(Clone, Copy, serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct GrilleLecture {
+    pub(crate) bpm: f32,
+    /// Instant du premier battement, en secondes depuis le début du fichier.
+    pub(crate) phase_s: f32,
+    /// Ce que vaut la phase : vers 1, rien ne pulse ; au-delà de 2, la
+    /// pulsation est franche (`battements::Grille::nettete`).
+    pub(crate) nettete: f32,
+}
+
+/// Morceaux dont la grille reste en mémoire : une écoute d'une soirée.
+const GRILLES_GARDEES: usize = 64;
+
+/// La grille d'un morceau, calculée à sa première lecture et gardée pour la
+/// session (`null` quand rien ne pulse).
+///
+/// **À la demande, pas dans la passe de descripteurs.** Celle-ci ne lit que
+/// cinq extraits de dix secondes : on en tire un tempo, pas l'endroit où
+/// tombent les temps d'un morceau entier. Ici, le morceau décodé une fois et
+/// le peigne de `battements.rs` : une fraction de seconde, hors du fil
+/// principal, seulement pour ce qu'on écoute vraiment. Pas en base : à
+/// recalculer, ça ne coûte presque rien ; à garder, il faudrait une migration
+/// et une version d'algorithme de plus.
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn grille_lecture(path: String) -> Result<Option<GrilleLecture>, String> {
+    use rusty_music_analysis::{battements, decode, descripteurs::Analyseur};
+    static GRILLES: Mutex<Vec<(String, Option<GrilleLecture>)>> = Mutex::new(Vec::new());
+
+    if let Some((_, g)) = verrou(&GRILLES).iter().find(|(p, _)| *p == path) {
+        return Ok(*g);
+    }
+    let chemin = PathBuf::from(&path);
+    // Un décodage qui panique ne doit pas emporter la commande avec lui : la
+    // pochette ne battra pas, voilà tout.
+    let grille = rusty_music_core::panique::sans_panique(|| {
+        let mono = decode::mono_complet(&chemin).map_err(echec)?;
+        Ok::<_, String>(battements::grille(&mono, &Analyseur::new()))
+    })??
+    .map(|g| GrilleLecture {
+        bpm: g.bpm,
+        phase_s: g.phase_s,
+        nettete: g.nettete,
+    });
+    let mut grilles = verrou(&GRILLES);
+    if grilles.len() >= GRILLES_GARDEES {
+        grilles.remove(0);
+    }
+    grilles.push((path, grille));
+    Ok(grille)
+}

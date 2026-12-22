@@ -7,6 +7,7 @@ import {
 } from "./lecteur.js";
 import { couleursPochette } from "./couleurs-album.js";
 import { lecture, transport } from "./etat-lecture.js";
+import { grilleCourante } from "./pouls.js";
 import { deplacerLecture } from "./etabli-stems.js";
 // Avant les écouteurs d'Échap ci-dessous : Échap sort d'abord du scratch.
 import {
@@ -33,6 +34,14 @@ import {
  * une troisième, plus vive (`couleurs-album.js`) — l'exception de la Règle 3,
  * bornée à cette vue.
  * Avec `prefers-reduced-motion`, ni rotation ni lueur qui bouge (`style.css`, `boucle`).
+ *
+ * Le fond (22 déc. 2026, `pouls.js`) : quatre taches aux couleurs de la
+ * pochette, qui dérivent lentement. La vitesse suit le tempo — un tour de
+ * dérive en 32 temps —, l'ampleur suit la même intensité lissée que la lueur.
+ * Le fond ne bat pas les temps : un fond qui pulse fatigue vite. Dessiné sur
+ * 48 × 30 pixels, agrandi par le navigateur, 30 fois par seconde au plus ;
+ * figé avec `prefers-reduced-motion`. Il remplace la pochette floutée d'avant,
+ * dont le `filter: blur(64px)` sur toute la vue coûtait plus que ce dessin.
  */
 
 const vue = $("en-cours");
@@ -54,6 +63,9 @@ const etat = {
   instant: 0, // horodatage de la dernière image
   intensiteEcrite: "", // dernière `--intensite` posée
   progression: "", // derniers anneau et temps posés
+  couleurs: null, // { haut, bas, trait } de la pochette, pour le fond
+  derive: 0, // phase de la dérive du fond, en radians
+  imagePaire: false, // le fond se redessine une image sur deux
 };
 
 const morceauEnCours = () => fileAttente.pistes.find((t) => t.path === lecture.courant) ?? null;
@@ -72,7 +84,6 @@ async function poserMorceau(t) {
   if (jeton !== etat.jeton) return;
   const url = img ? `url("${img}")` : "";
   $("en-cours-macaron").style.backgroundImage = url;
-  $("en-cours-fond").style.backgroundImage = url;
   await poserCouleurs(img, jeton);
 }
 
@@ -85,6 +96,8 @@ async function poserCouleurs(img, jeton = etat.jeton) {
     remonter(e, "couleurs d'album");
   }
   if (jeton !== etat.jeton) return;
+  etat.couleurs = c;
+  dessinerFond(0);
   vue.style.setProperty("--album-haut", c?.haut ?? "var(--panel)");
   vue.style.setProperty("--album-bas", c?.bas ?? "var(--bg)");
   // Sans pochette, l'accent de l'application (repli de `style.css`).
@@ -120,6 +133,47 @@ function suivreIntensite(maintenant) {
     etat.intensiteEcrite = texte;
     platineVue.style.setProperty("--intensite", texte);
   }
+}
+
+const fond = $("en-cours-fond");
+const fondCtx = fond.getContext("2d");
+/// Les taches du fond : fréquences de dérive en x et en y, décalage de phase,
+/// et quelle couleur de la pochette, à quelle opacité. La couleur du trait,
+/// plus vive, reste pâle : le fond porte le texte en `--txt`.
+const TACHES = [
+  [1, 1.3, 0, "haut", 1],
+  [0.7, 1.1, 2.1, "trait", 0.3],
+  [1.2, 0.8, 4.2, "haut", 0.75],
+  [0.9, 0.6, 1.3, "bas", 1],
+];
+const TEMPO_PAR_DEFAUT = 90; // tant que la grille du morceau n'est pas là
+const avecAlpha = (rgb, a) => rgb.replace(")", ` / ${a})`);
+
+/// Le fond de la vue : la couleur du bas, et quatre taches qui avancent de
+/// `dt` secondes sur leur dérive (0 : redessinées sur place).
+function dessinerFond(dt) {
+  const { width: w, height: h } = fond;
+  fondCtx.clearRect(0, 0, w, h);
+  const c = etat.couleurs;
+  // Sans pochette, le dégradé du thème (`style.css`) reste seul.
+  if (!c) return;
+  const bpm = grilleCourante()?.bpm ?? TEMPO_PAR_DEFAUT;
+  etat.derive += dt * (bpm / 60 / 32) * 2 * Math.PI;
+  const I = etat.intensite;
+  const ampleur = 0.14 + 0.24 * I;
+  fondCtx.fillStyle = c.bas;
+  fondCtx.fillRect(0, 0, w, h);
+  TACHES.forEach(([fx, fy, decalage, nom, alpha], i) => {
+    const couleur = c[nom] ?? c.haut;
+    const x = w * (0.5 + 1.6 * ampleur * Math.sin(etat.derive * fx + decalage) + (i - 1.5) * 0.12);
+    const y = h * (0.5 + 1.4 * ampleur * Math.cos(etat.derive * fy + decalage * 0.7));
+    const r = w * (0.42 + 0.14 * I);
+    const g = fondCtx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, avecAlpha(couleur, alpha));
+    g.addColorStop(1, avecAlpha(couleur, 0));
+    fondCtx.fillStyle = g;
+    fondCtx.fillRect(0, 0, w, h);
+  });
 }
 
 const mmss = (ms) => {
@@ -167,7 +221,14 @@ function boucle(maintenant = performance.now()) {
   poserProgression(t);
   vue.classList.toggle("en-cours--joue", transport.veutJouer);
   if ($("en-cours-scratch").hidden !== !t) $("en-cours-scratch").hidden = !t;
-  if (!reduit.matches) suivreIntensite(maintenant);
+  if (!reduit.matches) {
+    const dt = Math.min(0.1, Math.max(0, (maintenant - (etat.instant || maintenant)) / 1000));
+    suivreIntensite(maintenant);
+    // Une image sur deux : la dérive est lente, 30 images par seconde
+    // suffisent. Elle s'arrête avec la lecture, sur place.
+    etat.imagePaire = !etat.imagePaire;
+    if (etat.imagePaire) dessinerFond(transport.veutJouer ? dt * 2 : 0);
+  }
   etat.image = requestAnimationFrame(boucle);
 }
 

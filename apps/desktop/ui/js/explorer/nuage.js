@@ -22,6 +22,7 @@ import {
 import { dessinerRelief } from "../relief.js";
 import { dessinerLieux } from "../lieux.js";
 import { lecture } from "../etat-lecture.js";
+import { placerPoulsNuage } from "../pouls.js";
 import {
   bornesGeoPoints, carteDepuisGeo, carteGL, geoDepuisCarte, journalCarte, synchroniserVue,
   vueInitialeGL, zoomMax,
@@ -156,6 +157,9 @@ function dessinerNuage(r) {
 }
 
 function dessinerCarte() {
+  // L'anneau du pouls ne suit que le halo du morceau en écoute, que seule la
+  // surcouche dessine : ailleurs (Lama, frise, anneau des albums), il se tait.
+  placerPoulsNuage(null);
   // Le Lama n'a pas de canevas de carte : rien à redessiner (la playlist qui
   // se compose y appelle `tracerRouteSurCarte`, qui rappelle ceci).
   if (carte.affichage === "lama") return;
@@ -373,6 +377,14 @@ function surcoucheSur(r, encre, accent) {
     ctx.arc(x, y, 14, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
+  }
+  // Le pouls part du halo (`pouls.js`), s'il est dans le cadre.
+  if (joue) {
+    const [x, y] = versEcran(joue, r);
+    const dedans = x >= 0 && y >= 0 && x <= r.width && y <= r.height;
+    placerPoulsNuage(dedans ? x : null, y);
+  } else {
+    placerPoulsNuage(null);
   }
 
   // Le morceau survolé : un anneau, lisible quel que soit le fond.
