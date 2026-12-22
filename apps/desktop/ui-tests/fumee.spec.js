@@ -3388,7 +3388,11 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await lireUnAlbum(page); // ouvre le Parcours, puis « ← »
   await page.click('[data-vuelib="parcours"]');
   await expect(page.locator("#parcours-legende")).toContainText(PISTES[0].title);
-  for (const a of ["courbe", "constellation", "artistes", "pochette"]) {
+  // Lancé depuis la pochette, l'album ouvrait « Autour ».
+  await expect(page.locator('[data-parcours="autour"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#parcours-autour")).toBeVisible();
+  await expect(page.locator(".parcours-autour__tete h2")).toHaveText(PISTES[0].album);
+  for (const a of ["courbe", "constellation", "artistes", "pochette", "autour"]) {
     await page.click(`[data-parcours="${a}"]`);
     await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
     await page.waitForTimeout(150);

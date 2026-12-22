@@ -486,7 +486,7 @@
              raison. Le fond de l'album à la une prend les couleurs de sa
              pochette (Règle 3, troisième exception). -->
         <!-- Le Parcours d'Écouter (`js/parcours.js`) : la playlist en cours,
-             en quatre affichages qui agissent sur la file. S'ouvre au
+             en cinq affichages (quatre agissent sur la file, « Autour » sur la bibliothèque). S'ouvre au
              lancement d'une playlist ou d'un album. -->
         <section id="parcours-vue" class="parcours" hidden aria-label="Parcours de la playlist en cours">
           <div class="parcours__barre">
@@ -495,6 +495,7 @@
               <button class="segment" type="button" data-parcours="constellation" aria-pressed="false">Constellation</button>
               <button class="segment" type="button" data-parcours="artistes" aria-pressed="false">Artistes</button>
               <button class="segment" type="button" data-parcours="pochette" aria-pressed="false">Pochette</button>
+              <button class="segment" type="button" data-parcours="autour" aria-pressed="false">Autour</button>
             </div>
             <div id="parcours-outils" class="parcours__outils" role="group" aria-label="Forme d'énergie voulue" hidden>
               <span class="parcours__outils-titre">Forme :</span>
@@ -509,6 +510,7 @@
           <canvas id="parcours-canevas" class="parcours__canevas" role="img"
                   aria-label="La playlist en cours, dessinée"></canvas>
           <div id="parcours-artistes" class="parcours__artistes" hidden></div>
+          <div id="parcours-autour" class="parcours__autour" hidden></div>
           <p id="parcours-legende" class="parcours__legende" aria-live="polite"></p>
         </section>
         <div id="accueil-vue" class="accueil" hidden>

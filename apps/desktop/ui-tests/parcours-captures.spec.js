@@ -6,14 +6,17 @@
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { ouvrir, versAlbums } = require("./outils");
-const { fixturesCollection, donneesCollection, PISTES } = require("./collection-fictive");
+const { fixturesCollection, donneesCollection, PISTES, ALBUMS } = require("./collection-fictive");
 
 const DOSSIER = process.env.PARCOURS;
 test.skip(!DOSSIER, "captures seulement (PARCOURS=dossier)");
 
-// Une dérive qui passe d'une famille à l'autre, comme `path_album`.
+// Une dérive qui passe d'une famille à l'autre, comme `path_album`. Les
+// artistes ont un identifiant MusicBrainz fictif (pour « Autour »).
+const mbid = (nom) => `mbid-${nom.toLowerCase().replace(/\W+/g, "-")}`;
 const DERIVE = [0, 3, 9, 14, 20, 27, 31, 38, 44, 50, 57, 63, 70, 76, 82, 88]
-  .map((i) => PISTES[i % PISTES.length]);
+  .map((i) => ({ ...PISTES[i % PISTES.length], artist_mbid: mbid(PISTES[i % PISTES.length].artist) }));
+const NOMS = [...new Set(PISTES.map((p) => p.artist))];
 
 // La tête de lecture se règle depuis le test (`window.__TETE__`).
 const fx = {
@@ -21,6 +24,29 @@ const fx = {
   path_album: DERIVE,
   prepare_graph: null,
   graph_progress: null,
+  // « Autour » : des voisins, des liens et des crédits, fictifs.
+  artists: NOMS.map((n) => ({ name: n, mbid: mbid(n), tracks: 5, albums: 2 })),
+  // (Les fixtures passent dans la page en texte : des valeurs, pas de fermetures.)
+  search_albums: ALBUMS.map((x, i) => ({ id: i + 1, name: x.name, artist: x.artist })),
+  album_ring: {
+    focal: null,
+    // Autour du 4e album de la grille (celui que lance le test « autour »).
+    voisins: ALBUMS.filter((x) => x !== ALBUMS[3]).slice(0, 11).map((x, i) => ({
+      id: String(i + 100), name: x.name, artist: x.artist, famille: null, famille_secondaire: null,
+      path: x.path, duree_ms: 2_400_000, annee: x.year, avant: x.year < ALBUMS[3].year, distance: 0.2 + i * 0.07,
+    })),
+  },
+  artistes_proches: NOMS.filter((n) => n !== ALBUMS[3].artist).slice(3, 9).map((n, i) => [n, 0.1 * i]),
+  artist_links: [
+    [mbid(NOMS[2]), NOMS[2], "collaboration"],
+    [mbid(NOMS[5]), NOMS[5], "member of band"],
+    ["mbid-ailleurs", "Odile Marchetti", "teacher"],
+    ["mbid-ailleurs-2", "Le Quintette du Port", "supporting musician"],
+  ],
+  credits_piste: [
+    { personne: "Anaïs Fournel", role: "Contrebasse", pistes: "", discogs_artist_id: null },
+    { personne: "Théo Vasseur", role: "Producteur", pistes: "", discogs_artist_id: null },
+  ],
   playback_state: (_, e) => {
     const t = window.__TETE__ ?? { rang: 6, ms: 150_000 };
     return {
@@ -128,6 +154,35 @@ for (const theme of ["sombre", "clair"]) {
     await expect(page.locator("#grille")).toBeVisible();
   });
 }
+
+// Autour : un album lancé depuis sa pochette.
+test("parcours, autour d'un album", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 912 });
+  const fx2 = {
+    ...fx,
+    playback_state: (_, e) => ({
+      current: e.file?.[1] ?? null, paused: !e.file, finished: false, position_ms: 60_000,
+      remaining: 3, volume: 1, repetition: "aucune", alea: false, verrou: 0, ignorees: [],
+      minuteur: null, stems: false, sortie_muette: false,
+    }),
+  };
+  fx2.tracks_of_album = (a) => window.__DONNEES__.PISTES.filter((p) => p.album === a.album)
+    .map((p) => ({ ...p, artist_mbid: `mbid-${p.artist.toLowerCase().replace(/\W+/g, "-")}` }));
+  await ouvrir(page, fx2, donneesCollection);
+  await versAlbums(page);
+  await page.locator("#grille .album__pochette--pleine").first().waitFor();
+  await page.locator("#grille .album__lecture").nth(3).click({ force: true });
+  await expect(page.locator("#parcours-autour")).toBeVisible({ timeout: 15000 });
+  await expect(page.locator(".parcours-autour__section")).toHaveCount(4);
+  await page.waitForTimeout(800);
+  await page.locator(".parcours-autour__album").nth(2).hover();
+  await page.waitForTimeout(300);
+  await capture(page, "parcours-autour", "sombre");
+  await page.locator(".parcours-autour__album").nth(2).locator(".parcours-autour__ensuite").click();
+  await expect(page.locator("#parcours-message")).toContainText("passera juste après");
+  await page.waitForTimeout(300);
+  await capture(page, "parcours-autour-ensuite", "sombre");
+});
 
 // La démo : la pochette se peint, se défait, puis on passe au suivant, en
 // temps accéléré (une seconde ≈ six secondes de morceau).

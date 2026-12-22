@@ -43,11 +43,13 @@ import {
 import { carte } from "./carte.js";
 import { couleursFamilles } from "./familles.js";
 import { lecture } from "./etat-lecture.js";
-import { poser, scrollActuel, selectionner } from "./ecouter.js";
+import { ouvrirAlbumsArtiste, poser, scrollActuel, selectionner } from "./ecouter.js";
+import { artistesDecouvrables, chargerArtistesDecouvrir, contactMb } from "./decouvrir.js";
+import { ouvrirAlbumDePiste } from "./vues.js";
 import { demarrerLecture, dessinerFile } from "./lecteur.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
-const AFFICHAGES = ["courbe", "constellation", "artistes", "pochette"];
+const AFFICHAGES = ["courbe", "constellation", "artistes", "pochette", "autour"];
 const memorise = localStorage.getItem(CLE_AFFICHAGE);
 
 const parcours = {
@@ -1073,6 +1075,246 @@ async function avancerArtiste(qui, avant) {
   signaler(`${qui} passe avant ${avant}`);
 }
 
+/* ---- Autour : redécouvrir la bibliothèque à partir de ce qu'on écoute ----
+ *
+ * 22 déc. 2026 : « l'objectif de Rusty Music est de re-découvrir ma
+ * bibliothèque ; quand on lance un album, on peut avoir envie d'avoir des
+ * informations sur les albums proches musicalement, ce qui ont influencé
+ * l'artiste ou les artistes influencés, ou les collaborations ». Un cinquième
+ * affichage, ouvert de lui-même quand on lance un album, fait autour de
+ * l'album du morceau en cours ce que le bandeau « autour de cet artiste »
+ * fait sous une grille d'artiste — avec les mêmes sources, chacune nommée :
+ *  - Sonne proche, sorti avant / après : les albums voisins par empreinte
+ *    sonore (`album_ring`, centroïdes CLAP calculés en local, le voisinage de
+ *    l'Anneau). « Avant » n'est pas « a influencé » : c'est dit tel quel.
+ *  - Artistes qui sonnent proche (`artistes_proches`, même empreinte).
+ *  - Liens d'artiste (`artist_links`, MusicBrainz, cache de Découvrir) :
+ *    collaborations, groupes, professeurs et élèves… ceux de la bibliothèque
+ *    sont cliquables.
+ * (Les crédits du morceau restent dans l'inspecteur, à droite : pas de
+ * doublon.)
+ * Rien n'est inventé : une source vide se tait. Les influences au sens
+ * propre ne sont dans aucune de ces sources (MusicBrainz n'en garde pas) ;
+ * elles viendront d'une source à part, citée.
+ */
+
+const autourEl = $("parcours-autour");
+let autourPour = "";
+let autourJeton = 0;
+
+const RELATIONS = {
+  "member of band": "membre", collaboration: "collaboration", "supporting musician": "musicien",
+  "vocal supporting musician": "chant", "instrumental supporting musician": "musicien",
+  teacher: "professeur / élève", founder: "fondateur", subgroup: "sous-groupe",
+  "is person": "même personne", "conductor position": "chef", producer: "production",
+  sibling: "famille", "parent": "famille", married: "famille", "involved with": "proche",
+};
+
+function section(titre, source) {
+  const s = document.createElement("section");
+  s.className = "parcours-autour__section";
+  const h = document.createElement("h3");
+  h.textContent = titre;
+  const src = document.createElement("span");
+  src.className = "parcours-autour__source";
+  src.textContent = source;
+  h.appendChild(src);
+  s.appendChild(h);
+  const rang = document.createElement("div");
+  rang.className = "parcours-autour__rangee";
+  s.appendChild(rang);
+  return [s, rang];
+}
+
+function vignetteDom(path, nom, cls) {
+  const fig = document.createElement("div");
+  fig.className = cls;
+  fig.dataset.initiales = nom.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  if (path) {
+    pochette(path).then((src) => {
+      if (src) {
+        fig.style.backgroundImage = `url("${src}")`;
+        delete fig.dataset.initiales;
+      }
+    });
+  }
+  return fig;
+}
+
+/// Une carte d'album voisin : ouvrir l'album, ou l'écouter juste après.
+function carteAlbumProche(a, ecart) {
+  const el = document.createElement("article");
+  el.className = "parcours-autour__album";
+  el.style.setProperty("--proche", String(ecart));
+  const fig = vignetteDom(a.path, a.artist || a.name, "parcours-autour__pochette");
+  const apres = document.createElement("button");
+  apres.type = "button";
+  apres.className = "parcours-artiste__bouton parcours-autour__ensuite";
+  apres.textContent = "＋";
+  apres.title = `Écouter « ${a.name} » après ce morceau`;
+  apres.setAttribute("aria-label", apres.title);
+  apres.addEventListener("click", (e) => {
+    e.stopPropagation();
+    ecouterEnsuite(a).catch((err) => remonter(err, "parcours : autour"));
+  });
+  fig.appendChild(apres);
+  el.appendChild(fig);
+  const t = document.createElement("div");
+  t.className = "parcours-autour__titre";
+  t.textContent = a.name;
+  const s = document.createElement("div");
+  s.className = "parcours-autour__sous";
+  s.textContent = [a.artist, a.annee].filter(Boolean).join(" · ");
+  el.append(t, s);
+  el.tabIndex = 0;
+  el.title = `Ouvrir « ${a.name} »`;
+  const ouvrir = () => ouvrirAlbumDePiste({ album: a.name, artist: a.artist }).catch((err) => remonter(err, "parcours : album"));
+  el.addEventListener("click", ouvrir);
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter") ouvrir(); });
+  return el;
+}
+
+async function ecouterEnsuite(a) {
+  const pistes = await invoke("tracks_of_album", { album: a.name, artist: a.artist ?? null });
+  if (!pistes.length) return;
+  const libre = await premierLibre();
+  const n = fileAttente.pistes.slice();
+  n.splice(Math.min(libre, n.length), 0, ...pistes);
+  await envoyerFile(n);
+  signaler(`« ${a.name} » passera juste après ce morceau (${pistes.length} morceaux)`);
+}
+
+function pastilleArtiste(nom, mbid, detail, local, titre = "pas dans ta bibliothèque") {
+  const b = document.createElement(local ? "button" : "span");
+  b.className = `parcours-autour__artiste${local ? "" : " parcours-autour__artiste--ailleurs"}`;
+  if (local) {
+    b.type = "button";
+    b.title = `Ouvrir les albums de ${nom}`;
+    b.addEventListener("click", () => ouvrirAlbumsArtiste(nom, mbid).catch((err) => remonter(err, "parcours : artiste")));
+  } else if (titre) b.title = titre;
+  b.textContent = nom;
+  if (detail) {
+    const d = document.createElement("small");
+    d.textContent = detail;
+    b.appendChild(d);
+  }
+  return b;
+}
+
+async function idAlbum(nom, artiste) {
+  const eq = (x, y) => (x || "").trim().toLowerCase() === (y || "").trim().toLowerCase();
+  try {
+    const hits = await invoke("search_albums", { query: nom, limit: 20 });
+    return (hits.find((h) => eq(h.name, nom) && eq(h.artist, artiste)) ?? hits.find((h) => eq(h.name, nom)))?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function autour(ms, ou) {
+  const m = ms[ou.rang];
+  const cle = `${m.t.album ?? ""}|${m.artiste}|${m.t.id}`;
+  if (cle === autourPour) return;
+  autourPour = cle;
+  construireAutour(m).catch((e) => remonter(e, "parcours : autour"));
+}
+
+async function construireAutour(m) {
+  const jeton = ++autourJeton;
+  const t = m.t;
+  autourEl.replaceChildren();
+
+  // L'en-tête : l'album qu'on écoute.
+  const tete = document.createElement("header");
+  tete.className = "parcours-autour__tete";
+  tete.appendChild(vignetteDom(t.path, m.artiste, "parcours-autour__une"));
+  const id = document.createElement("div");
+  const h = document.createElement("h2");
+  h.textContent = txt(t.album, "(album inconnu)");
+  const p = document.createElement("p");
+  const fam = nomFamille(m.p);
+  p.textContent = [m.artiste, m.annee, fam].filter(Boolean).join(" · ");
+  const q = document.createElement("p");
+  q.className = "parcours-autour__sous";
+  q.textContent = `en cours : ${txt(t.title, "(sans titre)")}`;
+  id.append(h, p, q);
+  tete.appendChild(id);
+  autourEl.appendChild(tete);
+  const corps = document.createElement("div");
+  corps.className = "parcours-autour__corps";
+  autourEl.appendChild(corps);
+  const encore = () => jeton === autourJeton;
+  const rien = [];
+
+  // Albums proches, avant et après.
+  const albumId = t.album ? await idAlbum(t.album, m.artiste) : null;
+  let anneauVue = null;
+  if (albumId != null) {
+    try {
+      anneauVue = await invoke("album_ring", { albumId: String(albumId), k: 14 });
+    } catch {
+      anneauVue = null;
+    }
+  }
+  if (!encore()) return;
+  const voisins = (anneauVue?.voisins ?? []).filter((v) => v.artist !== m.artiste || v.name !== t.album);
+  if (voisins.length) {
+    const dmax = Math.max(...voisins.map((v) => v.distance)) || 1;
+    for (const [titre, liste] of [
+      ["Sonne proche, sorti avant", voisins.filter((v) => v.avant)],
+      ["Sonne proche, sorti après", voisins.filter((v) => !v.avant)],
+    ]) {
+      if (!liste.length) continue;
+      const [s, rang] = section(titre, "empreinte sonore, calculée en local");
+      liste.sort((a, b) => a.distance - b.distance)
+        .forEach((v) => rang.appendChild(carteAlbumProche(v, 1 - v.distance / dmax)));
+      corps.appendChild(s);
+    }
+  } else rien.push("albums proches (empreinte pas encore calculée pour cet album)");
+
+  // Artistes proches.
+  let proches = [];
+  try {
+    proches = await invoke("artistes_proches", { artiste: m.artiste, k: 8 });
+  } catch {
+    proches = [];
+  }
+  if (!encore()) return;
+  if (proches.length) {
+    const [s, rang] = section("Artistes qui sonnent proche", "empreinte sonore, calculée en local");
+    proches.forEach(([nom]) => rang.appendChild(pastilleArtiste(nom, null, "", true)));
+    corps.appendChild(s);
+  }
+
+  // Liens MusicBrainz de l'artiste.
+  let liens = [];
+  if (t.artist_mbid) {
+    try {
+      liens = await invoke("artist_links", { mbid: t.artist_mbid, contact: contactMb() });
+    } catch {
+      liens = [];
+    }
+  }
+  if (!encore()) return;
+  if (liens.length) {
+    await chargerArtistesDecouvrir();
+    if (!encore()) return;
+    const [s, rang] = section(`Liens de ${m.artiste}`, "MusicBrainz");
+    liens.forEach(([dst, nom, relation]) => {
+      const local = artistesDecouvrables.find((a) => a.mbid === dst);
+      rang.appendChild(pastilleArtiste(local?.name ?? nom, dst, RELATIONS[relation] ?? relation, !!local));
+    });
+    corps.appendChild(s);
+  } else rien.push(t.artist_mbid ? "liens d'artiste (aucun connu de MusicBrainz)" : "liens d'artiste (artiste pas encore relié à MusicBrainz)");
+
+  if (rien.length) {
+    const n = document.createElement("p");
+    n.className = "parcours-autour__note";
+    n.textContent = `Pas encore de données pour : ${rien.join(" ; ")}.`;
+    autourEl.appendChild(n);
+  }
+}
+
 /* ---- Pochette : elle se peint pendant le morceau, puis se défait ----
  *
  * 22 déc. 2026 : « une véritable construction ou destruction de la pochette,
@@ -1384,12 +1626,15 @@ function vide(g, W, H, c, texte) {
 function dessinerParcours(t) {
   const c = couleurs();
   const ms = morceaux();
-  const enMur = parcours.affichage === "artistes" && ms.length > 0;
-  cv.hidden = enMur;
-  mur.hidden = !enMur;
-  if (enMur) {
+  // Artistes et Autour sont des pages (DOM), les autres des dessins.
+  const page = ms.length > 0 && ["artistes", "autour"].includes(parcours.affichage) ? parcours.affichage : null;
+  cv.hidden = !!page;
+  mur.hidden = page !== "artistes";
+  autourEl.hidden = page !== "autour";
+  if (page) {
     const ou = ouEnEst(ms);
-    artistes(ms, ou, c);
+    if (page === "artistes") artistes(ms, ou, c);
+    else autour(ms, ou);
     majLegende(ms, ou);
     return;
   }
@@ -1458,9 +1703,11 @@ new MutationObserver(lancer).observe(vueEl, { attributes: true, attributeFilter:
 
 /* ------------------------------------------------------------ gestes */
 
-function choisirAffichage(a) {
+/// `garder` : mémoriser le choix (un geste) ; pas quand c'est le lancement
+/// d'un album qui ouvre « Autour ».
+function choisirAffichage(a, garder = true) {
   parcours.affichage = a;
-  localStorage.setItem(CLE_AFFICHAGE, a);
+  if (garder) localStorage.setItem(CLE_AFFICHAGE, a);
   document.querySelectorAll("[data-parcours]").forEach((b) => {
     const actif = b.dataset.parcours === a;
     b.classList.toggle("segment--actif", actif);
@@ -1641,8 +1888,14 @@ cv.addEventListener("dblclick", () => {
 /// Ouvre le Parcours au centre d'Écouter. `depuis` : `true` pour garder la
 /// vue d'où l'on vient comme retour (ouverture automatique au lancement d'une
 /// playlist ou d'un album), `false` depuis le rail (vue de premier niveau).
-async function ouvrirParcours(depuis = false) {
+/// `affichage` : en imposer un (« autour » quand on lance un album).
+async function ouvrirParcours(depuis = false, affichage = null) {
   if (navigation.mode !== "ecoute") return;
+  if (affichage && AFFICHAGES.includes(affichage)) choisirAffichage(affichage, false);
+  else if (depuis) {
+    const m = localStorage.getItem(CLE_AFFICHAGE);
+    if (AFFICHAGES.includes(m) && m !== parcours.affichage) choisirAffichage(m, false);
+  }
   const retour = depuis && vue.quoi !== "parcours" && vue.quoi
     ? { quoi: vue.quoi, titre: vue.titre, lignes: vue.lignes, scroll: scrollActuel(), retour: vue.retour }
     : depuis && vue.quoi === "parcours" ? vue.retour : null;
