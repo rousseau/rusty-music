@@ -1712,6 +1712,8 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
 .segments--grille .segment:last-child:nth-child(3n + 2) { grid-column: span 2; }
 /* Parcourir (Écouter) : quatre vues, deux sur deux. */
 .segments--grille.segments--deux { grid-template-columns: repeat(2, 1fr); }
+/* « Parcours », cinquième vue de Parcourir : seul sur sa rangée. */
+.segments--grille.segments--deux .segments__seul { grid-column: span 2; }
 .segments--colonne .segment + .segment {
   border-left: none; border-top: 1px solid var(--line);
 }
@@ -3253,3 +3255,23 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   .album:hover .album__pochette { transform: none; }
 }
 
+
+/* ------------------------------------------------------------ Parcours
+   La playlist en cours, dessinée (`js/parcours.js`). Le canevas prend la
+   hauteur restante ; la barre et la légende suivent la gouttière du centre. */
+.parcours {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px;
+  padding: 6px var(--gouttiere) var(--gouttiere);
+}
+.parcours__barre { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.parcours__affichages { display: inline-flex; }
+#parcours-vue .parcours__affichages > .segment { flex: none; padding: 5px 14px; }
+.parcours__canevas {
+  flex: 1; min-height: 260px; width: 100%; display: block;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--rayon);
+}
+.parcours__legende {
+  margin: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline;
+  color: var(--mut); font-size: 13px;
+}
+.parcours__titre { color: var(--txt); font-weight: 600; }

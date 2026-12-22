@@ -3368,3 +3368,41 @@ test("E5 : un conseil du groove suit la fin d'un passage de boucle", async ({ pa
   // Le texte entier au survol, si la ligne le coupe.
   await expect(etat).toHaveAttribute("title", /devant le disque/);
 });
+
+test("Parcours : un album lu se dessine au centre dans ses quatre affichages ; un clic sur le ruban lit le morceau visé", async ({ page }) => {
+  // Vide d'abord : le Parcours le dit.
+  await page.click('[data-vuelib="parcours"]');
+  await expect(page.locator("#parcours-vue")).toBeVisible();
+  await expect(page.locator("#fil-titre")).toHaveText("Parcours");
+  await expect(page.locator("#grille")).toBeHidden();
+  await expect(page.locator("#parcours-legende")).toBeEmpty();
+
+  await page.click('[data-vuelib="albums"]');
+  await expect(page.locator("#parcours-vue")).toBeHidden();
+  await lireUnAlbum(page);
+  await page.click('[data-vuelib="parcours"]');
+  await expect(page.locator("#parcours-legende")).toContainText(PISTES[0].title);
+  for (const a of ["ruban", "constellation", "artistes", "pochette"]) {
+    await page.click(`[data-parcours="${a}"]`);
+    await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(150);
+  }
+  // Constellation : la molette zoome, glisser déplace, double-clic recadre.
+  await page.click('[data-parcours="constellation"]');
+  const cadre = await page.locator("#parcours-canevas").boundingBox();
+  await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
+  await page.mouse.wheel(0, -300);
+  await page.mouse.down();
+  await page.mouse.move(cadre.x + cadre.width / 2 + 60, cadre.y + cadre.height / 2 + 30);
+  await page.mouse.up();
+  await page.mouse.dblclick(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
+  await page.waitForTimeout(150);
+  // Ruban : un clic sur le deuxième morceau le lit.
+  await page.click('[data-parcours="ruban"]');
+  // Le ruban n'existe qu'une fois redessiné (à l'image suivante).
+  await page.waitForTimeout(150);
+  const boite = await page.locator("#parcours-canevas").boundingBox();
+  await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height - 90);
+  await expect.poll(async () => (await appels(page, "jump_to")).length).toBeGreaterThan(0);
+  expect(await erreursJs(page, erreurs)).toEqual([]);
+});

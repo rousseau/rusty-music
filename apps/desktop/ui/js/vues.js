@@ -15,6 +15,7 @@ import {
   basculerFile, demarrerLecture, dessinerFile,
 } from "./lecteur.js";
 import { tracerRouteSurCarte } from "./explorer/chemins.js";
+import { ouvrirParcours } from "./parcours.js";
 import {
   cleAlbum, estRetenu, lignesCourantes,
 } from "./ecouter-familles.js";
@@ -807,6 +808,9 @@ async function composerAlchimie({ bouton, chemin, demarrer, cible = ALCHIMIE_PIS
     // enregistrée (`origineDeLaFile`).
     fileAttente.origine = origine ? { texte: origine, premier: pistes[0].path, n: pistes.length } : null;
     if (graphe) tracerRouteSurCarte(pistes);
+    // Une playlist lancée a sa vue au centre (`js/parcours.js`) : en Écouter,
+    // le Parcours ; en Explorer, la carte ou le Lama, qui la tracent déjà.
+    ouvrirParcours(true).catch((e) => remonter(e, "parcours"));
     // Lecture tout de suite ; le sondage d'état qui démarre avec elle
     // voudra redessiner la file, `fileAttente.compositionActive` l'en empêche
     // jusqu'à la fin du défilement.

@@ -49,12 +49,16 @@
       <div class="bloc" id="bloc-vue-lib">
         <p class="rail__titre">Parcourir</p>
         <!-- Quatre vues : côte à côte, « Playlists » touchait les bords du
-             segment ; deux sur deux rangées (Règle 13 : le rail tient). -->
+             segment ; deux sur deux rangées (Règle 13 : le rail tient).
+             « Parcours » (19 déc.) : la playlist en cours, dessinée au centre
+             (`js/parcours.js`) ; seul sur sa rangée. -->
         <div class="segments segments--grille segments--deux">
           <button class="segment segment--actif" data-vuelib="accueil">Accueil</button>
           <button class="segment" data-vuelib="artistes">Artistes</button>
           <button class="segment" data-vuelib="albums">Albums</button>
           <button class="segment" data-vuelib="playlists">Playlists</button>
+          <button class="segment segments__seul" data-vuelib="parcours"
+                  title="La playlist en cours, dessinée : ruban, constellation, artistes, pochette">Parcours</button>
         </div>
       </div>
 
@@ -481,6 +485,21 @@
              un album à la une, puis des rangées de pochettes titrées par leur
              raison. Le fond de l'album à la une prend les couleurs de sa
              pochette (Règle 3, troisième exception). -->
+        <!-- Le Parcours d'Écouter (`js/parcours.js`) : la playlist en cours,
+             en quatre affichages. S'ouvre au lancement d'une playlist. -->
+        <section id="parcours-vue" class="parcours" hidden aria-label="Parcours de la playlist en cours">
+          <div class="parcours__barre">
+            <div class="segments parcours__affichages" role="group" aria-label="Affichage du parcours">
+              <button class="segment" type="button" data-parcours="ruban" aria-pressed="false">Ruban</button>
+              <button class="segment" type="button" data-parcours="constellation" aria-pressed="false">Constellation</button>
+              <button class="segment" type="button" data-parcours="artistes" aria-pressed="false">Artistes</button>
+              <button class="segment" type="button" data-parcours="pochette" aria-pressed="false">Pochette</button>
+            </div>
+          </div>
+          <canvas id="parcours-canevas" class="parcours__canevas" role="img"
+                  aria-label="La playlist en cours, dessinée"></canvas>
+          <p id="parcours-legende" class="parcours__legende" aria-live="polite"></p>
+        </section>
         <div id="accueil-vue" class="accueil" hidden>
           <section id="accueil-une" class="une" hidden>
             <!-- A3 : l'image large de l'artiste (TheAudioDB), sous un voile. -->
