@@ -250,6 +250,17 @@ hiérarchie typographique forte, pas d'empilement de contrôles visibles en
 permanence — dans tous les écrans, pas seulement Explorer où la règle a été
 écrite.
 
+**Le mouvement, borné le 22 décembre 2026** (`js/pouls.js`). Seul le morceau
+qui joue bouge, et seulement de trois façons : la pochette du transport
+respire sur ses temps, l'anneau de son halo dans le nuage ou sur le plan
+s'élargit et s'efface à chaque temps, le fond de la vue « En cours » dérive
+au rythme de son tempo sans battre les temps. Rien d'autre — ni tuile, ni
+famille, ni point du nuage autre que le sien, ni spectre qui saute. Tout se
+lit dans ce qui est déjà calculé (grille de battements, spectrogramme du
+transport), jamais dans le son ; rien ne bat quand la pulsation n'est pas
+nette (netteté sous 1,5), et rien ne bouge avec `prefers-reduced-motion`.
+Ajouter un mouvement ailleurs demande une nouvelle décision.
+
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé
 mécaniquement de l'autre — dans les deux sens : le contrat porte sur la
@@ -655,8 +666,8 @@ rangée de niveaux sans spectrogramme (`majUsage`, `js/pratiquer.js`).
 | 1 | Inspecteur unique | ✅ | La vue montre ce que montre le transport (pochette, titre, artiste) et l'album, en grand ; rien du détail de l'inspecteur (crédits, critiques, famille, voisins), qui reste le seul à les porter. |
 | 2 | Estomper, jamais masquer | — | Pas de filtre. |
 | 3 | Palette unique | ✅ | Exception écrite et bornée (Règle 3) : couleurs d'album sur les fonds, l'anneau et la lueur, dans cette vue seulement ; aucune famille n'est affichée. |
-| 4 | Stabilité des positions | ✅ | Rien ne se réorganise : le disque tourne sur place, la lueur ne change que d'intensité. |
-| 5 | Sobriété stricte | ✅ | Deux contrôles propres (×, l'anneau de progression) ; le transport en dessous garde les siens. |
+| 4 | Stabilité des positions | ✅ | Rien ne se réorganise : le disque tourne sur place, la lueur ne change que d'intensité, les taches du fond dérivent derrière le texte sans rien déplacer. |
+| 5 | Sobriété stricte | ✅ | Deux contrôles propres (×, l'anneau de progression) ; le transport en dessous garde les siens. Le fond dérive au tempo sans battre les temps (mouvement borné, Règle 5, 22 déc.). |
 | 6 | Deux thèmes sérieux | ✅ | Bornes de recalage dessinées pour chaque thème, contraste vérifié sur leur pire cas ; captures dans les deux thèmes (`docs/images/en-cours-*.jpg`). |
 | 7 | Zoom/pan cohérents | — | Pas de zoom. |
 | 8 | Révélation par échelle | ✅ | La vue attend un geste (bouton « en cours », F, pochette du transport, ⌘K) ; elle n'est jamais affichée d'office. |

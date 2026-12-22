@@ -672,6 +672,8 @@ const fixtures = {
   },
   stem_spectre: (a) => ({ largeur: a.width, hauteur: a.height, pixels: new Array(a.width * a.height).fill(40) }),
   spectre_transport: { largeur: 4, hauteur: 2, pixels: [0, 50, 100, 150, 200, 250, 30, 60], pixels_ref: null, hd: false },
+  // Le pouls du morceau joué (`pouls.js`) : une pulsation franche à 120 BPM.
+  grille_lecture: { bpm: 120, phase_s: 0.25, nettete: 2.4 },
   pulsation: { temps: [0.5, 1.0, 1.5, 2.0], premiers_temps: [0.5], bpm: 120, metrique: 4 },
   tempo_cible: { bpm: 120, nettete: 3 },
   transcriptions_en_cache: [],

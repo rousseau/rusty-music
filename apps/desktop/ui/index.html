@@ -787,6 +787,9 @@
                au-dessus des tuiles, sous le canevas (les tracés restent nets). -->
           <div id="carte-vignette"></div>
           <canvas id="carte"></canvas>
+          <!-- Le pouls du morceau en écoute : un anneau qui part de son halo à
+               chaque temps (`js/pouls.js`). -->
+          <div id="carte-pouls" class="carte__pouls" hidden aria-hidden="true"></div>
           <div id="carte-info" class="carte__info" hidden></div>
           <!-- La balade en cours (`js/balade.js`) : où elle en est, de quoi l'arrêter. -->
           <div id="carte-balade" class="carte__balade" hidden>
@@ -1981,7 +1984,7 @@
        la suite de la file à côté. Au-dessus des panneaux, sous la file et la
        palette ; le transport reste en bas. `js/en-cours.js`. -->
   <div id="en-cours" class="en-cours" hidden role="dialog" aria-label="En cours">
-    <div id="en-cours-fond" class="en-cours__fond" aria-hidden="true"></div>
+    <canvas id="en-cours-fond" class="en-cours__fond" width="48" height="30" aria-hidden="true"></canvas>
     <button id="en-cours-fermer" class="file__fermer en-cours__fermer" aria-label="Fermer la vue « En cours »" title="Fermer (Échap ou F)">×</button>
     <div class="en-cours__scene">
       <div class="en-cours__platine">

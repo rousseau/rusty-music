@@ -34,6 +34,7 @@ import {
 } from "./balade.js";
 import { lecture, transport } from "./etat-lecture.js";
 import { ouvrirMenuPlaylist } from "./playlists.js";
+import { suivrePouls } from "./pouls.js";
 
 /* ---------------------------------------------------------- filtre du rail */
 
@@ -1029,6 +1030,7 @@ async function battement() {
   // la file se reconstruirait à 5 Hz sous le curseur de qui la parcourt.
   etatVerrou = e.verrou;
   lecture.positionMs = e.position_ms;
+  lecture.lueA = performance.now();
   majDureeFile();
   majMinuteur(e.minuteur);
   signalerPistesIgnorees(e.ignorees);
@@ -1151,6 +1153,8 @@ async function battement() {
   suivreAlbumEnLecture().catch((err) => remonter(err, "suivi de lecture (anneau/frise)"));
   // La balade : le promeneur avance avec la lecture (`balade.js`).
   majBalade();
+  // Le pouls : la grille du morceau, et le temps suivant recalé (`pouls.js`).
+  suivrePouls();
 
   // Plus rien ne bouge : inutile de continuer à interroger le moteur. Toute
   // action de transport relance le sondage.
