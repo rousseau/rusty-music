@@ -7,6 +7,8 @@ const { expect } = require("@playwright/test");
 /// Ouvre en Pratiquer le morceau lu depuis l'album `rang` de la grille.
 async function pratiquerAlbum(page, rang) {
   await page.click('button.mode[data-mode="ecoute"]');
+  // Un album lancé ouvre son Parcours : revenir d'abord à la grille.
+  if (await page.locator("#parcours-vue").isVisible()) await page.click('[data-vuelib="albums"]');
   await page.locator("#grille .album__lecture").nth(rang).click({ force: true });
   await page.click('button.mode[data-mode="pratiquer"]');
   await expect(page.locator("#editer-etabli")).toBeVisible();
