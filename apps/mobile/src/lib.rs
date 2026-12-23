@@ -202,6 +202,20 @@ pub(crate) fn retirer_valises_remplacees(dossier: &Path, ouverte: Option<&Path>)
     };
 }
 
+/// Exécute `f` sur un fil à part, pour les commandes qui peuvent attendre un
+/// ordinateur (Wi-Fi, téléchargement d'un morceau, calcul d'une playlist).
+/// Une commande `async` ordinaire bloquerait l'un des quelques fils du
+/// runtime : loin des ordinateurs, quelques attentes suffisaient à figer
+/// toutes les autres commandes, et l'écran restait noir.
+pub(crate) async fn a_part<T: Send + 'static>(
+    app: tauri::AppHandle,
+    f: impl FnOnce(&Etat) -> T + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<Etat>()))
+        .await
+        .map_err(echec)
+}
+
 /// Les valises du dossier : chaque sous-dossier qui porte un `valise.json`.
 #[tauri::command(async)]
 fn valises(etat: State<Etat>) -> Result<Vec<ValiseResume>, String> {
@@ -253,7 +267,7 @@ fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
         }
     }
     let racine = etat.dossier.join(nom);
-    let lib = Library::open(&racine.join("base.sqlite")).map_err(echec)?;
+    let lib = Library::open_valise(&racine.join("base.sqlite")).map_err(echec)?;
 
     let albums = {
         let mut stmt = lib
@@ -353,23 +367,36 @@ fn reprendre(etat: State<Etat>) -> Result<Option<Reprise>, String> {
 /// passage déposé au câble : au lancement, l'écran n'attend pas le Mac (loin
 /// de lui, chaque adresse essayée coûte jusqu'à quelques secondes) ; celui du
 /// Wi-Fi est demandé ensuite, une fois la dernière session affichée.
-#[tauri::command(async)]
-fn recevoir_passage(
-    etat: State<Etat>,
+#[tauri::command]
+async fn recevoir_passage(
+    app: tauri::AppHandle,
     wifi: Option<bool>,
 ) -> Result<Option<passage::Recu>, String> {
-    let recu = passage::recevoir(&etat, wifi.unwrap_or(true))?;
+    a_part(app, move |etat| recevoir_passage_bloquant(etat, wifi))
+        .await
+        .and_then(|r| r)
+}
+
+fn recevoir_passage_bloquant(
+    etat: &Etat,
+    wifi: Option<bool>,
+) -> Result<Option<passage::Recu>, String> {
+    let recu = passage::recevoir(etat, wifi.unwrap_or(true))?;
     if recu.is_some() {
-        en_cours::afficher(lecture_courante(&etat).as_ref());
+        en_cours::afficher(lecture_courante(etat).as_ref());
     }
     Ok(recu)
 }
 
 /// Le nom du Mac appairé s'il répond sur le Wi-Fi (`wifi.rs`) : le bouton
 /// « Sur le Mac » ne se montre qu'alors.
-#[tauri::command(async)]
-fn mac_wifi(etat: State<Etat>) -> Option<String> {
-    wifi::joindre(&etat).map(|(_, bonjour)| bonjour.mac)
+#[tauri::command]
+async fn mac_wifi(app: tauri::AppHandle) -> Option<String> {
+    a_part(app, mac_wifi_bloquant).await.ok().flatten()
+}
+
+fn mac_wifi_bloquant(etat: &Etat) -> Option<String> {
+    wifi::joindre(etat).map(|(_, bonjour)| bonjour.mac)
 }
 
 /// Prend la valise que le Mac tient prête, s'il y en a une (`synchro.rs`) :
@@ -403,9 +430,13 @@ fn bibliotheque_etat(etat: State<Etat>) -> distant::EtatDistant {
 }
 
 /// Rend la lecture au Mac par le Wi-Fi.
-#[tauri::command(async)]
-fn rendre_au_mac(etat: State<Etat>) -> Result<wifi::Rendu, String> {
-    wifi::rendre(&etat)
+#[tauri::command]
+async fn rendre_au_mac(app: tauri::AppHandle) -> Result<wifi::Rendu, String> {
+    a_part(app, rendre_au_mac_bloquant).await.and_then(|r| r)
+}
+
+fn rendre_au_mac_bloquant(etat: &Etat) -> Result<wifi::Rendu, String> {
+    wifi::rendre(etat)
 }
 
 /// Les pistes d'un album de la valise, dans l'ordre du disque (les fichiers
@@ -522,14 +553,20 @@ fn chemins_album(etat: &Etat, album_id: &str) -> Result<Vec<PathBuf>, String> {
 
 /// Joue l'album `album_id` à partir de la piste de rang `rang`. Hors du fil
 /// principal : dans le catalogue, la piste est d'abord téléchargée.
-#[tauri::command(async)]
-fn jouer(etat: State<Etat>, album_id: String, rang: usize) -> Result<(), String> {
-    let file = chemins_album(&etat, &album_id)?;
+#[tauri::command]
+async fn jouer(app: tauri::AppHandle, album_id: String, rang: usize) -> Result<(), String> {
+    a_part(app, move |etat| jouer_bloquant(etat, album_id, rang))
+        .await
+        .and_then(|r| r)
+}
+
+fn jouer_bloquant(etat: &Etat, album_id: String, rang: usize) -> Result<(), String> {
+    let file = chemins_album(etat, &album_id)?;
     let rang = rang.min(file.len() - 1);
-    if distant::ouvert(&etat) {
-        distant::assurer(&etat, &file[rang])?;
+    if distant::ouvert(etat) {
+        distant::assurer(etat, &file[rang])?;
     }
-    let mut garde = lecteur(&etat)?;
+    let mut garde = lecteur(etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
     player.play_depuis(&file, rang).map_err(echec)
 }
@@ -578,19 +615,23 @@ fn suivante(etat: State<Etat>) -> Result<(), String> {
     transport(&etat, Geste::Suivante)
 }
 
-#[tauri::command(async)]
-fn precedente(etat: State<Etat>) -> Result<(), String> {
+#[tauri::command]
+async fn precedente(app: tauri::AppHandle) -> Result<(), String> {
+    a_part(app, precedente_bloquant).await.and_then(|r| r)
+}
+
+fn precedente_bloquant(etat: &Etat) -> Result<(), String> {
     // Dans le catalogue, la piste d'avant a pu quitter le cache.
-    if distant::ouvert(&etat) {
+    if distant::ouvert(etat) {
         let avant = verrou(&etat.player).as_ref().and_then(|p| {
             let i = p.rang_courant()?;
             p.queue().get(i.checked_sub(1)?).cloned()
         });
         if let Some(origine) = avant {
-            distant::assurer(&etat, &origine)?;
+            distant::assurer(etat, &origine)?;
         }
     }
-    transport(&etat, Geste::Precedente)
+    transport(etat, Geste::Precedente)
 }
 
 #[tauri::command(async)]
@@ -599,16 +640,22 @@ fn aller_a(etat: State<Etat>, position_ms: u64) -> Result<(), String> {
 }
 
 /// Met l'album à la suite de la file — ou le lance si rien ne joue.
-#[tauri::command(async)]
-fn ajouter_album(etat: State<Etat>, album_id: String) -> Result<(), String> {
-    let album = chemins_album(&etat, &album_id)?;
+#[tauri::command]
+async fn ajouter_album(app: tauri::AppHandle, album_id: String) -> Result<(), String> {
+    a_part(app, move |etat| ajouter_album_bloquant(etat, album_id))
+        .await
+        .and_then(|r| r)
+}
+
+fn ajouter_album_bloquant(etat: &Etat, album_id: String) -> Result<(), String> {
+    let album = chemins_album(etat, &album_id)?;
     let rien = verrou(&etat.player)
         .as_ref()
         .is_none_or(|p| p.is_finished() || p.rang_courant().is_none());
-    if rien && distant::ouvert(&etat) {
-        distant::assurer(&etat, &album[0])?;
+    if rien && distant::ouvert(etat) {
+        distant::assurer(etat, &album[0])?;
     }
-    let mut garde = lecteur(&etat)?;
+    let mut garde = lecteur(etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
     if player.is_finished() || player.rang_courant().is_none() {
         return player.play(&album).map_err(echec);
@@ -679,14 +726,20 @@ fn file_lecture(etat: State<Etat>) -> Result<FileVue, String> {
 }
 
 /// Saute à la piste de rang `rang` de la file.
-#[tauri::command(async)]
-fn sauter_a(etat: State<Etat>, rang: usize) -> Result<(), String> {
-    if distant::ouvert(&etat) {
+#[tauri::command]
+async fn sauter_a(app: tauri::AppHandle, rang: usize) -> Result<(), String> {
+    a_part(app, move |etat| sauter_a_bloquant(etat, rang))
+        .await
+        .and_then(|r| r)
+}
+
+fn sauter_a_bloquant(etat: &Etat, rang: usize) -> Result<(), String> {
+    if distant::ouvert(etat) {
         let cible = verrou(&etat.player)
             .as_ref()
             .and_then(|p| p.queue().get(rang).cloned());
         if let Some(origine) = cible {
-            distant::assurer(&etat, &origine)?;
+            distant::assurer(etat, &origine)?;
         }
     }
     let mut garde = verrou(&etat.player);

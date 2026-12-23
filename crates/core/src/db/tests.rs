@@ -3405,3 +3405,25 @@ fn un_double_album_se_lit_disque_par_disque() {
         .collect();
     assert_eq!(titres, ["1-1", "1-2", "2-1", "2-2"]);
 }
+
+/// Une valise exportée par un bureau plus récent (migration que l'app de
+/// l'iPhone ne connaît pas encore) s'ouvre quand même, sans migration.
+#[test]
+fn une_base_en_avance_s_ouvre_comme_valise() {
+    let dossier = std::env::temp_dir().join(format!("rusty-base-avance-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dossier);
+    let base = dossier.join("base.sqlite");
+    Library::open(&base).unwrap();
+    rusqlite::Connection::open(&base)
+        .unwrap()
+        .pragma_update(None, "user_version", 9999)
+        .unwrap();
+    assert!(Library::open(&base).is_err());
+    let lib = Library::open_valise(&base).unwrap();
+    let version: i64 = lib
+        .conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 9999);
+    std::fs::remove_dir_all(&dossier).unwrap();
+}

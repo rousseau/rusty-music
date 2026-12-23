@@ -19,7 +19,7 @@ use rusty_music_valise::selections::{DemandeEsprit, Depart, Playlist, Selections
 use serde::Serialize;
 use tauri::State;
 
-use crate::{distant, echec, gain_pour, lecteur, verrou, wifi, Etat};
+use crate::{a_part, distant, echec, gain_pour, lecteur, verrou, wifi, Etat};
 
 /// Pochettes de la mosaïque d'une playlist.
 const MOSAIQUE: usize = 4;
@@ -184,15 +184,25 @@ pub(crate) fn pistes_playlist(etat: State<Etat>, id: i64) -> Result<Vec<PistePla
 
 /// Joue la playlist `id` à partir de sa piste de rang `rang` : comme un
 /// album, la piste est d'abord téléchargée, les suivantes en avance.
-#[tauri::command(async)]
-pub(crate) fn jouer_playlist(etat: State<Etat>, id: i64, rang: usize) -> Result<(), String> {
-    let file: Vec<PathBuf> = playlist(&etat, id)?.into_iter().map(|t| t.chemin).collect();
+#[tauri::command]
+pub(crate) async fn jouer_playlist(
+    app: tauri::AppHandle,
+    id: i64,
+    rang: usize,
+) -> Result<(), String> {
+    a_part(app, move |etat| jouer_playlist_bloquant(etat, id, rang))
+        .await
+        .and_then(|r| r)
+}
+
+fn jouer_playlist_bloquant(etat: &Etat, id: i64, rang: usize) -> Result<(), String> {
+    let file: Vec<PathBuf> = playlist(etat, id)?.into_iter().map(|t| t.chemin).collect();
     if file.is_empty() {
         return Err("playlist vide".into());
     }
     let rang = rang.min(file.len() - 1);
-    distant::assurer(&etat, &file[rang])?;
-    let mut garde = lecteur(&etat)?;
+    distant::assurer(etat, &file[rang])?;
+    let mut garde = lecteur(etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
     player.play_depuis(&file, rang).map_err(echec)
 }
@@ -225,9 +235,21 @@ fn un_morceau_de(etat: &Etat, album_id: &str) -> Result<String, String> {
 /// de » l'album `album_id` ou de son artiste, ou, sans album, du morceau en
 /// cours ; la joue. Dans l'esprit du morceau en cours, celui-ci continue sans
 /// coupure et la playlist le suit, comme le ✦ du bureau.
-#[tauri::command(async)]
-pub(crate) fn jouer_esprit(
-    etat: State<Etat>,
+#[tauri::command]
+pub(crate) async fn jouer_esprit(
+    app: tauri::AppHandle,
+    depart: Depart,
+    album_id: Option<String>,
+) -> Result<EspritVue, String> {
+    a_part(app, move |etat| {
+        jouer_esprit_bloquant(etat, depart, album_id)
+    })
+    .await
+    .and_then(|r| r)
+}
+
+fn jouer_esprit_bloquant(
+    etat: &Etat,
     depart: Depart,
     album_id: Option<String>,
 ) -> Result<EspritVue, String> {
@@ -236,13 +258,13 @@ pub(crate) fn jouer_esprit(
         .and_then(|v| v.source.clone())
         .ok_or("seul le catalogue d'un ordinateur sait faire ces playlists")?;
     let chemin = match &album_id {
-        Some(a) => un_morceau_de(&etat, a)?,
+        Some(a) => un_morceau_de(etat, a)?,
         None => verrou(&etat.player)
             .as_ref()
             .and_then(|p| p.current().map(|c| c.to_string_lossy().into_owned()))
             .ok_or("rien n'est en lecture")?,
     };
-    let (client, _) = wifi::joindre_avec(&etat, &source.appairage)
+    let (client, _) = wifi::joindre_avec(etat, &source.appairage)
         .ok_or("l'ordinateur ne répond pas sur ce réseau")?;
     let graine = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -279,15 +301,15 @@ pub(crate) fn jouer_esprit(
         .as_ref()
         .and_then(|p| p.current().map(PathBuf::from));
     if courant.as_ref() == file.first() {
-        let fichier = distant::assurer(&etat, &file[0])?;
+        let fichier = distant::assurer(etat, &file[0])?;
         let source =
-            rusty_music_player::ouvrir(&fichier, gain_pour(&etat, &file[0])).map_err(echec)?;
-        let mut garde = lecteur(&etat)?;
+            rusty_music_player::ouvrir(&fichier, gain_pour(etat, &file[0])).map_err(echec)?;
+        let mut garde = lecteur(etat)?;
         let player = garde.as_mut().expect("ouvert par `lecteur`");
         player.rebrancher_file(&file, source).map_err(echec)?;
     } else {
-        distant::assurer(&etat, &file[0])?;
-        let mut garde = lecteur(&etat)?;
+        distant::assurer(etat, &file[0])?;
+        let mut garde = lecteur(etat)?;
         let player = garde.as_mut().expect("ouvert par `lecteur`");
         player.play_depuis(&file, 0).map_err(echec)?;
     }

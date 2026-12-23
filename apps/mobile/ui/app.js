@@ -153,18 +153,41 @@ async function afficherValises() {
   etat.ecran = 'valises';
   montrerIndex(null);
   retour(null);
-  const liste = await invoke('valises');
+  const liste = await invoke('valises').catch(() => []);
   etat.bibs = await invoke('bibliotheque').catch(() => []);
   etat.nbValises = liste.length + etat.bibs.length;
   const locale = valiseLocale(liste);
   const bib = etat.bibs.find((b) => b.nom === etat.ouverte) || etat.bibs[0];
-  if (locale && !(etat.distante && bib)) { await ouvrirValise(locale); return; }
-  if (bib) { await ouvrirValise(bib.nom); return; }
+  // La valise choisie, puis les autres de l'iPhone de la plus récente à la
+  // plus ancienne, puis les catalogues des ordinateurs : une valise arrivée à
+  // moitié (envoi interrompu, iPhone plein) ne doit pas laisser l'écran vide.
+  const essais = [];
+  if (etat.distante && bib) essais.push(bib.nom);
+  if (locale) essais.push(locale);
+  essais.push(...liste.map((v) => v.nom).sort().reverse());
+  if (bib) essais.push(bib.nom);
+  essais.push(...etat.bibs.map((b) => b.nom));
+  const illisibles = [];
+  for (const nom of new Set(essais)) {
+    try {
+      await ouvrirValise(nom);
+      if (illisibles.length) dire(`Illisible, laissée de côté : ${illisibles.join(', ')}.`, true);
+      return;
+    } catch (e) {
+      console.warn(`valise ${nom} illisible`, e);
+      illisibles.push(estCatalogue(nom) ? 'la bibliothèque d’un ordinateur' : `« ${nom} »`);
+    }
+  }
   const contenu = $('contenu');
   contenu.replaceChildren();
   const p = el('p', 'vide');
-  p.append('Rien sur l’iPhone pour l’instant. Sur le Mac, mode Valise : appairer l’iPhone, ',
-    'puis sa bibliothèque arrive ici d’elle-même ; ou préparer une valise.');
+  if (illisibles.length) {
+    p.append(`Aucune valise lisible sur l’iPhone (${illisibles.join(', ')}). `,
+      'Un envoi interrompu, ou un iPhone plein, peut en être la cause : renvoyer la valise depuis le Mac.');
+  } else {
+    p.append('Rien sur l’iPhone pour l’instant. Sur le Mac, mode Valise : appairer l’iPhone, ',
+      'puis sa bibliothèque arrive ici d’elle-même ; ou préparer une valise.');
+  }
   contenu.append(p);
 }
 
@@ -900,7 +923,7 @@ curseur.addEventListener('change', () => {
 /** Les valises, et le catalogue du Mac s'il y en a un. */
 async function compterValises() {
   etat.bibs = await invoke('bibliotheque').catch(() => []);
-  return (await invoke('valises')).length + etat.bibs.length;
+  return (await invoke('valises').catch(() => [])).length + etat.bibs.length;
 }
 
 /** Au lancement : un passage du Mac déposé au câble s'il y en a un, sinon la
@@ -909,26 +932,33 @@ async function compterValises() {
  *  valise, catalogue) qu'une fois l'écran affiché : loin de lui, chaque
  *  adresse essayée coûte jusqu'à quelques secondes. */
 async function demarrer() {
-  const p = await invoke('recevoir_passage', { wifi: false }).catch(() => null);
-  if (p) annoncerPassage(p);
-  if (p && p.nom) {
-    etat.nbValises = await compterValises();
-    etat.albums = p.albums;
-    etat.locale = p.nom;
-    afficherAlbums();
-    rafraichir();
-  } else {
-    const r = await invoke('reprendre').catch(() => null);
-    if (!r) {
-      await afficherValises();
-    } else {
+  try {
+    const p = await invoke('recevoir_passage', { wifi: false }).catch(() => null);
+    if (p) annoncerPassage(p);
+    if (p && p.nom) {
       etat.nbValises = await compterValises();
-      etat.albums = r.albums;
-      etat.distante = false;
-      etat.locale = r.nom;
+      etat.albums = p.albums;
+      etat.locale = p.nom;
       afficherAlbums();
       rafraichir();
+    } else {
+      const r = await invoke('reprendre').catch(() => null);
+      if (!r) {
+        await afficherValises();
+      } else {
+        etat.nbValises = await compterValises();
+        etat.albums = r.albums;
+        etat.distante = false;
+        etat.locale = r.nom;
+        afficherAlbums();
+        rafraichir();
+      }
     }
+  } catch (e) {
+    // Jamais d'écran vide : on dit ce qui a échoué.
+    console.error('démarrage', e);
+    const p = el('p', 'vide', `L’ouverture a échoué : ${e}`);
+    $('contenu').replaceChildren(p);
   }
   // Le passage en attente sur le Wi-Fi, puis « Sur le Mac », la valise et le
   // catalogue : tout se fait derrière l'écran déjà affiché.

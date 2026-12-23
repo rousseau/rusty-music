@@ -150,6 +150,14 @@ impl Library {
         Ok(Self { conn })
     }
 
+    /// Ouvre la base d'une valise (compagnon iOS) : comme [`Self::open`],
+    /// mais une base exportée par une version plus récente du bureau s'ouvre
+    /// sans migration au lieu d'échouer.
+    pub fn open_valise(db_path: &Path) -> Result<Self> {
+        let conn = schema::preparer_avec(Connection::open(db_path)?, true)?;
+        Ok(Self { conn })
+    }
+
     /// Base en mémoire — pratique pour les tests.
     pub fn open_in_memory() -> Result<Self> {
         let conn = preparer(Connection::open_in_memory()?)?;

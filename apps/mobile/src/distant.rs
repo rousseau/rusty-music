@@ -199,7 +199,7 @@ pub(crate) fn remplacer_si_neuve(dossier: &Path, source: &Source) -> Result<(), 
     }
     let ancienne = dossier.join(&source.nom);
     if let Ok(journal) = valise::lire_journal(&ancienne) {
-        let lib = Library::open(&neuve.join("base.sqlite")).map_err(echec)?;
+        let lib = Library::open_valise(&neuve.join("base.sqlite")).map_err(echec)?;
         lib.importer_journal(&journal).map_err(echec)?;
         valise::ecrire_journal(&lib, &neuve).map_err(echec)?;
     }
