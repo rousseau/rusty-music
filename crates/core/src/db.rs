@@ -16,6 +16,7 @@ mod balades;
 mod bibliotheque;
 mod carte;
 mod decouvrir;
+mod deplacements;
 mod editions;
 mod enrichissement;
 mod latence;
@@ -32,6 +33,7 @@ pub use self::balades::*;
 pub use self::bibliotheque::*;
 pub use self::carte::*;
 pub use self::decouvrir::*;
+pub use self::deplacements::*;
 pub use self::editions::*;
 pub use self::enrichissement::*;
 pub use self::latence::*;
@@ -145,6 +147,14 @@ impl Library {
             std::fs::create_dir_all(dir)?;
         }
         let conn = preparer(Connection::open(db_path)?)?;
+        Ok(Self { conn })
+    }
+
+    /// Ouvre la base d'une valise (compagnon iOS) : comme [`Self::open`],
+    /// mais une base exportée par une version plus récente du bureau s'ouvre
+    /// sans migration au lieu d'échouer.
+    pub fn open_valise(db_path: &Path) -> Result<Self> {
+        let conn = schema::preparer_avec(Connection::open(db_path)?, true)?;
         Ok(Self { conn })
     }
 

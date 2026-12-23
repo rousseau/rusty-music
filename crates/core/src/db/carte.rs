@@ -71,11 +71,14 @@ impl Library {
     /// détail de l'arbitrage est dans [`genres_du_morceau`], le nommage par
     /// source dans [`nommer_les_familles`] (appelée trois fois, une par
     /// source, sans y toucher) ; la combinaison est dans [`arbitrer_vote`].
+    ///
+    /// Un morceau analysé mais pas encore projeté n'a pas de famille : il
+    /// n'entre pas dans le vote.
     pub fn familles_votees(&self, model: &str) -> Result<Vec<VoteFamille>> {
         let mut stmt = self.conn.prepare(
             "SELECT f.cluster, t.mb_artist_id, t.album, t.genre, f.texte_label
                FROM features f JOIN tracks t ON t.id = f.track_id
-              WHERE f.model = ?1",
+              WHERE f.model = ?1 AND f.cluster IS NOT NULL",
         )?;
         let pistes: Vec<PisteVote> = stmt
             .query_map(params![model], |r| {
@@ -614,7 +617,7 @@ impl Library {
             "SELECT f.cluster, f.track_id, t.mb_artist_id, t.album, t.genre,
                     COALESCE(t.title, t.path), COALESCE(t.artist, '?')
                FROM features f JOIN tracks t ON t.id = f.track_id
-              WHERE f.model = ?1",
+              WHERE f.model = ?1 AND f.cluster IS NOT NULL",
         )?;
         struct Ligne {
             cluster: i64,

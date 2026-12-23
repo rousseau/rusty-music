@@ -199,7 +199,7 @@ pub(crate) fn remplacer_si_neuve(dossier: &Path, source: &Source) -> Result<(), 
     }
     let ancienne = dossier.join(&source.nom);
     if let Ok(journal) = valise::lire_journal(&ancienne) {
-        let lib = Library::open(&neuve.join("base.sqlite")).map_err(echec)?;
+        let lib = Library::open_valise(&neuve.join("base.sqlite")).map_err(echec)?;
         lib.importer_journal(&journal).map_err(echec)?;
         valise::ecrire_journal(&lib, &neuve).map_err(echec)?;
     }
@@ -490,15 +490,12 @@ fn a_garder(etat: &Etat) -> HashSet<PathBuf> {
         .collect()
 }
 
-/// La piste en cours et les `n - 1` suivantes de la file, en chemins
-/// d'origine.
+/// La piste en cours et les `n - 1` suivantes, en chemins d'origine.
 fn a_venir(etat: &Etat, n: usize) -> Vec<PathBuf> {
-    let garde = verrou(&etat.player);
-    let Some(p) = garde.as_ref() else {
-        return Vec::new();
-    };
-    let depart = p.rang_courant().unwrap_or_else(|| p.verrou());
-    p.queue().iter().skip(depart).take(n).cloned().collect()
+    verrou(&etat.player)
+        .as_ref()
+        .map(|p| p.a_venir(n))
+        .unwrap_or_default()
 }
 
 /// Efface les fichiers lus il y a le plus longtemps jusqu'à passer sous

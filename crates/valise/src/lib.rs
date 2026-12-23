@@ -7,6 +7,7 @@
 //! lecteur ni l'analyse ; le compagnon iOS en dépend comme le bureau.
 
 pub mod appairage;
+mod inactivite;
 pub mod passage;
 pub mod selections;
 pub mod valise;

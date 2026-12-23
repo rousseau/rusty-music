@@ -318,12 +318,23 @@ impl ForwardListener for Ecouteur<'_> {
     }
 }
 
+/// Où s'écrivent les stems d'une séparation en cours, dans leur dossier.
+const DOSSIER_PROVISOIRE: &str = ".provisoire";
+
 /// Écrit un jeu de stems dans `dossier`, un WAV par piste.
 ///
 /// Les fichiers portent le nom du morceau suivi du stem, pour qu'un dossier
 /// contenant plusieurs séparations reste lisible.
+///
+/// **Tous ou aucun** : ils sont écrits à part, dans [`DOSSIER_PROVISOIRE`], et
+/// ne prennent leur nom qu'une fois complets. Une séparation interrompue
+/// (disque plein, app fermée) laissait sinon des stems tronqués, ou une partie
+/// seulement du jeu, que l'app tenait ensuite pour prêts.
 fn ecrire_pistes(entree: &Path, dossier: &Path, pistes: &[Piste]) -> Result<Vec<PathBuf>> {
-    std::fs::create_dir_all(dossier)?;
+    let provisoire = dossier.join(DOSSIER_PROVISOIRE);
+    // Les restes d'une séparation interrompue.
+    let _ = std::fs::remove_dir_all(&provisoire);
+    std::fs::create_dir_all(&provisoire)?;
     let base = entree
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -331,10 +342,16 @@ fn ecrire_pistes(entree: &Path, dossier: &Path, pistes: &[Piste]) -> Result<Vec<
 
     let mut ecrits = Vec::with_capacity(pistes.len());
     for p in pistes {
-        let sortie = dossier.join(format!("{base} — {}.wav", p.nom));
-        wav::ecrire(&sortie, &p.gauche, &p.droite, SR)?;
-        ecrits.push(sortie);
+        let nom = format!("{base} — {}.wav", p.nom);
+        wav::ecrire(&provisoire.join(&nom), &p.gauche, &p.droite, SR)?;
+        ecrits.push(dossier.join(nom));
     }
+    for sortie in &ecrits {
+        if let Some(nom) = sortie.file_name() {
+            std::fs::rename(provisoire.join(nom), sortie)?;
+        }
+    }
+    let _ = std::fs::remove_dir(&provisoire);
     Ok(ecrits)
 }
 
@@ -628,5 +645,36 @@ mod tests {
         assert_eq!(std::fs::metadata(&chemin).unwrap().len(), v.octets());
         assert_eq!(dernier, (v.octets(), Some(v.octets())));
         let _ = std::fs::remove_dir_all(&dossier);
+    }
+
+    /// Des stems complets ou pas de stems : ni reste, ni jeu entamé.
+    #[test]
+    fn les_stems_s_ecrivent_tous_ou_aucun() {
+        let d = std::env::temp_dir().join(format!("rusty-stems-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let piste = |nom| Piste {
+            nom,
+            gauche: vec![0.1; 64],
+            droite: vec![0.1; 64],
+        };
+        let noms = || {
+            let mut n: Vec<_> = std::fs::read_dir(&d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            n.sort();
+            n
+        };
+        let entree = Path::new("/m/Titre.flac");
+
+        // La seconde piste ne peut pas s'écrire : son nom désigne un dossier
+        // qui n'existe pas.
+        assert!(ecrire_pistes(entree, &d, &[piste("bass"), piste("absent/x")]).is_err());
+        assert_eq!(noms(), [DOSSIER_PROVISOIRE]);
+
+        let ecrits = ecrire_pistes(entree, &d, &[piste("bass"), piste("drums")]).unwrap();
+        assert_eq!(noms(), ["Titre — bass.wav", "Titre — drums.wav"]);
+        assert!(ecrits.iter().all(|f| f.is_file()));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
