@@ -124,12 +124,28 @@ pub(super) fn migrations() -> Migrations<'static> {
 /// `user_version` avant le verrou) : sans effet pour la n°1, rejouable ; une
 /// migration suivante qui ne l'est pas échouerait proprement, et la
 /// réouverture suivante passerait.
-pub(super) fn preparer(mut conn: Connection) -> Result<Connection> {
+pub(super) fn preparer(conn: Connection) -> Result<Connection> {
+    preparer_avec(conn, false)
+}
+
+/// [`preparer`], qui accepte en plus une base **en avance** sur ce code
+/// (`tolerer_avance`) : elle reste telle quelle, sans migration. Pour une
+/// valise exportée par un Mac plus à jour que l'app de l'iPhone qui la lit —
+/// les migrations ne font qu'ajouter, la lecture y retrouve ce qu'elle
+/// connaît.
+pub(super) fn preparer_avec(mut conn: Connection, tolerer_avance: bool) -> Result<Connection> {
     conn.execute_batch(include_str!("../../sql/connexion.sql"))?;
     conn.set_transaction_behavior(TransactionBehavior::Immediate);
     let issue = migrations().to_latest(&mut conn);
     conn.set_transaction_behavior(TransactionBehavior::Deferred);
-    issue?;
+    match issue {
+        Err(rusqlite_migration::Error::MigrationDefinition(
+            rusqlite_migration::MigrationDefinitionError::DatabaseTooFarAhead,
+        )) if tolerer_avance => {
+            tracing::warn!("base plus récente que ce code : ouverte sans migration");
+        }
+        autre => autre?,
+    }
     enregistrer_fonctions(&conn)?;
     Ok(conn)
 }
