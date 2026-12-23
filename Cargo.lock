@@ -8758,6 +8758,7 @@ name = "rusty-music-mobile"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "libc",
  "objc2",
  "objc2-avf-audio",
  "objc2-core-foundation",

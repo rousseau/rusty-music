@@ -129,15 +129,50 @@ pub(crate) fn valise_iphone(udid: Option<String>) -> EtatIphone {
     e
 }
 
+/// Reprend les écoutes notées par les valises du téléphone. Rend le nombre
+/// d'écoutes nouvelles et les valises qu'on peut retirer sans rien perdre :
+/// un journal illisible garde la sienne. Rejouable, sans doublon.
+fn reprendre_ecoutes(
+    lib: &Library,
+    udid: &str,
+    travail: &Path,
+) -> Result<(usize, Vec<String>), String> {
+    use rusty_music_valise::valise;
+    let contenu = iphone::contenu(udid)?;
+    let mut nouvelles = 0;
+    let mut retirables = contenu.restes;
+    for (i, v) in contenu.valises.iter().enumerate() {
+        if v.journal {
+            let local = travail.join(format!("journal-{i}.json"));
+            let _ = std::fs::remove_file(&local);
+            let chemin = format!("{}/{}", v.nom, valise::JOURNAL);
+            if iphone::copier_depuis(udid, &chemin, &local).is_err() {
+                continue;
+            }
+            let Ok(journal) = valise::lire_journal(&local) else {
+                continue;
+            };
+            nouvelles += lib.importer_journal(&journal).map_err(echec)?.nouvelles;
+        }
+        // Les dossiers cachés sont les catalogues des ordinateurs.
+        if !v.nom.starts_with('.') {
+            retirables.push(v.nom.clone());
+        }
+    }
+    Ok((nouvelles, retirables))
+}
+
 /// Envoie une nouvelle valise sur l'iPhone, selon les réglages gardés. Sans
 /// `udid`, par le Wi-Fi ([`valise_preparer_wifi`]) ; sinon par le câble :
 ///
 /// 1. reprend les écoutes des valises déjà sur le téléphone (`journal.json`) ;
 /// 2. prépare la valise dans les données de l'app ;
-/// 3. la dépose dans les Documents de l'app compagnon, sous `nom` ;
-/// 4. liste les anciennes valises dans `a-retirer.json` — l'app les supprime
+/// 3. vide les anciennes valises, envois interrompus compris : elles sont
+///    listées dans `a-retirer.json`, et l'app, relancée, les supprime
 ///    (devicectl ne sait pas le faire) — seulement celles dont les écoutes
 ///    sont reprises ;
+/// 4. vérifie la place, puis dépose la valise dans les Documents de l'app
+///    compagnon, sous `nom` ;
 /// 5. efface la copie locale.
 #[tauri::command(async)]
 #[cfg_attr(test, specta::specta)]
@@ -171,44 +206,22 @@ pub(crate) fn valise_envoyer(
                 e.avancement.faits = faits;
                 e.avancement.total = total;
             };
+            let travail = db
+                .parent()
+                .map_or_else(std::env::temp_dir, Path::to_path_buf)
+                .join("valise-envoi");
             let issue = (|| -> Result<String, String> {
                 use rusty_music_valise::valise;
                 let lib = Library::open(&db).map_err(echec)?;
-                let travail = db
-                    .parent()
-                    .map_or_else(std::env::temp_dir, Path::to_path_buf)
-                    .join("valise-envoi");
                 let _ = std::fs::remove_dir_all(&travail);
                 std::fs::create_dir_all(&travail).map_err(echec)?;
 
-                // 1. Les écoutes du téléphone, avant de remplacer quoi que ce soit.
-                let anciennes = iphone::valises(&udid)?;
-                let mut retirables = Vec::new();
-                let mut ecoutes = 0;
-                for (i, v) in anciennes.iter().enumerate() {
-                    etape("Reprise des écoutes du téléphone", i, anciennes.len());
-                    if v.journal {
-                        let local = travail.join(format!("journal-{i}.json"));
-                        // Un journal illisible garde sa valise : ses écoutes
-                        // seraient perdues avec elle.
-                        let Ok(()) = iphone::copier_depuis(
-                            &udid,
-                            &format!("{}/{}", v.nom, valise::JOURNAL),
-                            &local,
-                        ) else {
-                            continue;
-                        };
-                        let Ok(journal) = valise::lire_journal(&local) else {
-                            continue;
-                        };
-                        ecoutes += lib.importer_journal(&journal).map_err(echec)?.nouvelles;
-                    }
-                    if v.nom != nom {
-                        retirables.push(v.nom.clone());
-                    }
-                }
+                // 1. Les écoutes du téléphone : la sélection en tient compte.
+                etape("Reprise des écoutes du téléphone", 0, 0);
+                let mut ecoutes = reprendre_ecoutes(&lib, &udid, &travail)?.0;
 
-                // 2. La valise, dans les données de l'app.
+                // 2. La valise, dans les données de l'app : tant qu'elle n'est
+                // pas prête, l'iPhone garde les siennes.
                 let mut reglages = lib.reglages_valise().map_err(echec)?;
                 reglages.modele = rusty_music_analysis::passe::MODELE.to_string();
                 let sel = lib.selectionner_valise(&reglages).map_err(echec)?;
@@ -221,17 +234,41 @@ pub(crate) fn valise_envoyer(
                 })
                 .map_err(echec)?;
 
-                // 3. Le transfert : pas d'avancement, devicectl n'en donne pas.
-                etape("Envoi vers l'iPhone", 0, 0);
-                iphone::copier_vers(&udid, &dossier, &nom)?;
-
-                // 4. Les anciennes valises, à retirer par l'app.
+                // 3. Les anciennes valises s'en vont, envois interrompus
+                // compris ; les écoutes faites entre-temps d'abord.
+                etape("Retrait des anciennes valises", 0, 0);
+                let (nouvelles, retirables) = reprendre_ecoutes(&lib, &udid, &travail)?;
+                ecoutes += nouvelles;
                 if !retirables.is_empty() {
                     let liste = travail.join(iphone::A_RETIRER);
                     std::fs::write(&liste, serde_json::to_vec(&retirables).map_err(echec)?)
                         .map_err(echec)?;
                     iphone::copier_vers(&udid, &liste, iphone::A_RETIRER)?;
                 }
+                let place = iphone::relancer(&udid, &travail)?;
+                let restantes = iphone::contenu(&udid)?;
+                if let Some(v) = retirables.iter().find(|r| {
+                    restantes.restes.contains(r) || restantes.valises.iter().any(|v| &v.nom == *r)
+                }) {
+                    return Err(format!(
+                        "« {v} » est encore sur l'iPhone : fermer Rusty Valise, la rouvrir, \
+                         puis relancer l'envoi"
+                    ));
+                }
+
+                // 4. Le transfert, s'il tient : pas d'avancement, devicectl
+                // n'en donne pas.
+                match &place {
+                    Some(p) => iphone::verifier_place(p.libre, rapport.octets)?,
+                    None => tracing::warn!("place libre de l'iPhone inconnue"),
+                }
+                etape("Envoi vers l'iPhone", 0, 0);
+                iphone::copier_vers(&udid, &dossier, &nom).map_err(|e| {
+                    format!(
+                        "l'envoi s'est interrompu, l'iPhone n'a pas la nouvelle valise ; \
+                         relancer l'envoi ({e})"
+                    )
+                })?;
 
                 // 5. Ménage, et l'appairage Wi-Fi au passage (`wifi.rs`) ; une
                 // valise qui attendait le Wi-Fi n'a plus lieu d'être.
@@ -250,16 +287,15 @@ pub(crate) fn valise_envoyer(
                     msg += &format!(" ; {ecoutes} écoutes du téléphone reprises");
                 }
                 if !retirables.is_empty() {
-                    msg += &format!(
-                        " ; {} retirée(s) au prochain lancement de l'app",
-                        retirables.join(", ")
-                    );
+                    msg += &format!(" ; {} retirée(s)", retirables.join(", "));
                 }
                 if !rapport.manquants.is_empty() {
                     msg += &format!(" ; {} fichier(s) introuvable(s)", rapport.manquants.len());
                 }
                 Ok(msg)
             })();
+            // Quelle que soit l'issue : la copie locale pèse autant que la valise.
+            let _ = std::fs::remove_dir_all(&travail);
             issue.unwrap_or_else(|err| format!("échec : {err}"))
         },
     )

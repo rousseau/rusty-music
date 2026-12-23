@@ -377,14 +377,18 @@ albums ajoutés transitent, les retraits se font par le manifeste.
 déverrouillé, même réseau) :
 1. rapatrie le `journal.json` de chaque valise du téléphone et l'importe ;
 2. prépare la valise dans les données de l'app (`valise-envoi/`) ;
-3. la dépose dans `Documents/valise-AAAA-MM-JJ-HHMM` ;
-4. `devicectl` ne sait pas supprimer : les anciennes valises (celles dont le
-   journal est repris, ou qui n'en ont pas) sont listées dans
-   `Documents/a-retirer.json`, que l'app traite à la liste des valises
-   (`retirer_valises_remplacees`, la valise ouverte attend) ;
+3. vide les anciennes valises (depuis le 23 déc. 2026, avant l'envoi et non
+   après : l'iPhone n'avait pas la place des deux). `devicectl` ne sait pas
+   supprimer : celles dont le journal est repris, ou qui n'en ont pas, et les
+   envois interrompus (sans `valise.json`) sont listés dans
+   `Documents/a-retirer.json` ; le Mac relance l'app, qui les supprime à son
+   lancement (`retirer_valises_remplacees`) et écrit la place libre dans
+   `Documents/place.json`. L'iPhone doit être déverrouillé ;
+4. si la place suffit, dépose la valise dans
+   `Documents/valise-AAAA-MM-JJ-HHMM` ;
 5. efface la copie locale.
-Une écoute faite entre l'envoi et le prochain affichage de la liste sur le
-téléphone est perdue avec l'ancienne valise (rare, accepté). Tout recopier à
+Un envoi interrompu laisse l'iPhone sans valise jusqu'au suivant (accepté).
+Tout recopier à
 chaque envoi : la différence ne passe que par le Wi-Fi (ci-dessous).
 
 **Fait (3 nov. 2026) : B, par différence.** Tranché le même jour : le Mac

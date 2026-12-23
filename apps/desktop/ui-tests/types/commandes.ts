@@ -438,10 +438,12 @@ export const commands = {
 	 * 
 	 *  1. reprend les écoutes des valises déjà sur le téléphone (`journal.json`) ;
 	 *  2. prépare la valise dans les données de l'app ;
-	 *  3. la dépose dans les Documents de l'app compagnon, sous `nom` ;
-	 *  4. liste les anciennes valises dans `a-retirer.json` — l'app les supprime
+	 *  3. vide les anciennes valises, envois interrompus compris : elles sont
+	 *     listées dans `a-retirer.json`, et l'app, relancée, les supprime
 	 *     (devicectl ne sait pas le faire) — seulement celles dont les écoutes
 	 *     sont reprises ;
+	 *  4. vérifie la place, puis dépose la valise dans les Documents de l'app
+	 *     compagnon, sous `nom` ;
 	 *  5. efface la copie locale.
 	 */
 	valise_envoyer: (udid: string | null, nom: string) => __TAURI_INVOKE<null>("valise_envoyer", { udid, nom }),
