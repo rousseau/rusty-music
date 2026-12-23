@@ -25,6 +25,7 @@ pub mod horloge;
 pub mod instrument;
 pub mod latence;
 pub mod multipiste;
+mod reserve;
 pub mod retour;
 pub mod scratch;
 pub mod spectre;
@@ -447,6 +448,40 @@ pub struct Echec {
     pub raison: String,
 }
 
+/// Une piste confiée à la sortie.
+struct Charge {
+    /// Son rang dans la file.
+    rang: usize,
+    /// Durée **réellement décodée** (`Source::total_duration`). Celle de la
+    /// base peut différer — retard d'encodeur, MP3 sans en-tête — et le
+    /// minuteur d'arrêt doit viser la vraie fin du morceau. Voir
+    /// [`Player::duree_courante`].
+    duree: Option<Duration>,
+    /// De quoi la reprendre tant qu'elle n'a pas commencé.
+    reserve: reserve::Reserve,
+    /// Reprise : encore dans la file de `rodio`, mais vide.
+    reprise: bool,
+}
+
+/// `file` privée de chaque piste de `retirees`, **une copie pour une copie** :
+/// un morceau présent deux fois n'en perd qu'une.
+fn sans(file: &[PathBuf], retirees: &[PathBuf]) -> Vec<PathBuf> {
+    let mut reste: std::collections::HashMap<&Path, usize> = std::collections::HashMap::new();
+    for p in retirees {
+        *reste.entry(p).or_default() += 1;
+    }
+    file.iter()
+        .filter(|p| match reste.get_mut(p.as_path()) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
 /// Nombre d'échecs retenus avant que l'interface ne les relève : une file
 /// entière de fichiers disparus (disque débranché) ne doit pas grossir sans
 /// borne pendant que la fenêtre est masquée.
@@ -476,7 +511,8 @@ pub struct Player {
     aura: aura::Aura,
     /// Niveau de l'aura relatif au volume du son principal.
     facteur_aura: f32,
-    _output: MixerDeviceSink,
+    /// `None` au banc d'essai seulement (`tests::Banc`).
+    sortie: Option<MixerDeviceSink>,
     /// Levé par cpal quand le flux ouvert est mort (périphérique débranché,
     /// changé, machine réveillée) : plus personne ne tire sur la source, et
     /// tout appel de `rodio` qui attend une réponse du fil audio — `try_seek`
@@ -492,18 +528,13 @@ pub struct Player {
     /// `stop`). Un préchargement lancé avant la coupure et fini après porte
     /// l'ancienne génération — [`Self::charger_precharge_si`] le refuse.
     epoque: u64,
-    /// Rangs des pistes effectivement confiées à la sortie, dans l'ordre.
+    /// Pistes effectivement confiées à la sortie, dans l'ordre.
     ///
     /// On ne peut pas déduire la piste courante d'un simple calcul sur
     /// `prochain` : une piste illisible est sautée sans jamais entrer dans la
     /// sortie, et décalerait tout le repérage. Cette liste ne retient que ce
     /// qui y est réellement entré.
-    charges: Vec<usize>,
-    /// Durée **réellement décodée** de chaque entrée de `charges`, de pair avec
-    /// elle (`Source::total_duration`). Celle de la base peut différer — retard
-    /// d'encodeur, MP3 sans en-tête — et le minuteur d'arrêt doit viser la vraie
-    /// fin du morceau. Voir [`Self::duree_courante`].
-    durees: Vec<Option<Duration>>,
+    charges: Vec<Charge>,
     /// Traduit un chemin de la file en chemin réellement ouvert — l'identité
     /// par défaut, un aiguillage vers le cache HD (`crates/superres`) côté
     /// application. `queue` garde toujours les chemins d'origine : c'est eux
@@ -523,8 +554,9 @@ pub struct Player {
     /// Aléatoire demandé par le panneau « file d'attente ».
     alea: bool,
     /// Ordre de la file avant le dernier mélange — sert à le défaire quand
-    /// l'aléatoire est coupé. Vide tant qu'il n'a jamais été activé sur cette
-    /// file. Un réordonnancement manuel ([`Self::deplacer`]) pendant que
+    /// l'aléatoire est coupé. Vide tant qu'il n'a jamais été activé ; suit la
+    /// file quand elle change pendant qu'il est actif (nouvelle liste, ajout,
+    /// retrait — voir [`Self::suivre_melange`]). Un réordonnancement manuel ([`Self::deplacer`]) pendant que
     /// l'aléatoire est actif n'y est pas répercuté : le couper ensuite
     /// retombe sur l'ordre du dernier mélange, pas sur ce réordonnancement —
     /// accepté plutôt que de retenir un historique complet pour ce cas
@@ -638,17 +670,25 @@ impl Player {
         let inner = Arc::new(rodio::Player::connect_new(output.mixer()));
         let aura = aura::Aura::new();
         output.mixer().add(aura.source());
-        Ok(Self {
+        Ok(Self::assembler(inner, aura, Some(output), sortie_perdue))
+    }
+
+    fn assembler(
+        inner: Arc<rodio::Player>,
+        aura: aura::Aura,
+        sortie: Option<MixerDeviceSink>,
+        sortie_perdue: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
             inner,
             aura,
             facteur_aura: 0.0,
-            _output: output,
+            sortie,
             sortie_perdue,
             queue: Vec::new(),
             prochain: 0,
             epoque: 0,
             charges: Vec::new(),
-            durees: Vec::new(),
             resoudre: Box::new(|p| p.to_path_buf()),
             gain: Box::new(|_| 1.0),
             repetition: Repetition::default(),
@@ -657,12 +697,12 @@ impl Player {
             echecs: Vec::new(),
             platine: None,
             garde: garde::GardeMuette::default(),
-        })
+        }
     }
 
     /// Remplace la file par `tracks` et lance la lecture.
     pub fn play(&mut self, tracks: &[PathBuf]) -> Result<()> {
-        self.queue = tracks.to_vec();
+        self.installer_file(tracks);
         self.charger(0)
     }
 
@@ -670,8 +710,32 @@ impl Player {
     /// est la seule ouverte. Le compagnon iOS s'en sert pour la bibliothèque
     /// distante, où seule la piste choisie est déjà téléchargée.
     pub fn play_depuis(&mut self, tracks: &[PathBuf], depart: usize) -> Result<()> {
-        self.queue = tracks.to_vec();
+        self.installer_file(tracks);
         self.charger(depart.min(tracks.len().saturating_sub(1)))
+    }
+
+    /// Nouvelle liste : l'ordre à rendre quand on coupera l'aléatoire est le
+    /// sien, pas celui de la liste qu'elle remplace.
+    fn installer_file(&mut self, tracks: &[PathBuf]) {
+        self.queue = tracks.to_vec();
+        self.avant_melange = if self.alea {
+            tracks.to_vec()
+        } else {
+            Vec::new()
+        };
+    }
+
+    /// Répercute sur l'ordre d'avant le mélange les pistes retirées de la file
+    /// (elles ne doivent pas revenir) et celles qu'on y a ajoutées (elles ne
+    /// doivent pas disparaître) ; les ajouts vont à la fin.
+    fn suivre_melange(&mut self) {
+        if !self.alea {
+            return;
+        }
+        let retirees = sans(&self.avant_melange, &self.queue);
+        let ajoutees = sans(&self.queue, &self.avant_melange);
+        self.avant_melange = sans(&self.avant_melange, &retirees);
+        self.avant_melange.extend(ajoutees);
     }
 
     /// Remplace la file par `tracks`, sans couper la lecture en cours si le
@@ -681,10 +745,8 @@ impl Player {
     /// « Autre tirage ») : le départ choisi reste le même, seule la suite
     /// change. Redémarrer à zéro à chaque ajustement du curseur coupait la
     /// piste en cours d'écoute — désagréable, et hors de propos puisque le
-    /// départ n'a pas bougé. Ce qui est déjà confié à la sortie (`prochain`
-    /// premiers rangs) ne peut de toute façon pas être retiré de `rodio` sans
-    /// interrompre le son : on ne remplace donc que la suite pas encore
-    /// chargée. Si le premier morceau diffère — un vrai autre départ, ou rien
+    /// départ n'a pas bougé. On ne remplace que la suite pas encore confiée
+    /// à la sortie ([`Self::verrou`]). Si le premier morceau diffère — un vrai autre départ, ou rien
     /// en cours de lecture — on retombe sur [`Self::play`], qui redémarre.
     pub fn set_queue(&mut self, tracks: &[PathBuf]) -> Result<()> {
         let meme_depart = matches!(
@@ -694,12 +756,10 @@ impl Player {
         if !meme_depart || self.index().is_none() {
             return self.play(tracks);
         }
-        let deja_confies = self.prochain.min(tracks.len());
-        self.queue = self.queue[..deja_confies]
-            .iter()
-            .cloned()
-            .chain(tracks[deja_confies..].iter().cloned())
-            .collect();
+        let verrou = self.verrou();
+        self.queue.truncate(verrou);
+        self.queue.extend(tracks.iter().skip(verrou).cloned());
+        self.suivre_melange();
         Ok(())
     }
 
@@ -735,20 +795,18 @@ impl Player {
         // Position lue avant : le lecteur neuf repart à zéro. Sans cela, le
         // `try_seek` plus bas attendrait un flux mort.
         self.rouvrir_si_perdue();
-        let duree = rodio::Source::total_duration(&*source);
         self.epoque += 1;
         self.inner.clear();
-        self.inner.append(source);
+        self.charges.clear();
+        self.installer_file(tracks);
+        self.charger_precharge(0, source);
+        self.prochain = 1;
         let _ = self.deplacer_borne(pos);
         if en_pause {
             self.inner.pause();
         } else {
             self.inner.play();
         }
-        self.queue = tracks.to_vec();
-        self.charges = vec![0];
-        self.durees = vec![duree];
-        self.prochain = 1;
         Ok(())
     }
 
@@ -854,36 +912,57 @@ impl Player {
     /// fait aucune I/O, sûr à appeler verrou tenu. Le chemin rendu est déjà
     /// **résolu** (cache HD compris) : c'est celui à passer à [`ouvrir`].
     ///
-    /// Porte aussi la répétition : [`Repetition::Une`] renvoie sans cesse le
-    /// rang courant sans avancer `prochain` (la file de sortie se retrouve
+    /// Porte aussi la répétition ([`Self::prochaine`]) : [`Repetition::Une`]
+    /// renvoie sans cesse le rang courant (la file de sortie se retrouve
     /// avec plusieurs copies consécutives de la même piste — c'est ce qui
     /// enchaîne sans coupure, `rodio` ne poussant aucun évènement de fin de
-    /// piste) ; [`Repetition::Toutes`] boucle `prochain` à zéro en bout de
+    /// piste) ; [`Repetition::Toutes`] revient au rang zéro en bout de
     /// file plutôt que de s'arrêter.
     pub fn a_precharger(&mut self) -> Option<(usize, PathBuf)> {
-        if self.inner.len() >= PRECHARGE || self.queue.is_empty() {
+        if self.remaining() >= PRECHARGE {
             return None;
         }
-        let rang = if self.repetition == Repetition::Une {
-            self.index()
-                .unwrap_or(self.prochain.min(self.queue.len() - 1))
-        } else {
-            if self.prochain >= self.queue.len() {
-                if self.repetition == Repetition::Toutes {
-                    self.prochain = 0;
-                } else {
-                    return None;
-                }
-            }
-            let rang = self.prochain;
-            // On avance avant de tenter : une piste que `symphonia` ne sait
-            // pas décoder — les fichiers Opus de la bibliothèque —
-            // bloquerait sinon la file sur elle, réessayée à chaque passage.
-            self.prochain += 1;
-            rang
-        };
+        let rang = self.prochaine()?;
+        // On avance avant de tenter : une piste que `symphonia` ne sait pas
+        // décoder bloquerait sinon la file sur elle, réessayée à chaque
+        // passage.
+        self.prochain = rang + 1;
         let piste = (self.resoudre)(&self.queue[rang]);
         Some((rang, piste))
+    }
+
+    /// Rang de la piste que le prochain préchargement prendra, répétition
+    /// comprise ; `None` en bout de file.
+    pub fn prochaine(&self) -> Option<usize> {
+        let dernier = self.queue.len().checked_sub(1)?;
+        match self.repetition {
+            Repetition::Une => Some(self.index().unwrap_or(self.prochain.min(dernier))),
+            Repetition::Toutes if self.prochain > dernier => Some(0),
+            _ => (self.prochain <= dernier).then_some(self.prochain),
+        }
+    }
+
+    /// La piste en cours et les suivantes, dans l'ordre où elles joueront, `n`
+    /// au plus : « répéter tout » repart du début de la file, « répéter 1 » ne
+    /// quitte pas le morceau.
+    pub fn a_venir(&self, n: usize) -> Vec<PathBuf> {
+        let Some(depart) = self.index().or_else(|| self.prochaine()) else {
+            return Vec::new();
+        };
+        match self.repetition {
+            Repetition::Une => self
+                .queue
+                .iter()
+                .skip(depart)
+                .take(n.min(1))
+                .cloned()
+                .collect(),
+            Repetition::Toutes => {
+                let (avant, suite) = self.queue.split_at(depart.min(self.queue.len()));
+                suite.iter().chain(avant).take(n).cloned().collect()
+            }
+            Repetition::Aucune => self.queue.iter().skip(depart).take(n).cloned().collect(),
+        }
     }
 
     /// Répétition en cours.
@@ -891,8 +970,58 @@ impl Player {
         self.repetition
     }
 
+    /// Change la répétition, **dès la fin du morceau en cours** : la piste déjà
+    /// préchargée est reprise si le nouveau mode n'y mène pas.
     pub fn set_repetition(&mut self, r: Repetition) {
+        if r == self.repetition {
+            return;
+        }
         self.repetition = r;
+        let Some(courant) = self.index() else {
+            return;
+        };
+        let suivante = match r {
+            Repetition::Une => Some(courant),
+            Repetition::Toutes => Some((courant + 1) % self.queue.len().max(1)),
+            Repetition::Aucune => Some(courant + 1).filter(|s| *s < self.queue.len()),
+        };
+        let chargee = self.vivantes().nth(1).map(|c| c.rang);
+        if chargee.is_none() || chargee != suivante {
+            self.reprendre_la_suite(courant);
+        }
+    }
+
+    /// Reprend ce qui est préchargé derrière la piste en cours, `courant`, sans
+    /// toucher au son ; le sondage reprépare la suite. Un préchargement encore
+    /// en train de s'ouvrir est refusé par `epoque`.
+    fn reprendre_la_suite(&mut self, courant: usize) {
+        let premiere = self
+            .premiere_vivante()
+            .map_or(self.charges.len(), |i| i + 1);
+        for c in &mut self.charges[premiere..] {
+            if !c.reprise {
+                c.reprise = c.reserve.reprendre();
+            }
+        }
+        self.epoque += 1;
+        // Relu : la suivante a pu commencer entre-temps, elle est alors restée.
+        self.prochain = self.index().unwrap_or(courant) + 1;
+    }
+
+    /// Installe `file`, qui contient la piste en cours au rang `rang`, sans
+    /// toucher au son : la suite repart de là.
+    fn reordonner(&mut self, file: Vec<PathBuf>, courant: usize, rang: usize) {
+        self.reprendre_la_suite(courant);
+        if self.index().is_some_and(|i| i != courant) {
+            // La suivante vient de commencer : on ne sait plus la situer dans
+            // `file`. On garde l'ordre en place.
+            return;
+        }
+        self.queue = file;
+        for c in &mut self.charges {
+            c.rang = rang;
+        }
+        self.prochain = rang + 1;
     }
 
     /// Aléatoire en cours.
@@ -903,29 +1032,44 @@ impl Player {
     /// Bascule l'aléatoire. À l'activation, mélange ce qui n'est pas encore
     /// confié à la sortie et retient l'ordre d'avant pour le rendre à la
     /// désactivation — voir [`Self::avant_melange`].
+    ///
+    /// Avec « répéter tout », toute la file est à venir : le morceau en cours
+    /// passe en tête et tout le reste est mélangé ; à la désactivation, la file
+    /// d'origine revient entière et continue après lui.
     pub fn set_alea(&mut self, actif: bool) {
         if actif == self.alea {
             return;
         }
         self.alea = actif;
+        let en_boucle = self
+            .index()
+            .filter(|i| self.repetition == Repetition::Toutes && *i < self.queue.len());
         if actif {
             self.avant_melange = self.queue.clone();
-            let verrou = self.prochain.min(self.queue.len());
-            melanger(&mut self.queue[verrou..]);
+            if let Some(i) = en_boucle {
+                let mut file = self.queue.clone();
+                let courante = file.remove(i);
+                melanger(&mut file);
+                file.insert(0, courante);
+                self.reordonner(file, i, 0);
+            } else {
+                let verrou = self.verrou();
+                melanger(&mut self.queue[verrou..]);
+            }
+            return;
+        }
+        let avant = std::mem::take(&mut self.avant_melange);
+        let retour = en_boucle.and_then(|i| {
+            let rang = avant.iter().position(|p| *p == self.queue[i])?;
+            Some((i, rang))
+        });
+        if let Some((i, rang)) = retour {
+            self.reordonner(avant, i, rang);
         } else {
-            let verrou = self.prochain.min(self.queue.len());
             // Les pistes déjà confiées à la sortie ne sont pas rejouées : on
-            // les écarte de l'ordre d'avant avant de le rendre à la suite. Un
-            // chemin dupliqué dans la file (rare) peut en écarter une copie
-            // de trop — accepté, pas de quoi retenir un compte par chemin.
-            let dejas: std::collections::HashSet<&Path> =
-                self.queue[..verrou].iter().map(PathBuf::as_path).collect();
-            let suite: Vec<PathBuf> = self
-                .avant_melange
-                .iter()
-                .filter(|p| !dejas.contains(p.as_path()))
-                .cloned()
-                .collect();
+            // les écarte de l'ordre d'avant avant de le rendre à la suite.
+            let verrou = self.verrou();
+            let suite = sans(&avant, &self.queue[..verrou]);
             self.queue.truncate(verrou);
             self.queue.extend(suite);
         }
@@ -934,13 +1078,21 @@ impl Player {
     /// Déplace une piste de la file — la ré-ordonnance manuelle par
     /// glisser-déposer du panneau. Voir [`deplacer_dans`].
     pub fn deplacer(&mut self, de: usize, a: usize) {
-        deplacer_dans(&mut self.queue, self.prochain, de, a);
+        let verrou = self.verrou();
+        deplacer_dans(&mut self.queue, verrou, de, a);
     }
 
     /// Rang à partir duquel la file peut encore être réordonnée ou mélangée —
     /// tout ce qui précède est déjà confié à la sortie.
+    ///
+    /// Pas seulement `prochain` : « répéter tout » le ramène au début de la
+    /// file alors que la dernière piste joue encore, et déplacer celle-ci
+    /// faisait afficher un autre morceau que celui qu'on entend.
     pub fn verrou(&self) -> usize {
-        self.prochain
+        self.vivantes()
+            .map(|c| c.rang + 1)
+            .fold(self.prochain, usize::max)
+            .min(self.queue.len())
     }
 
     /// Génération actuelle de la sortie. À relever **dans le même verrou** que
@@ -970,10 +1122,20 @@ impl Player {
     /// Empile une source déjà ouverte par [`ouvrir`]. Ne fait aucune I/O, sûr
     /// à appeler verrou tenu.
     pub fn charger_precharge(&mut self, rang: usize, source: Box<dyn rodio::Source + Send>) {
-        let duree = rodio::Source::total_duration(&*source);
+        let duree = source.total_duration();
+        // Les pistes reprises sont devant elle dans la file de `rodio`.
+        let restantes = self.restantes();
+        for c in self.charges[restantes..].iter().filter(|c| c.reprise) {
+            c.reserve.annoncer(source.channels(), source.sample_rate());
+        }
+        let (reserve, source) = reserve::reserver(source);
         self.inner.append(source);
-        self.charges.push(rang);
-        self.durees.push(duree);
+        self.charges.push(Charge {
+            rang,
+            duree,
+            reserve,
+            reprise: false,
+        });
     }
 
     /// Revient à la piste précédente.
@@ -1034,14 +1196,10 @@ impl Player {
         // Position lue avant : le lecteur neuf repart à zéro. Sans cela, le
         // `try_seek` plus bas attendrait un flux mort.
         self.rouvrir_si_perdue();
-        let duree = rodio::Source::total_duration(&*source);
         self.epoque += 1;
         self.inner.clear();
         self.charges.clear();
-        self.durees.clear();
-        self.inner.append(source);
-        self.charges.push(i);
-        self.durees.push(duree);
+        self.charger_precharge(i, source);
         self.prochain = i + 1;
         // `SamplesBuffer` : le seek est un calcul d'index, pas une reprise de
         // décodage. Une piste plus courte que `pos` (ne devrait pas arriver)
@@ -1075,7 +1233,6 @@ impl Player {
         self.inner.clear();
         self.prochain = depart;
         self.charges.clear();
-        self.durees.clear();
         // Une seule piste décodée ici, juste de quoi lancer le son : `ouvrir`
         // décode le fichier entier en mémoire (~0,3 à 1 s sur support lent) et
         // `charger` tient le verrou `Player`. En préparer `PRECHARGE` d'un coup
@@ -1165,6 +1322,9 @@ impl Player {
     /// son. Si la réouverture échoue, on garde l'ancien flux plutôt que de
     /// perdre une sortie qui marche peut-être encore.
     fn rouvrir_sortie(&mut self) {
+        if self.sortie.is_none() {
+            return;
+        }
         // La source du scratch est raccordée à l'ancienne sortie.
         self.abandonner_scratch();
         let (output, sortie_perdue) = match ouvrir_sortie() {
@@ -1181,7 +1341,7 @@ impl Player {
         output.mixer().add(self.aura.source());
         // Le lecteur tombe avant la sortie à laquelle il était raccordé.
         self.inner = inner;
-        self._output = output;
+        self.sortie = Some(output);
         self.sortie_perdue = sortie_perdue;
     }
 
@@ -1192,27 +1352,34 @@ impl Player {
         }
     }
 
+    /// Où commencent, dans `charges`, les pistes que la sortie tient encore :
+    /// elle se vide par l'avant, ce sont donc les dernières.
+    fn restantes(&self) -> usize {
+        self.charges.len().saturating_sub(self.inner.len())
+    }
+
+    /// Les pistes que la sortie tient encore et qui joueront ; la première est
+    /// la piste en cours.
+    fn vivantes(&self) -> impl Iterator<Item = &Charge> {
+        self.charges[self.restantes()..]
+            .iter()
+            .filter(|c| !c.reprise)
+    }
+
+    fn premiere_vivante(&self) -> Option<usize> {
+        (self.restantes()..self.charges.len()).find(|i| !self.charges[*i].reprise)
+    }
+
     /// Rang de la piste en cours dans la file.
-    ///
-    /// La sortie se vide par l'avant : les `restantes` dernières entrées de
-    /// `charges` sont donc celles qui restent, et la première d'entre elles est
-    /// la piste courante.
     fn index(&self) -> Option<usize> {
-        let restantes = self.inner.len();
-        if restantes == 0 {
-            return None;
-        }
-        let rang = self.charges.len().checked_sub(restantes)?;
-        self.charges.get(rang).copied()
+        self.vivantes().next().map(|c| c.rang)
     }
 
     /// Durée **décodée** de la piste en cours, si elle est connue — celle qu'on
     /// entend vraiment, pas celle des tags (voir le champ `durees`). C'est elle
     /// qui permet de viser la fin d'un morceau au centième de seconde près.
     pub fn duree_courante(&self) -> Option<Duration> {
-        let restantes = self.inner.len();
-        let rang = self.durees.len().checked_sub(restantes)?;
-        self.durees.get(rang).copied().flatten()
+        self.vivantes().next()?.duree
     }
 
     /// Rang de la piste en cours dans la file, `None` si rien ne joue.
@@ -1227,7 +1394,7 @@ impl Player {
 
     /// Pistes encore en file, celle en cours comprise.
     pub fn remaining(&self) -> usize {
-        self.inner.len()
+        self.vivantes().count()
     }
 
     pub fn pause(&self) {
@@ -1403,7 +1570,9 @@ impl Player {
         let depart = self.inner.get_pos();
         let (platine, source) =
             scratch::Platine::new(disque, depart, en_lecture, self.inner.volume());
-        self._output.mixer().add(source);
+        if let Some(sortie) = &self.sortie {
+            sortie.mixer().add(source);
+        }
         self.platine = Some(platine);
         true
     }
@@ -1841,5 +2010,286 @@ mod tests {
         assert_eq!(f, avant);
         deplacer_dans(&mut f, 0, 1, 9); // a hors limites
         assert_eq!(f, avant);
+    }
+
+    /// Un lecteur sans carte son : un fil tire les échantillons comme le ferait
+    /// la sortie et note ce qui **s'entend**, pas ce que le lecteur annonce.
+    struct Banc {
+        lecteur: Player,
+        entendu: Arc<std::sync::Mutex<Vec<String>>>,
+        fini: Arc<AtomicBool>,
+        dossier: PathBuf,
+    }
+
+    /// Niveau constant de la piste `lettre``numero` : c'est à lui que le banc
+    /// la reconnaît.
+    fn niveau(lettre: char, numero: usize) -> i16 {
+        let rang = (lettre as usize - 'a' as usize) * 10 + numero;
+        1000 * (rang as i16 + 1)
+    }
+
+    impl Banc {
+        fn nouveau(nom: &str) -> Self {
+            let (melangeur, mut sortie) =
+                rodio::mixer::mixer(1.try_into().unwrap(), 44_100.try_into().unwrap());
+            let inner = Arc::new(rodio::Player::connect_new(&melangeur));
+            let entendu = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let fini = Arc::new(AtomicBool::new(false));
+            let (journal, arret) = (Arc::clone(&entendu), Arc::clone(&fini));
+            std::thread::spawn(move || {
+                // Le mélangeur vit autant que le fil : sans lui, `next` se tait.
+                let _melangeur = melangeur;
+                let mut dernier = 0i32;
+                while !arret.load(Ordering::Acquire) {
+                    // Sans rattraper un retard : une machine chargée ralentit
+                    // la lecture et le préchargement du même pas.
+                    for _ in 0..44 {
+                        let v = (sortie.next().unwrap_or(0.0) * 32.768).round() as i32;
+                        if v != dernier && v > 0 {
+                            let rang = v as usize - 1;
+                            let lettre = (b'a' + (rang / 10) as u8) as char;
+                            journal
+                                .lock()
+                                .unwrap()
+                                .push(format!("{lettre}{}", rang % 10));
+                        }
+                        dernier = v;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            let dossier =
+                std::env::temp_dir().join(format!("rusty-music-banc-{nom}-{}", std::process::id()));
+            std::fs::create_dir_all(&dossier).unwrap();
+            let sortie_perdue = Arc::new(AtomicBool::new(false));
+            Self {
+                lecteur: Player::assembler(inner, aura::Aura::new(), None, sortie_perdue),
+                entendu,
+                fini,
+                dossier,
+            }
+        }
+
+        /// `n` pistes d'un quart de seconde, `lettre0`, `lettre1`… à `taux` Hz.
+        fn pistes(&self, lettre: char, n: usize, taux: u32) -> Vec<PathBuf> {
+            (0..n)
+                .map(|i| {
+                    let p = self.dossier.join(format!("{lettre}{i}.wav"));
+                    // Écrit par `ecrire_wav`, puis rempli : 10 ms de silence,
+                    // pour distinguer deux passages du même morceau.
+                    ecrire_wav(&p, taux / 4);
+                    let mut o = std::fs::read(&p).unwrap();
+                    o[24..28].copy_from_slice(&taux.to_le_bytes());
+                    o[28..32].copy_from_slice(&(taux * 2).to_le_bytes());
+                    let debut = 44 + 2 * (taux as usize / 100);
+                    for e in o[debut..].chunks_exact_mut(2) {
+                        e.copy_from_slice(&niveau(lettre, i).to_le_bytes());
+                    }
+                    std::fs::write(&p, o).unwrap();
+                    p
+                })
+                .collect()
+        }
+
+        fn entendu(&self) -> Vec<String> {
+            self.entendu.lock().unwrap().clone()
+        }
+
+        /// Sonde le lecteur comme l'app, jusqu'à `n` morceaux entendus **et**
+        /// la réserve pleine (ou la file épuisée).
+        fn jusqu_a(&mut self, n: usize) {
+            let depart = std::time::Instant::now();
+            while depart.elapsed() < Duration::from_secs(20) {
+                self.lecteur.completer().unwrap();
+                let pret =
+                    self.lecteur.remaining() >= PRECHARGE || self.lecteur.prochaine().is_none();
+                if self.entendu().len() >= n && pret {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("{n} morceaux attendus, entendu : {:?}", self.entendu());
+        }
+
+        fn en_cours(&self) -> String {
+            self.lecteur.current().map(nom).unwrap_or_default()
+        }
+
+        fn file(&self) -> Vec<String> {
+            self.lecteur.queue().iter().map(|p| nom(p)).collect()
+        }
+    }
+
+    impl Drop for Banc {
+        fn drop(&mut self) {
+            self.fini.store(true, Ordering::Release);
+            let _ = std::fs::remove_dir_all(&self.dossier);
+        }
+    }
+
+    fn nom(p: &Path) -> String {
+        p.file_stem().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// « Répéter 1 » posé pendant un morceau dont le suivant est déjà
+    /// préchargé répète **ce** morceau ; le couper repart au suivant.
+    #[test]
+    fn repeter_un_vaut_pour_le_morceau_en_cours() {
+        let mut b = Banc::nouveau("repeter-un");
+        let a = b.pistes('a', 4, 44_100);
+        b.lecteur.play(&a).unwrap();
+        b.jusqu_a(1);
+        b.lecteur.set_repetition(Repetition::Une);
+        assert_eq!(b.en_cours(), "a0");
+        b.jusqu_a(3);
+        b.lecteur.set_repetition(Repetition::Aucune);
+        assert_eq!(b.en_cours(), "a0");
+        b.jusqu_a(5);
+        assert_eq!(b.entendu(), ["a0", "a0", "a0", "a1", "a2"]);
+        assert_eq!(b.en_cours(), "a2");
+    }
+
+    /// Couper « répéter tout » sur le dernier morceau arrête la file après lui,
+    /// même si le premier est déjà préchargé.
+    #[test]
+    fn couper_repeter_tout_arrete_apres_le_dernier() {
+        let mut b = Banc::nouveau("couper-tout");
+        let a = b.pistes('a', 2, 44_100);
+        b.lecteur.set_repetition(Repetition::Toutes);
+        b.lecteur.play(&a).unwrap();
+        b.jusqu_a(2);
+        assert_eq!(b.lecteur.remaining(), 2);
+        b.lecteur.set_repetition(Repetition::Aucune);
+        assert_eq!(b.lecteur.remaining(), 1);
+        let depart = std::time::Instant::now();
+        while !b.lecteur.is_finished() && depart.elapsed() < Duration::from_secs(20) {
+            b.lecteur.completer().unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(b.entendu(), ["a0", "a1"]);
+    }
+
+    /// Une piste reprise ne doit pas imposer sa fréquence à celle qui la
+    /// remplace : à 22 050 Hz lue comme du 44 100, elle durerait la moitié.
+    #[test]
+    fn la_remplacante_garde_sa_frequence() {
+        let (_, mut sortie_seule) = reserve::reserver(Box::new(rodio::source::Zero::new(
+            2.try_into().unwrap(),
+            22_050.try_into().unwrap(),
+        )));
+        assert!(sortie_seule.next().is_some());
+
+        let (reserve, mut source) = reserve::reserver(Box::new(rodio::source::Zero::new(
+            2.try_into().unwrap(),
+            22_050.try_into().unwrap(),
+        )));
+        assert!(reserve.reprendre());
+        assert!(!reserve.reprendre(), "déjà reprise");
+        reserve.annoncer(1.try_into().unwrap(), 48_000.try_into().unwrap());
+        use rodio::Source;
+        assert_eq!(source.channels().get(), 1);
+        assert_eq!(source.sample_rate().get(), 48_000);
+        assert_eq!(source.current_span_len(), Some(0));
+        assert!(source.next().is_none());
+    }
+
+    /// Une nouvelle liste lancée avec l'aléatoire actif ne se mêle pas de
+    /// l'ancienne quand on le coupe.
+    #[test]
+    fn couper_l_alea_ne_ramene_pas_l_ancienne_liste() {
+        let mut banc = Banc::nouveau("alea-perime");
+        let (a, b) = (banc.pistes('a', 5, 44_100), banc.pistes('b', 5, 44_100));
+        banc.lecteur.play(&a).unwrap();
+        banc.lecteur.set_alea(true);
+        banc.lecteur.play(&b).unwrap();
+        banc.lecteur.set_alea(false);
+        assert_eq!(banc.file(), ["b0", "b1", "b2", "b3", "b4"]);
+
+        let source = ouvrir(&b[0], 1.0).unwrap();
+        banc.lecteur.set_alea(true);
+        let autre: Vec<_> = b[..1].iter().chain(&a).cloned().collect();
+        banc.lecteur.rebrancher_file(&autre, source).unwrap();
+        banc.lecteur.set_alea(false);
+        assert_eq!(banc.file(), ["b0", "a0", "a1", "a2", "a3", "a4"]);
+    }
+
+    /// Un morceau retiré pendant l'aléatoire ne revient pas, un morceau ajouté
+    /// ne disparaît pas, et un doublon garde ses deux copies.
+    #[test]
+    fn couper_l_alea_garde_retraits_ajouts_et_doublons() {
+        let mut b = Banc::nouveau("alea-retrait");
+        let mut a = b.pistes('a', 5, 44_100);
+        a.push(a[0].clone());
+        let ajout = b.pistes('b', 1, 44_100);
+        b.lecteur.play(&a).unwrap();
+        b.lecteur.set_alea(true);
+        let file: Vec<_> = b
+            .lecteur
+            .queue()
+            .iter()
+            .filter(|p| **p != a[3])
+            .chain(&ajout)
+            .cloned()
+            .collect();
+        b.lecteur.set_queue(&file).unwrap();
+        b.lecteur.set_alea(false);
+        assert_eq!(b.file(), ["a0", "a1", "a2", "a4", "a0", "b0"]);
+    }
+
+    /// « Répéter tout » sur le dernier morceau, le premier étant préchargé :
+    /// rien ne doit pouvoir déplacer celui qu'on entend.
+    #[test]
+    fn en_boucle_le_dernier_morceau_reste_celui_affiche() {
+        let mut b = Banc::nouveau("boucle");
+        let a = b.pistes('a', 4, 44_100);
+        b.lecteur.play(&a).unwrap();
+        b.lecteur.set_repetition(Repetition::Toutes);
+        b.lecteur.jump_to(3).unwrap();
+        b.jusqu_a(1);
+        assert_eq!(b.lecteur.verrou(), 4);
+        b.lecteur.deplacer(3, 1);
+        assert_eq!(b.en_cours(), "a3");
+        assert_eq!(b.file(), ["a0", "a1", "a2", "a3"]);
+        let suite: Vec<_> = b.lecteur.a_venir(3).iter().map(|p| nom(p)).collect();
+        assert_eq!(suite, ["a3", "a0", "a1"]);
+
+        // L'aléatoire porte alors sur toute la boucle, morceau en cours en
+        // tête, et le couper rend l'ordre de départ.
+        b.lecteur.set_alea(true);
+        assert_eq!(b.en_cours(), "a3");
+        assert_eq!(b.lecteur.rang_courant(), Some(0));
+        let mut melangee = b.file();
+        assert_eq!(melangee[0], "a3");
+        melangee.sort();
+        assert_eq!(melangee, ["a0", "a1", "a2", "a3"]);
+        b.lecteur.set_alea(false);
+        assert_eq!(b.file(), ["a0", "a1", "a2", "a3"]);
+        assert_eq!(b.lecteur.rang_courant(), Some(3));
+        b.jusqu_a(3);
+        assert_eq!(b.entendu(), ["a3", "a0", "a1"]);
+    }
+
+    /// Une file plus courte que ce qui est déjà confié à la sortie ne fait pas
+    /// perdre la piste en cours.
+    #[test]
+    fn raccourcir_la_file_garde_la_piste_en_cours() {
+        let mut b = Banc::nouveau("raccourcir");
+        let a = b.pistes('a', 4, 44_100);
+        b.lecteur.play(&a).unwrap();
+        b.lecteur.jump_to(2).unwrap();
+        b.lecteur.set_queue(&a[..1]).unwrap();
+        assert_eq!(b.en_cours(), "a2");
+    }
+
+    /// « Répéter 1 » sur une première piste illisible essaie les suivantes, au
+    /// lieu de reprendre la même jusqu'à l'échec.
+    #[test]
+    fn repeter_un_saute_une_piste_illisible() {
+        let mut b = Banc::nouveau("illisible");
+        let mut a = b.pistes('a', 2, 44_100);
+        a.insert(0, b.dossier.join("absente.wav"));
+        b.lecteur.set_repetition(Repetition::Une);
+        b.lecteur.play(&a).unwrap();
+        assert_eq!(b.en_cours(), "a0");
     }
 }

@@ -62,7 +62,10 @@ La maquette ne montre que « ça joue ». À spécifier :
 - **Aléatoire / répétition.** — **livré.** Deux boutons dans le transport du
   panneau de file : aléatoire (mélange Fisher-Yates de ce qui n'a pas encore
   été confié à la sortie, l'ordre d'avant est rendu à la désactivation) et
-  répétition cyclant aucune → toutes → une.
+  répétition cyclant aucune → toutes → une. Un changement de répétition vaut
+  dès la fin du morceau en cours, même si le suivant est déjà préchargé. En
+  « répéter tout », l'aléatoire porte sur toute la file : le morceau en cours
+  passe en tête, et l'ordre d'origine revient entier à la désactivation.
 - **Rafraîchissement.** `Player::position()` se lit par sondage, il n'y a pas
   de flux d'évènements. 4 à 10 rafraîchissements par seconde suffisent pour la
   progression ; inutile de viser la fréquence d'écran.

@@ -246,11 +246,17 @@ fn nouveau_jeton() -> Result<String> {
     Ok(octets.iter().map(|o| format!("{o:02x}")).collect())
 }
 
+/// Ce que peut durer un silence de l'ordinateur pendant l'envoi d'un fichier,
+/// première réponse comprise (un disque externe endormi met plusieurs
+/// secondes à repartir).
+const SILENCE_MAX: Duration = Duration::from_secs(15);
+
 /// Le client de l'iPhone. Les délais sont courts : il est interrogé au retour
 /// au premier plan, et un Mac absent ne doit pas faire attendre l'écran.
 pub struct Client {
     agent: ureq::Agent,
     /// Sans délai global : un fichier audio peut mettre une minute à venir.
+    /// Seul le silence de l'ordinateur l'interrompt ([`SILENCE_MAX`]).
     fichiers: ureq::Agent,
     /// Pour un calcul : le premier graphe des voisins prend plusieurs
     /// dizaines de secondes à construire.
@@ -264,18 +270,29 @@ impl Client {
     /// de la première qui répond, et le nom du Mac. Un 401 arrête tout : le
     /// Mac a oublié cet iPhone ([`Error::AccesRefuse`]).
     pub fn joindre(a: &Appairage, preferee: Option<&str>) -> Result<(Self, Bonjour)> {
+        Self::joindre_avec(a, preferee, SILENCE_MAX)
+    }
+
+    fn joindre_avec(
+        a: &Appairage,
+        preferee: Option<&str>,
+        silence: Duration,
+    ) -> Result<(Self, Bonjour)> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_millis(1500)))
             .timeout_global(Some(Duration::from_secs(5)))
             .http_status_as_error(false)
             .build()
             .into();
-        let fichiers: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_millis(1500)))
-            .timeout_recv_response(Some(Duration::from_secs(15)))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        // Pas de `timeout_recv_response` : `ureq` le laisse courir pendant la
+        // lecture du corps, et tout fichier de plus de 15 s était coupé.
+        let fichiers = crate::inactivite::agent(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(Duration::from_millis(1500)))
+                .http_status_as_error(false)
+                .build(),
+            silence,
+        );
         let calculs: ureq::Agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_millis(1500)))
             .timeout_recv_response(Some(Duration::from_secs(120)))
@@ -655,5 +672,93 @@ mod tests {
             adresses: vec!["127.0.0.1".into()],
         };
         assert!(matches!(Client::joindre(&a, None), Err(Error::Reseau(_))));
+    }
+
+    /// Un ordinateur qui répond au bonjour, puis envoie `morceaux` fois 1 000
+    /// octets d'un fichier annoncé de 20 000, un toutes les 100 ms, et se tait
+    /// sans raccrocher. `entete` : envoie-t-il seulement le début de réponse ?
+    fn ordinateur(entete: bool, morceaux: usize) -> Appairage {
+        use std::io::Write;
+        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = ecoute.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for flux in ecoute.incoming() {
+                let mut flux = flux.unwrap();
+                std::thread::spawn(move || {
+                    let mut recu = String::new();
+                    let mut bloc = [0u8; 4096];
+                    // Une demande de fichier finit par son corps JSON.
+                    let bonjour = loop {
+                        let n = flux.read(&mut bloc).unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        recu.push_str(&String::from_utf8_lossy(&bloc[..n]));
+                        if recu.contains(route::BONJOUR) && recu.ends_with("\r\n\r\n") {
+                            break true;
+                        }
+                        if recu.ends_with('}') {
+                            break false;
+                        }
+                    };
+                    if bonjour {
+                        let corps = r#"{"mac":"Mac","version":1}"#;
+                        let _ = write!(
+                            flux,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corps}",
+                            corps.len()
+                        );
+                        return;
+                    }
+                    if entete {
+                        let _ = write!(flux, "HTTP/1.1 200 OK\r\nContent-Length: 20000\r\n\r\n");
+                    }
+                    for _ in 0..morceaux {
+                        if flux.write_all(&[7u8; 1000]).is_err() {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    // Se tait, connexion ouverte, jusqu'à ce que l'autre parte.
+                    let _ = flux.read(&mut bloc);
+                });
+            }
+        });
+        Appairage::nouveau("Mac".into(), port, vec!["127.0.0.1".into()]).unwrap()
+    }
+
+    fn telecharger_de(a: &Appairage, nom: &str) -> (Result<u64>, Duration, bool) {
+        let dossier = std::env::temp_dir().join(format!("rusty-{nom}-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let dest = dossier.join("morceau.flac");
+        let (client, _) = Client::joindre_avec(a, None, Duration::from_millis(700)).unwrap();
+        let depart = std::time::Instant::now();
+        let recu = client.telecharger_morceau("/musique/morceau.flac", &dest);
+        let (duree, present) = (depart.elapsed(), dest.exists());
+        std::fs::remove_dir_all(&dossier).unwrap();
+        (recu, duree, present)
+    }
+
+    /// Un fichier lent, qui dure bien plus que le silence toléré, arrive
+    /// entier : c'est le silence qui est borné, pas le transfert.
+    #[test]
+    fn un_transfert_lent_va_au_bout() {
+        let (recu, duree, present) = telecharger_de(&ordinateur(true, 20), "lent");
+        assert_eq!(recu.unwrap(), 20_000);
+        assert!(duree > Duration::from_millis(1400), "{duree:?}");
+        assert!(present);
+    }
+
+    /// Un ordinateur qui se tait, avant de répondre ou en cours d'envoi, est
+    /// abandonné, et aucun fichier incomplet ne passe pour un morceau.
+    #[test]
+    fn un_ordinateur_muet_est_abandonne() {
+        for (entete, morceaux) in [(false, 0), (true, 5)] {
+            let (recu, duree, present) =
+                telecharger_de(&ordinateur(entete, morceaux), &format!("muet-{morceaux}"));
+            assert!(recu.is_err());
+            assert!(duree < Duration::from_secs(10), "{duree:?}");
+            assert!(!present);
+        }
     }
 }
