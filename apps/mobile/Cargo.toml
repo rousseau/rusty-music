@@ -29,6 +29,8 @@ serde.workspace   = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# `statvfs` : la place libre, dite au Mac avant un envoi. Déjà dans l'arbre.
+libc = "0.2"
 
 # Session audio d'iOS (lecture en arrière-plan, sourdine ignorée) — voir
 # `src/session_audio.rs`. Déjà tirés par `cpal` : pas de nouvelle dépendance.

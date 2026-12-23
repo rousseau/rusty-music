@@ -11,8 +11,10 @@
 //! `devicectl` ne sait pas supprimer un fichier sur l'appareil : les valises
 //! remplacées sont listées dans [`A_RETIRER`], que l'app supprime elle-même.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -165,9 +167,17 @@ pub fn app_installee(udid: &str) -> Result<bool, String> {
     Ok(r["apps"].as_array().is_some_and(|a| !a.is_empty()))
 }
 
-/// Les valises dans les Documents de l'app : les dossiers de premier niveau
-/// qui portent un `valise.json`.
-pub fn valises(udid: &str) -> Result<Vec<ValiseTelephone>, String> {
+/// Ce que portent les Documents de l'app.
+pub struct Contenu {
+    /// Les dossiers de premier niveau qui portent un `valise.json`.
+    pub valises: Vec<ValiseTelephone>,
+    /// Les valises restées incomplètes après un envoi interrompu : sans
+    /// manifeste, rien ne les montre, mais elles prennent leur place.
+    pub restes: Vec<String>,
+}
+
+/// Lit les Documents de l'app.
+pub fn contenu(udid: &str) -> Result<Contenu, String> {
     let r = devicectl(&[
         "device",
         "info",
@@ -181,27 +191,102 @@ pub fn valises(udid: &str) -> Result<Vec<ValiseTelephone>, String> {
         "--subdirectory",
         "Documents",
     ])?;
-    let fichiers = r["files"].as_array().cloned().unwrap_or_default();
-    let mut out: Vec<ValiseTelephone> = fichiers
+    Ok(trier(r["files"].as_array().map_or(&[], Vec::as_slice)))
+}
+
+/// Les valises entières dans les Documents de l'app.
+pub fn valises(udid: &str) -> Result<Vec<ValiseTelephone>, String> {
+    contenu(udid).map(|c| c.valises)
+}
+
+fn trier(fichiers: &[Value]) -> Contenu {
+    let dates: HashMap<&str, Option<&str>> = fichiers
         .iter()
         .filter_map(|f| {
-            let chemin = f["relativePath"].as_str()?;
-            let nom = chemin.strip_suffix("/valise.json")?;
-            (!nom.contains('/')).then(|| ValiseTelephone {
-                nom: nom.to_owned(),
-                le: fichiers
-                    .iter()
-                    .find(|d| d["relativePath"] == nom)
-                    .and_then(|d| d["metadata"]["lastModDate"].as_str())
-                    .map(str::to_owned),
-                journal: fichiers.iter().any(|d| {
-                    d["relativePath"] == format!("{nom}/{}", rusty_music_valise::valise::JOURNAL)
-                }),
-            })
+            Some((
+                f["relativePath"].as_str()?,
+                f["metadata"]["lastModDate"].as_str(),
+            ))
         })
         .collect();
-    out.sort_by(|a, b| b.le.cmp(&a.le));
-    Ok(out)
+    let a = |nom: &str, fichier: &str| dates.contains_key(format!("{nom}/{fichier}").as_str());
+    let mut valises = Vec::new();
+    let mut restes = Vec::new();
+    for (&nom, le) in dates.iter().filter(|(n, _)| !n.contains('/')) {
+        if a(nom, "valise.json") {
+            valises.push(ValiseTelephone {
+                nom: nom.to_owned(),
+                le: le.map(str::to_owned),
+                journal: a(nom, rusty_music_valise::valise::JOURNAL),
+            });
+        } else if !nom.starts_with('.') && (a(nom, "base.sqlite") || a(nom, "audio")) {
+            restes.push(nom.to_owned());
+        }
+    }
+    valises.sort_by(|a, b| b.le.cmp(&a.le));
+    restes.sort();
+    Contenu { valises, restes }
+}
+
+/// La réponse de l'app à son lancement (`ecrire_place`, `apps/mobile`).
+#[derive(Debug, PartialEq, serde::Deserialize)]
+pub struct Place {
+    /// Octets libres sur l'iPhone.
+    pub libre: u64,
+    /// Date de la mesure, en millisecondes.
+    le: u64,
+}
+
+fn place(udid: &str, travail: &Path) -> Option<Place> {
+    let local = travail.join("place.json");
+    let _ = std::fs::remove_file(&local);
+    copier_depuis(udid, "place.json", &local).ok()?;
+    serde_json::from_slice(&std::fs::read(&local).ok()?).ok()
+}
+
+/// Relance l'app pour qu'elle supprime les valises listées dans [`A_RETIRER`],
+/// et attend sa réponse. `None` : elle n'a rien répondu (une version d'avant
+/// `place.json`).
+pub fn relancer(udid: &str, travail: &Path) -> Result<Option<Place>, String> {
+    let avant = place(udid, travail);
+    devicectl(&[
+        "device",
+        "process",
+        "launch",
+        "--terminate-existing",
+        "--device",
+        udid,
+        BUNDLE,
+    ])
+    .map_err(|e| {
+        format!("Rusty Valise ne s'ouvre pas : déverrouiller l'iPhone, puis relancer l'envoi ({e})")
+    })?;
+    let fin = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < fin {
+        std::thread::sleep(Duration::from_secs(1));
+        let p = place(udid, travail);
+        if p.is_some() && p != avant {
+            return Ok(p);
+        }
+    }
+    Ok(None)
+}
+
+/// De quoi laisser respirer iOS une fois la valise arrivée.
+const MARGE: u64 = 300 * 1024 * 1024;
+
+/// Refuse un envoi de `besoin` octets qui ne tiendrait pas dans `libre`.
+pub fn verifier_place(libre: u64, besoin: u64) -> Result<(), String> {
+    if libre >= besoin.saturating_add(MARGE) {
+        return Ok(());
+    }
+    let go = |o: u64| o as f64 / (1024.0 * 1024.0 * 1024.0);
+    Err(format!(
+        "pas assez de place sur l'iPhone : {:.1} Go libres, il en faut {:.1} ; \
+         libérer de la place ou réduire la taille de la valise",
+        go(libre),
+        go(besoin.saturating_add(MARGE))
+    ))
 }
 
 /// Rapatrie `Documents/<chemin>` de l'app dans le fichier `destination`.
@@ -257,6 +342,37 @@ pub fn script_reinstaller() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn les_valises_incompletes_sont_reconnues() {
+        let f = |p: &str| serde_json::json!({ "relativePath": p });
+        let c = trier(&[
+            f("entiere"),
+            f("entiere/valise.json"),
+            f("entiere/journal.json"),
+            f("coupee"),
+            f("coupee/base.sqlite"),
+            f("coupee/audio"),
+            f("appairages"),
+            f("appairages/mac.json"),
+            f(".neuve.partielle"),
+            f(".neuve.partielle/audio"),
+            f("place.json"),
+        ]);
+        assert_eq!(c.valises.len(), 1);
+        assert_eq!(c.valises[0].nom, "entiere");
+        assert!(c.valises[0].journal);
+        assert_eq!(c.restes, ["coupee"]);
+    }
+
+    #[test]
+    fn un_envoi_qui_ne_tient_pas_est_refuse() {
+        const GO: u64 = 1024 * 1024 * 1024;
+        assert!(verifier_place(6 * GO, 5 * GO).is_ok());
+        assert!(verifier_place(5 * GO, 5 * GO).is_err());
+        let e = verifier_place(GO / 8, 5 * GO).unwrap_err();
+        assert!(e.contains("0.1 Go libres"), "{e}");
+    }
 
     /// Contre un vrai iPhone : `cargo test -p rusty-music-desktop iphone -- --ignored --nocapture`.
     #[test]
