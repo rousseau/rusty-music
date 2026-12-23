@@ -2082,7 +2082,7 @@ mod tests {
                     o[24..28].copy_from_slice(&taux.to_le_bytes());
                     o[28..32].copy_from_slice(&(taux * 2).to_le_bytes());
                     let debut = 44 + 2 * (taux as usize / 100);
-                    for e in o[debut..].chunks_exact_mut(2) {
+                    for e in o[debut..].as_chunks_mut::<2>().0 {
                         e.copy_from_slice(&niveau(lettre, i).to_le_bytes());
                     }
                     std::fs::write(&p, o).unwrap();
