@@ -106,6 +106,11 @@ pub(super) fn migrations() -> Migrations<'static> {
         // comparer à notre mesure (`bpm_deezer`, `db/enrichissement.rs`,
         // `docs/recherche-enrichissement-croise.md`, étape 1).
         M::up(include_str!("../../sql/migration-019-bpm-deezer.sql")),
+        // N° 20 (23 déc. 2026) : le numéro de disque des albums à plusieurs
+        // disques, et le suivi des fichiers renommés (`db/deplacements.rs`).
+        M::up(include_str!(
+            "../../sql/migration-020-disques-deplacements.sql"
+        )),
     ])
 }
 

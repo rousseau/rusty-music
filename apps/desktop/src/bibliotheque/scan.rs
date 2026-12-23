@@ -40,6 +40,9 @@ pub(crate) fn demarrer_surveillance(app: &tauri::AppHandle, root: &Path) {
         match Library::open(&db) {
             Ok(lib) => rusty_music_core::watch::boucle(&lib, rx, |c| {
                 tracing::info!(?c, "surveillance : bibliothèque modifiée");
+                if c.deplaces > 0 {
+                    suivre_deplacements(&app.state::<Etat>(), &lib);
+                }
                 if c.ajoutes > 0 {
                     programmer_analyse(&app);
                 }
@@ -49,6 +52,7 @@ pub(crate) fn demarrer_surveillance(app: &tauri::AppHandle, root: &Path) {
                         "ajoutes": c.ajoutes,
                         "mis_a_jour": c.mis_a_jour,
                         "retires": c.retires,
+                        "deplaces": c.deplaces,
                     }),
                 );
             }),
@@ -164,20 +168,28 @@ pub(crate) fn start_scan(
         |e| &e.scan,
         "un scan est déjà en cours",
         depart,
-        move |_etat| {
+        move |etat| {
             let issue = Library::open(&db)
                 .map_err(|e| e.to_string())
                 .and_then(|lib| {
-                    let jobs = coeurs_arriere_plan();
-                    rusty_music_core::scan::scan_root_jobs(&lib, &racine, jobs, force)
-                        .map_err(|e| e.to_string())
+                    // Connue avant le calcul des fils : une carte SD qu'on vient
+                    // d'ajouter doit déjà brider la passe.
+                    if racine.is_dir() {
+                        lib.add_root(&racine).map_err(|e| e.to_string())?;
+                    }
+                    let jobs = fils_pour_passe(&lib);
+                    let rapport =
+                        rusty_music_core::scan::scan_root_jobs(&lib, &racine, jobs, force)
+                            .map_err(|e| e.to_string());
+                    suivre_deplacements(etat, &lib);
+                    rapport
                 });
 
             let succes = issue.is_ok();
             let bilan = match issue {
                 Ok(r) => format!(
-                    "{} vus · {} ingérés · {} inchangés · {} retirés · {} en échec",
-                    r.seen, r.inserted, r.skipped, r.removed, r.failed
+                    "{} vus · {} ingérés · {} inchangés · {} déplacés · {} retirés · {} en échec",
+                    r.seen, r.inserted, r.skipped, r.moved, r.removed, r.failed
                 ),
                 Err(e) => format!("échec : {e}"),
             };

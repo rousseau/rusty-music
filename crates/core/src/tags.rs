@@ -23,6 +23,8 @@ pub struct TrackMeta {
     pub genre: Option<String>,
     pub year: Option<i64>,
     pub track_no: Option<i64>,
+    /// Numéro de disque ; `None` sur la plupart des albums à un seul disque.
+    pub disc_no: Option<i64>,
     pub duration_ms: Option<i64>,
     pub sample_rate: Option<i64>,
     pub channels: Option<i64>,
@@ -107,6 +109,11 @@ pub fn read(path: &Path) -> Result<TrackMeta> {
             .map(|y| y as i64)
             .filter(|&y| y > 0),
         track_no: tag.and_then(|t| t.track()).map(|n| n as i64),
+        disc_no: tag
+            .and_then(|t| t.disk())
+            .map(|n| n as i64)
+            .filter(|&n| n > 0)
+            .or_else(|| disque_du_dossier(path)),
         duration_ms: Some(props.duration().as_millis() as i64),
         sample_rate: props.sample_rate().map(|v| v as i64),
         channels: props.channels().map(|v| v as i64),
@@ -140,6 +147,23 @@ pub fn read(path: &Path) -> Result<TrackMeta> {
                 .map(|s| s.to_string())
         }),
     })
+}
+
+/// Le numéro de disque que dit le dossier (« CD1 », « Disc 2 », « Disque 3 »),
+/// à défaut de tag.
+fn disque_du_dossier(path: &Path) -> Option<i64> {
+    let dossier = path.parent()?.file_name()?.to_str()?.to_lowercase();
+    ["disque", "disc", "disk", "cd"]
+        .iter()
+        .find_map(|mot| dossier.strip_prefix(mot))
+        .and_then(|reste| {
+            reste
+                .trim_start_matches([' ', '-', '_', '.'])
+                .parse::<u8>()
+                .ok()
+        })
+        .filter(|&n| n > 0)
+        .map(i64::from)
 }
 
 /// Nom affichable d'un format de fichier — celui de lofty (`Mpeg`, `Mp4`…)
@@ -367,5 +391,15 @@ mod tests {
                 "pour {nom}"
             );
         }
+    }
+
+    #[test]
+    fn le_disque_se_lit_dans_le_nom_du_dossier() {
+        let d = |p: &str| disque_du_dossier(Path::new(p));
+        assert_eq!(d("/m/Album/CD1/01.flac"), Some(1));
+        assert_eq!(d("/m/Album/Disc 2/01.flac"), Some(2));
+        assert_eq!(d("/m/Album/Disque 3/01.flac"), Some(3));
+        assert_eq!(d("/m/Album/01.flac"), None);
+        assert_eq!(d("/m/Discographie/01.flac"), None);
     }
 }

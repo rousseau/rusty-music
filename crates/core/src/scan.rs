@@ -16,7 +16,10 @@ use walkdir::WalkDir;
 
 use crate::error::{Error, Result};
 use crate::tags::TrackMeta;
-use crate::{db::Library, is_audio, tags};
+use crate::{
+    db::{Elagage, Library},
+    is_audio, tags,
+};
 
 /// Nombre de threads de lecture par défaut.
 ///
@@ -36,6 +39,8 @@ pub struct ScanReport {
     pub failed: usize,
     /// Morceaux retirés parce que le fichier a disparu depuis le dernier scan.
     pub removed: usize,
+    /// Morceaux retrouvés sous un autre nom, avec leur historique.
+    pub moved: usize,
 }
 
 /// Parcourt `root` et ingère tous les fichiers musicaux, sur `jobs` threads
@@ -47,7 +52,8 @@ pub struct ScanReport {
 ///
 /// En fin de parcours, les morceaux de `root` dont le fichier a disparu sont
 /// retirés : c'est ce qui rattrape les suppressions faites pendant que rien ne
-/// surveillait le dossier.
+/// surveillait le dossier. Ceux qu'on retrouve sous un autre nom gardent leur
+/// historique ([`Library::oublier_disparu`]).
 ///
 /// `force` relit les tags de tous les fichiers, y compris ceux que la taille et
 /// la mtime disent inchangés. C'est ce qu'il faut après avoir enrichi ce que
@@ -81,14 +87,7 @@ pub fn scan_root_jobs(lib: &Library, root: &Path, jobs: usize, force: bool) -> R
                 a_lire.push(path.to_path_buf());
                 continue;
             }
-            let size = fs_meta.len() as i64;
-            let mtime = fs_meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            if lib.is_unchanged(path, size, mtime).unwrap_or(false) {
+            if inchange(lib, path, &fs_meta) {
                 rep.skipped += 1;
                 continue;
             }
@@ -109,12 +108,14 @@ pub fn scan_root_jobs(lib: &Library, root: &Path, jobs: usize, force: bool) -> R
     // par prudence plutôt que de risquer ça — au prix, en échange, de ne
     // rattraper une racine réellement vidée qu'au prochain fichier qui y
     // réapparaît.
-    rep.removed = if rep.seen == 0 {
+    let elagage = if rep.seen == 0 {
         debug!(root = %root.display(), "aucun fichier vu : élagage sauté par prudence");
-        0
+        Elagage::default()
     } else {
         lib.prune_missing(root)?
     };
+    rep.removed = elagage.retires;
+    rep.moved = elagage.deplaces;
     if rep.removed > 0 {
         debug!(count = rep.removed, "morceaux disparus retirés de la base");
     }
@@ -125,6 +126,18 @@ pub fn scan_root_jobs(lib: &Library, root: &Path, jobs: usize, force: bool) -> R
     )?;
 
     Ok(rep)
+}
+
+/// Le fichier est-il en base avec cette taille et cette date ?
+pub(crate) fn inchange(lib: &Library, path: &Path, fs_meta: &std::fs::Metadata) -> bool {
+    let mtime = fs_meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    lib.is_unchanged(path, fs_meta.len() as i64, mtime)
+        .unwrap_or(false)
 }
 
 /// Lit les tags de `a_lire` sur `jobs` threads et insère les résultats.

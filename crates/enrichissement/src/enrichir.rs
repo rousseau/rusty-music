@@ -76,8 +76,9 @@ pub fn enrichir(
         }
         lib.mb_poser_genres(&cle, "artist", &paires)?;
 
-        // Les albums ne bloquent pas : leur absence fait simplement retomber le
-        // morceau sur les genres de son artiste, ce qui reste juste.
+        // Sans eux, le morceau retombe sur les genres de son artiste, ce qui
+        // reste juste ; l'artiste, lui, n'est pas fait et reviendra
+        // (`mb_artistes_en_attente` exige les deux marques).
         match client.albums_artiste(&interroge) {
             Ok(albums) => {
                 let range: Vec<AlbumRange> = albums
@@ -97,7 +98,12 @@ pub fn enrichir(
                 bilan.albums += range.len();
                 lib.mb_poser_albums(&cle, &range)?;
             }
-            Err(e) => tracing::warn!(artiste = %cle, erreur = %e, "albums non parcourus"),
+            Err(e) => {
+                tracing::warn!(artiste = %cle, erreur = %e, "albums non parcourus");
+                bilan.echecs += 1;
+                avancer(&bilan);
+                continue;
+            }
         }
 
         bilan.artistes += 1;
