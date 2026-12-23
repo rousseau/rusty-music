@@ -8089,3 +8089,26 @@ transcription de l'application ; `mir_eval`, décalage cherché à ±3 s) :
 Pistes ouvertes, non faites : recaler la voix d'un demi-ton sur l'accord,
 une grille de temps commune, retirer la fuite guitare/piano, signaler les
 notes suspectes.
+
+## Bibliothèque : les données perdues relevées par la revue de code — 23 déc. 2026
+
+- **Fichier renommé ou déplacé** : il gardait son nouveau chemin et perdait
+  tout le reste (favori, écoutes, playlists, réglages de Pratiquer, analyse,
+  place sur la carte). Les ajouts passent maintenant avant les retraits ; à la
+  disparition d'un fichier, `db/deplacements.rs` cherche le même enregistrement
+  (taille, durée, titre, artiste, album, piste ; la date en plus sans tags) et
+  lui passe la main. La surveillance suit aussi les dossiers entiers. Le
+  dossier de stems et les versions HD suivent par la table `deplacement`.
+- **Stems** : un dossier par morceau, nommé d'après le chemin et non le seul
+  titre ; deux « Intro.flac » partageaient le même. Les anciens dossiers sont
+  renommés au démarrage quand leur morceau est sans ambiguïté, sinon laissés
+  en place. Une séparation interrompue ne laisse plus de jeu incomplet.
+- **Doubles albums** : `tracks.disc_no` ; seuls les albums où un numéro de
+  piste revient sont relus au prochain scan.
+- **MusicBrainz** : un artiste n'est plus « fait » tant que ses albums ne le
+  sont pas. **Familles** : un morceau analysé mais pas projeté ne les fait plus
+  échouer. **Carte SD** : une passe d'analyse par fil unique, comme prévu.
+
+Limites : un renommage de casse seule sur un disque insensible à la casse, et
+un fichier renommé **et** retagué d'un coup, restent un retrait plus un ajout.
+La migration n° 20 rend la base illisible pour une version antérieure.

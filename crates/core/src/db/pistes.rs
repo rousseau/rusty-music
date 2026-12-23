@@ -23,9 +23,9 @@ impl Library {
         self.conn.execute(
             "INSERT INTO tracks
                (path, size_bytes, mtime, title, artist, album, album_artist,
-                genre, year, track_no, duration_ms, sample_rate, channels, bitrate, codec,
+                genre, year, track_no, disc_no, duration_ms, sample_rate, channels, bitrate, codec,
                 bit_depth, mb_recording_id, mb_artist_id, mb_album_artist_id, mb_release_id)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?21,?11,?12,?13,?14,?15,?16,
                COALESCE((SELECT recording_id FROM edition_piste WHERE path = ?1), ?17),
                COALESCE((SELECT artist_mbid FROM edition_piste WHERE path = ?1), ?18),
                COALESCE((SELECT album_artist_mbid FROM edition_piste WHERE path = ?1), ?19),
@@ -34,7 +34,8 @@ impl Library {
                size_bytes=excluded.size_bytes, mtime=excluded.mtime,
                title=excluded.title, artist=excluded.artist, album=excluded.album,
                album_artist=excluded.album_artist, genre=excluded.genre,
-               year=excluded.year, track_no=excluded.track_no,
+               year=excluded.year, track_no=excluded.track_no, disc_no=excluded.disc_no,
+               a_relire=0,
                duration_ms=excluded.duration_ms, sample_rate=excluded.sample_rate,
                channels=excluded.channels, bitrate=excluded.bitrate, codec=excluded.codec,
                bit_depth=excluded.bit_depth,
@@ -62,7 +63,8 @@ impl Library {
                 m.mb_recording_id,
                 m.mb_artist_id,
                 m.mb_album_artist_id,
-                m.mb_release_id
+                m.mb_release_id,
+                m.disc_no
             ],
         )?;
         let id = self.conn.query_row(
@@ -89,23 +91,18 @@ impl Library {
 
     /// Vrai si le fichier est déjà en base avec la même taille et la même date
     /// de modification — permet de sauter la relecture des tags au rescan.
+    /// Faux aussi quand une migration a demandé de le relire (`a_relire`).
     pub fn is_unchanged(&self, path: &Path, size: i64, mtime: i64) -> Result<bool> {
         let hit: Option<i64> = self
             .conn
             .query_row(
-                "SELECT id FROM tracks WHERE path = ?1 AND size_bytes = ?2 AND mtime = ?3",
+                "SELECT id FROM tracks WHERE path = ?1 AND size_bytes = ?2 AND mtime = ?3
+                    AND a_relire = 0",
                 params![path.to_string_lossy(), size, mtime],
                 |r| r.get(0),
             )
             .optional()?;
         Ok(hit.is_some())
-    }
-
-    pub fn remove_path(&self, path: &Path) -> Result<usize> {
-        Ok(self.conn.execute(
-            "DELETE FROM tracks WHERE path = ?1",
-            params![path.to_string_lossy()],
-        )?)
     }
 
     /// Note l'échec de lecture d'un fichier — tags illisibles, insertion en
@@ -143,35 +140,6 @@ impl Library {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
-    }
-
-    /// Retire les morceaux de `root` dont le fichier a disparu du disque.
-    ///
-    /// Ne supprime que sur une absence avérée (`NotFound`) : un dossier devenu
-    /// illisible ou une racine qui bronche remonte une autre erreur, et la
-    /// ligne est alors conservée. Mieux vaut une ligne en trop qu'une
-    /// bibliothèque vidée par un incident de lecture.
-    pub fn prune_missing(&self, root: &Path) -> Result<usize> {
-        let disparus: Vec<String> = self
-            .paths_under(root)?
-            .into_iter()
-            .filter(|p| {
-                matches!(
-                    std::fs::symlink_metadata(p),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound
-                )
-            })
-            .collect();
-
-        let tx = self.conn.unchecked_transaction()?;
-        {
-            let mut del = tx.prepare("DELETE FROM tracks WHERE path = ?1")?;
-            for p in &disparus {
-                del.execute(params![p])?;
-            }
-        }
-        tx.commit()?;
-        Ok(disparus.len())
     }
 
     pub fn count(&self) -> Result<i64> {
@@ -319,7 +287,7 @@ impl Library {
             "SELECT {TRACK_COLS} FROM tracks
               WHERE album = ?1
                 AND (?2 IS NULL OR album_artist = ?2 OR artist = ?2)
-              ORDER BY track_no, title COLLATE NOCASE"
+              ORDER BY COALESCE(disc_no, 1), track_no, title COLLATE NOCASE"
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt
@@ -342,7 +310,8 @@ impl Library {
         let sql = format!(
             "SELECT {TRACK_COLS} FROM tracks
               WHERE id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?1)
-              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, track_no
+              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE,
+                       COALESCE(disc_no, 1), track_no
               LIMIT ?2"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -449,7 +418,24 @@ impl Library {
     /// Le rattachement se fait par composants (`Path::starts_with`) et non par
     /// `LIKE` : un motif SQL capterait aussi `/Musique/autre` pour la racine
     /// `/Musique/autr_`, et les chemins contenant `%` ou `_` sont courants.
-    fn paths_under(&self, root: &Path) -> Result<Vec<String>> {
+    /// Les morceaux dont le fichier, sans extension, porte un de ces noms.
+    pub fn morceaux_nommes(&self, noms: &[String]) -> Result<Vec<TrackRow>> {
+        let noms: HashSet<&str> = noms.iter().map(String::as_str).collect();
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {TRACK_COLS} FROM tracks"))?;
+        let mut trouves = Vec::new();
+        for piste in stmt.query_map([], track_from_row)? {
+            let piste = piste?;
+            let nom = Path::new(&piste.path).file_stem();
+            if nom.is_some_and(|n| noms.contains(&*n.to_string_lossy())) {
+                trouves.push(piste);
+            }
+        }
+        Ok(trouves)
+    }
+
+    pub(crate) fn paths_under(&self, root: &Path) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare("SELECT path FROM tracks")?;
         let tous = stmt
             .query_map([], |r| r.get::<_, String>(0))?

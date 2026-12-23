@@ -732,15 +732,15 @@ fn main() -> Result<()> {
         Cmd::Scan { root, force } => {
             let rep = scan::scan_root_jobs(&lib, &root, jobs, force)?;
             println!(
-                "{} fichiers vus · {} ingérés · {} inchangés · {} retirés · {} en échec",
-                rep.seen, rep.inserted, rep.skipped, rep.removed, rep.failed
+                "{} fichiers vus · {} ingérés · {} inchangés · {} déplacés · {} retirés · {} en échec",
+                rep.seen, rep.inserted, rep.skipped, rep.moved, rep.removed, rep.failed
             );
         }
         Cmd::Watch { root } => {
             let rep = scan::scan_root_jobs(&lib, &root, jobs, false)?;
             println!(
-                "scan initial : {} ingérés, {} inchangés, {} retirés",
-                rep.inserted, rep.skipped, rep.removed
+                "scan initial : {} ingérés, {} inchangés, {} déplacés, {} retirés",
+                rep.inserted, rep.skipped, rep.moved, rep.removed
             );
             println!("surveillance de {} — Ctrl-C pour arrêter", root.display());
             watch::watch_root(&lib, &root)?;

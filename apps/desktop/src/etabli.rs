@@ -86,11 +86,147 @@ pub(crate) type EtatDemix = Passe<AvancementDemix>;
 /// principe — c'est une source, pas un espace de travail — et elle vit ici sur
 /// une carte SD lente.
 pub(crate) fn dossier_stems(etat: &Etat, source: &Path) -> PathBuf {
-    let base = source
+    racine_stems(etat).join(nom_dossier_stems(source))
+}
+
+/// Le nom du dossier d'un morceau : celui de son fichier, pour s'y retrouver,
+/// et une empreinte de son chemin. Le nom seul ne suffit pas : deux
+/// « 01 - Intro.flac » partageaient stems, partition et paroles.
+fn nom_dossier_stems(source: &Path) -> String {
+    let nom = nom_seul(source);
+    // Un nom de fichier va jusqu'à 255 octets, l'empreinte comprise.
+    let mut fin = nom.len().min(200);
+    while !nom.is_char_boundary(fin) {
+        fin -= 1;
+    }
+    let empreinte = rusty_music_core::db::hacher(&source.to_string_lossy(), "");
+    format!("{} [{empreinte:016x}]", &nom[..fin])
+}
+
+fn nom_seul(source: &Path) -> String {
+    source
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "morceau".into());
-    racine_stems(etat).join(base)
+        .unwrap_or_else(|| "morceau".into())
+}
+
+/// Donne aux dossiers de stems d'avant le 23 décembre 2026, nommés d'après le
+/// seul fichier, leur nom avec empreinte. Au démarrage, avant tout accès aux
+/// stems ; sans effet ensuite.
+///
+/// Un dossier que plusieurs morceaux de la bibliothèque peuvent réclamer va à
+/// celui dont la durée est celle des stems. S'il en reste plusieurs, et qu'ils
+/// ne sont pas des copies du même morceau, il est laissé en place, inutilisé :
+/// mieux vaut séparer à nouveau que montrer la partition d'un autre.
+pub(crate) fn renommer_anciens_stems(etat: &Etat) {
+    let racine = racine_stems(etat);
+    let anciens = anciens_dossiers_stems(&racine);
+    if anciens.is_empty() {
+        return;
+    }
+    let pistes = match verrou(&etat.lib).morceaux_nommes(&anciens) {
+        Ok(p) => p,
+        Err(e) => return tracing::warn!(erreur = %e, "anciens stems non repris"),
+    };
+    for nom in anciens {
+        let dossier = racine.join(&nom);
+        let candidats: Vec<_> = pistes
+            .iter()
+            .filter(|p| nom_seul(Path::new(&p.path)) == nom)
+            .collect();
+        match proprietaire(&candidats, duree_stems(&dossier)) {
+            Some(p) => renommer_dossier_stems(&racine, &dossier, Path::new(&p.path)),
+            None => tracing::warn!(
+                dossier = %dossier.display(),
+                candidats = candidats.len(),
+                "anciens stems sans morceau certain, laissés en place"
+            ),
+        }
+    }
+}
+
+/// Les sous-dossiers de `racine` qui ne finissent pas par une empreinte.
+fn anciens_dossiers_stems(racine: &Path) -> Vec<String> {
+    let a_empreinte = |nom: &str| {
+        nom.strip_suffix(']')
+            .and_then(|n| n.rsplit_once(" ["))
+            .is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|o| o.is_ascii_hexdigit()))
+    };
+    let Ok(entrees) = std::fs::read_dir(racine) else {
+        return Vec::new();
+    };
+    entrees
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|nom| !nom.starts_with('.') && !a_empreinte(nom))
+        .collect()
+}
+
+/// Lequel de ces morceaux de même nom a donné des stems de `duree_ms` ?
+fn proprietaire<'a>(
+    candidats: &[&'a rusty_music_core::db::TrackRow],
+    duree_ms: Option<i64>,
+) -> Option<&'a rusty_music_core::db::TrackRow> {
+    if let [seul] = candidats {
+        return Some(seul);
+    }
+    let duree_ms = duree_ms?;
+    let mut proches = candidats
+        .iter()
+        .filter(|c| c.duration_ms.is_some_and(|d| (d - duree_ms).abs() < 500));
+    let premier = proches.next()?;
+    proches
+        .all(|c| c.title == premier.title && c.artist == premier.artist)
+        .then_some(*premier)
+}
+
+/// La durée des stems d'un dossier, lue dans l'en-tête du premier WAV.
+fn duree_stems(dossier: &Path) -> Option<i64> {
+    use std::io::Read;
+    let (_, wav) = stems_du_dossier(dossier).into_iter().next()?;
+    let mut f = std::fs::File::open(wav).ok()?;
+    let octets = f.metadata().ok()?.len().checked_sub(44)?;
+    // L'en-tête canonique que `rusty_music_editor::wav` écrit : octets par
+    // seconde à la position 28.
+    let mut entete = [0u8; 44];
+    f.read_exact(&mut entete).ok()?;
+    let debit = u32::from_le_bytes(entete[28..32].try_into().ok()?) as u64;
+    (debit > 0).then(|| (octets * 1000 / debit) as i64)
+}
+
+fn renommer_dossier_stems(racine: &Path, dossier: &Path, source: &Path) {
+    let vers = racine.join(nom_dossier_stems(source));
+    if !dossier.is_dir() || vers.exists() {
+        return;
+    }
+    match std::fs::rename(dossier, &vers) {
+        Ok(()) => tracing::info!(vers = %vers.display(), "dossier de stems renommé"),
+        Err(e) => {
+            tracing::warn!(dossier = %dossier.display(), erreur = %e, "dossier de stems non renommé")
+        }
+    }
+}
+
+/// Fait suivre aux fichiers renommés ce que l'application garde hors de la
+/// base sous leur chemin : le dossier de stems et la version HD. Après chaque
+/// scan et chaque regroupement de la surveillance.
+pub(crate) fn suivre_deplacements(etat: &Etat, lib: &rusty_music_core::Library) {
+    let deplacements = match lib.deplacements() {
+        Ok(d) => d,
+        Err(e) => return tracing::warn!(erreur = %e, "déplacements illisibles"),
+    };
+    let racine = racine_stems(etat);
+    for (id, ancien, nouveau) in deplacements {
+        renommer_dossier_stems(&racine, &racine.join(nom_dossier_stems(&ancien)), &nouveau);
+        let hd = |p: &Path| rusty_music_superres::chemin_cache(&etat.hd, p);
+        if hd(&ancien).is_file() && !hd(&nouveau).exists() {
+            let _ = std::fs::rename(hd(&ancien), hd(&nouveau));
+        }
+        if let Err(e) = lib.effacer_deplacement(id) {
+            tracing::warn!(erreur = %e, "déplacement non effacé");
+        }
+    }
 }
 
 /// Racine du cache de stems, à côté de la base.
@@ -1555,5 +1691,66 @@ mod tests {
             sous("/Users/x/Musique2").is_none(),
             "préfixe textuel trompeur"
         );
+    }
+
+    /// Deux fichiers de même nom n'ont pas le même dossier, un nom trop long
+    /// ou accentué reste un nom de fichier valable, et l'empreinte est
+    /// reconnue par la reprise des anciens dossiers.
+    #[test]
+    fn un_dossier_de_stems_par_chemin() {
+        let a = nom_dossier_stems(Path::new("/m/A/01 - Intro.flac"));
+        let b = nom_dossier_stems(Path::new("/m/B/01 - Intro.flac"));
+        assert!(a.starts_with("01 - Intro ["));
+        assert_ne!(a, b);
+        let long = nom_dossier_stems(Path::new(&format!("/m/{}.flac", "é".repeat(120))));
+        assert!(long.len() <= 255, "{}", long.len());
+
+        let d = std::env::temp_dir().join(format!("stems-noms-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(&a)).unwrap();
+        std::fs::create_dir_all(d.join("01 - Intro")).unwrap();
+        assert_eq!(anciens_dossiers_stems(&d), ["01 - Intro"]);
+        renommer_dossier_stems(&d, &d.join("01 - Intro"), Path::new("/m/B/01 - Intro.flac"));
+        assert!(d.join(&b).is_dir());
+        // Une place déjà prise n'est pas écrasée.
+        std::fs::create_dir_all(d.join("01 - Intro")).unwrap();
+        renommer_dossier_stems(&d, &d.join("01 - Intro"), Path::new("/m/A/01 - Intro.flac"));
+        assert!(d.join("01 - Intro").is_dir());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Un ancien dossier va au morceau de même durée, jamais au hasard.
+    #[test]
+    fn les_anciens_stems_vont_au_bon_morceau() {
+        let piste = |id, titre: &str, duree| rusty_music_core::db::TrackRow {
+            id,
+            path: format!("/m/{id}/01 - Intro.flac"),
+            title: Some(titre.into()),
+            artist: Some("X".into()),
+            album: None,
+            track_no: None,
+            year: None,
+            duration_ms: Some(duree),
+            artist_mbid: None,
+        };
+        let (a, b, copie) = (
+            piste(1, "A", 60_000),
+            piste(2, "B", 90_000),
+            piste(3, "A", 60_010),
+        );
+        let id = |c: &[&rusty_music_core::db::TrackRow], d| proprietaire(c, d).map(|p| p.id);
+        assert_eq!(id(&[&a], None), Some(1));
+        assert_eq!(id(&[&a, &b], Some(90_020)), Some(2));
+        assert_eq!(id(&[&a, &b], None), None);
+        assert_eq!(id(&[&a, &b], Some(30_000)), None);
+        assert_eq!(id(&[&a, &copie], Some(60_000)), Some(1));
+        let homonyme = piste(4, "C", 60_000);
+        assert_eq!(id(&[&a, &homonyme], Some(60_000)), None);
+
+        let d = std::env::temp_dir().join(format!("stems-duree-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let son = vec![0.0f32; 44_100 * 2];
+        rusty_music_editor::wav::ecrire(&d.join("A — drums.wav"), &son, &son, 44_100).unwrap();
+        assert_eq!(duree_stems(&d), Some(2_000));
+        std::fs::remove_dir_all(&d).ok();
     }
 }

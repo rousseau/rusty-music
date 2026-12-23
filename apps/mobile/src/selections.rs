@@ -212,7 +212,7 @@ fn un_morceau_de(etat: &Etat, album_id: &str) -> Result<String, String> {
         .conn
         .query_row(
             "SELECT t.path FROM tracks t JOIN valise_fichier f ON f.track_id = t.id
-              WHERE f.album_id = ?1 ORDER BY t.track_no LIMIT 1",
+              WHERE f.album_id = ?1 ORDER BY COALESCE(t.disc_no, 1), t.track_no LIMIT 1",
             params![album_id],
             |r| r.get(0),
         )
