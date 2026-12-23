@@ -837,7 +837,9 @@ fn precharger_suivante(etat: &Etat) {
         };
         // Dans le catalogue, la suivante attend d'être téléchargée
         // (`distant::precharger`) : `a_precharger` l'enjamberait sinon.
-        let suivante = player.queue().get(player.verrou()).cloned();
+        let suivante = player
+            .prochaine()
+            .and_then(|rang| player.queue().get(rang).cloned());
         if let Some(origine) = suivante {
             let fichier = etat
                 .fichiers
