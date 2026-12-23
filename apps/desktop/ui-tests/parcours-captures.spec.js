@@ -43,6 +43,16 @@ const fx = {
     ["mbid-ailleurs", "Odile Marchetti", "teacher"],
     ["mbid-ailleurs-2", "Le Quintette du Port", "supporting musician"],
   ],
+  influences_artiste: {
+    qid: "Q0",
+    liste: [
+      { sens: "influence_par", qid: "Q1", nom: NOMS[7], mbid: mbid(NOMS[7]) },
+      { sens: "influence_par", qid: "Q2", nom: "Nina Simone", mbid: null },
+      { sens: "influence_par", qid: "Q3", nom: "Can", mbid: null },
+      { sens: "a_influence", qid: "Q4", nom: NOMS[1], mbid: mbid(NOMS[1]) },
+      { sens: "a_influence", qid: "Q5", nom: "Les Rivages Lents", mbid: null },
+    ],
+  },
   credits_piste: [
     { personne: "Anaïs Fournel", role: "Contrebasse", pistes: "", discogs_artist_id: null },
     { personne: "Théo Vasseur", role: "Producteur", pistes: "", discogs_artist_id: null },
@@ -173,7 +183,7 @@ test("parcours, autour d'un album", async ({ page }) => {
   await page.locator("#grille .album__pochette--pleine").first().waitFor();
   await page.locator("#grille .album__lecture").nth(3).click({ force: true });
   await expect(page.locator("#parcours-autour")).toBeVisible({ timeout: 15000 });
-  await expect(page.locator(".parcours-autour__section")).toHaveCount(4);
+  await expect(page.locator(".parcours-autour__section")).toHaveCount(5);
   await page.waitForTimeout(800);
   await page.locator(".parcours-autour__album").nth(2).hover();
   await page.waitForTimeout(300);

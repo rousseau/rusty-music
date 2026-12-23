@@ -38,7 +38,7 @@ import "./accueil.js"; // l'ordre d'exécution : voir main.js
 // position t-SNE, tempo, énergie, année) et les pochettes (`pochette`) — rien
 // de neuf côté moteur. Un morceau pas encore analysé reste dessiné, en gris.
 import {
-  $, fileAttente, invoke, navigation, pochette, remonter, txt, vue,
+  $, fileAttente, invoke, navigation, ouvrirLien, pochette, remonter, txt, vue,
 } from "./socle.js";
 import { carte } from "./carte.js";
 import { couleursFamilles } from "./familles.js";
@@ -1093,9 +1093,10 @@ async function avancerArtiste(qui, avant) {
  *    sont cliquables.
  * (Les crédits du morceau restent dans l'inspecteur, à droite : pas de
  * doublon.)
- * Rien n'est inventé : une source vide se tait. Les influences au sens
- * propre ne sont dans aucune de ces sources (MusicBrainz n'en garde pas) ;
- * elles viendront d'une source à part, citée.
+ *  - Influences, dans les deux sens (`influences_artiste`, Wikidata, P737
+ *    « influencé par ») : MusicBrainz n'en garde pas. Le nom de la source
+ *    ouvre la page Wikidata de l'artiste, pour vérifier.
+ * Rien n'est inventé : une source vide se tait.
  */
 
 const autourEl = $("parcours-autour");
@@ -1110,9 +1111,12 @@ const RELATIONS = {
   sibling: "famille", "parent": "famille", married: "famille", "involved with": "proche",
 };
 
-function section(titre, source) {
+/// Une section ; `ordre` la place (les réponses arrivent dans le désordre de
+/// leurs sources, l'écran les range : albums, influences, liens, artistes).
+function section(titre, source, ordre = 0) {
   const s = document.createElement("section");
   s.className = "parcours-autour__section";
+  s.style.order = String(ordre);
   const h = document.createElement("h3");
   h.textContent = titre;
   const src = document.createElement("span");
@@ -1265,7 +1269,8 @@ async function construireAutour(m) {
       ["Sonne proche, sorti après", voisins.filter((v) => !v.avant)],
     ]) {
       if (!liste.length) continue;
-      const [s, rang] = section(titre, "empreinte sonore, calculée en local");
+      const [s, rang] = section(titre, "empreinte sonore, calculée en local", 1);
+      rang.classList.add("parcours-autour__rangee--defile");
       liste.sort((a, b) => a.distance - b.distance)
         .forEach((v) => rang.appendChild(carteAlbumProche(v, 1 - v.distance / dmax)));
       corps.appendChild(s);
@@ -1281,7 +1286,7 @@ async function construireAutour(m) {
   }
   if (!encore()) return;
   if (proches.length) {
-    const [s, rang] = section("Artistes qui sonnent proche", "empreinte sonore, calculée en local");
+    const [s, rang] = section("Artistes qui sonnent proche", "empreinte sonore, calculée en local", 4);
     proches.forEach(([nom]) => rang.appendChild(pastilleArtiste(nom, null, "", true)));
     corps.appendChild(s);
   }
@@ -1299,13 +1304,60 @@ async function construireAutour(m) {
   if (liens.length) {
     await chargerArtistesDecouvrir();
     if (!encore()) return;
-    const [s, rang] = section(`Liens de ${m.artiste}`, "MusicBrainz");
+    const [s, rang] = section(`Liens de ${m.artiste}`, "MusicBrainz", 3);
     liens.forEach(([dst, nom, relation]) => {
       const local = artistesDecouvrables.find((a) => a.mbid === dst);
       rang.appendChild(pastilleArtiste(local?.name ?? nom, dst, RELATIONS[relation] ?? relation, !!local));
     });
     corps.appendChild(s);
   } else rien.push(t.artist_mbid ? "liens d'artiste (aucun connu de MusicBrainz)" : "liens d'artiste (artiste pas encore relié à MusicBrainz)");
+
+  // Influences, d'après Wikidata.
+  let inf = null;
+  if (t.artist_mbid) {
+    try {
+      inf = await invoke("influences_artiste", { mbid: t.artist_mbid, contact: contactMb() });
+    } catch {
+      inf = null; // hors ligne : le bloc se tait
+    }
+  }
+  if (!encore()) return;
+  if (inf?.liste?.length) {
+    await chargerArtistesDecouvrir();
+    if (!encore()) return;
+    const [s, rang] = section(`Influences de ${m.artiste}`, "Wikidata", 2);
+    const src = s.querySelector(".parcours-autour__source");
+    if (inf.qid) {
+      src.classList.add("parcours-autour__source--lien");
+      src.tabIndex = 0;
+      src.title = "Voir la page Wikidata de l'artiste";
+      src.addEventListener("click", () => ouvrirLien(`https://www.wikidata.org/wiki/${inf.qid}`));
+    }
+    rang.remove();
+    for (const [sens, libelle] of [["influence_par", "a été influencé par"], ["a_influence", "a influencé"]]) {
+      const liste = inf.liste.filter((i) => i.sens === sens);
+      if (!liste.length) continue;
+      const ligne = document.createElement("div");
+      ligne.className = "parcours-autour__rangee";
+      const tag = document.createElement("span");
+      tag.className = "parcours-autour__sens";
+      tag.textContent = libelle;
+      ligne.appendChild(tag);
+      // Ceux de la bibliothèque d'abord : c'est là qu'on peut aller.
+      const avec = liste.map((i) => ({ i, local: artistesDecouvrables.find((a) => i.mbid && a.mbid === i.mbid) }))
+        .sort((a, b) => Number(!!b.local) - Number(!!a.local));
+      avec.slice(0, 24).forEach(({ i, local }) =>
+        ligne.appendChild(pastilleArtiste(local?.name ?? i.nom, i.mbid, "", !!local)));
+      if (avec.length > 24) {
+        const plus = document.createElement("span");
+        plus.className = "parcours-autour__sous";
+        plus.textContent = `et ${avec.length - 24} autres`;
+        ligne.appendChild(plus);
+      }
+      s.appendChild(ligne);
+    }
+    corps.appendChild(s);
+  } else if (t.artist_mbid && inf) rien.push("influences (aucune dans Wikidata)");
 
   if (rien.length) {
     const n = document.createElement("p");

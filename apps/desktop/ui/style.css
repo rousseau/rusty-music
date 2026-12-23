@@ -3365,6 +3365,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 }
 .parcours-autour__source { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--mut); }
 .parcours-autour__rangee { display: flex; flex-wrap: wrap; gap: 10px; }
+.parcours-autour__rangee--defile { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
 .parcours-autour__album {
   width: 112px; cursor: pointer; display: flex; flex-direction: column; gap: 3px;
   opacity: calc(.55 + .45 * var(--proche, 1));
@@ -3386,4 +3387,8 @@ button.parcours-autour__artiste { cursor: pointer; }
 button.parcours-autour__artiste:hover { border-color: var(--accent); }
 .parcours-autour__artiste small { color: var(--mut); font-size: 11px; }
 .parcours-autour__artiste--ailleurs { background: transparent; color: var(--mut); }
+.parcours-autour__source--lien { cursor: pointer; text-decoration: underline dotted; }
+.parcours-autour__source--lien:hover { color: var(--accent); }
+.parcours-autour__sens { align-self: center; min-width: 140px; color: var(--mut); font-size: 12px; font-style: italic; }
+.parcours-autour__section > .parcours-autour__rangee + .parcours-autour__rangee { margin-top: 8px; }
 .parcours-autour__note { margin: 0; color: var(--mut); font-size: 12px; }

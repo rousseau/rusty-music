@@ -168,6 +168,8 @@ const fixtures = {
   start_critiques: null,
   start_lastfm: null,
   artist_links: [],
+  // Les influences d'après Wikidata (« Autour ») : aucune dans la base de test.
+  influences_artiste: { qid: "", liste: [] },
   completer_lancer: null,
   completer_arreter: () => {},
   completer_annuler: 0,

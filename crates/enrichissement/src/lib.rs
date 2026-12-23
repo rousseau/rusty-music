@@ -25,3 +25,4 @@ pub mod musicbrainz;
 pub mod pochette;
 pub mod popularite;
 pub mod theaudiodb;
+pub mod wikidata;
