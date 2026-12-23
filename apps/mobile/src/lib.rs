@@ -164,6 +164,48 @@ pub(crate) struct EtatLecture {
     pub pochette: Option<PathBuf>,
 }
 
+/// `racine` porte-t-elle une valise, entière ou non ? Un envoi interrompu
+/// laisse un dossier sans manifeste, que rien n'affiche mais qui prend sa place.
+fn contenu_de_valise(racine: &Path) -> bool {
+    racine.join("valise.json").is_file()
+        || racine.join("base.sqlite").is_file()
+        || racine.join("audio").is_dir()
+}
+
+/// Dit au Mac la place libre, une fois les valises retirées (`devicectl` ne la
+/// donne pas) : il lance l'app, puis lit ce fichier avant d'envoyer. `le`
+/// (millisecondes) distingue cette réponse de celle d'un lancement précédent.
+/// `statvfs` et non la capacité « pour un usage important » d'iOS : celle-ci
+/// compte de l'espace récupérable qu'un transfert n'obtient pas toujours.
+fn ecrire_place(dossier: &Path) {
+    let Some(libre) = place_libre(dossier) else {
+        return;
+    };
+    let le = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let texte = serde_json::json!({ "libre": libre, "le": le }).to_string();
+    if let Err(e) = std::fs::write(dossier.join("place.json"), texte) {
+        tracing::warn!("place libre non écrite : {e}");
+    }
+}
+
+/// Octets libres sur le volume de `dossier`.
+fn place_libre(dossier: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let chemin = std::ffi::CString::new(dossier.as_os_str().as_bytes()).ok()?;
+    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY : `chemin` finit par un zéro, et `s` n'est lu que si l'appel l'a rempli.
+    let s = unsafe {
+        if libc::statvfs(chemin.as_ptr(), s.as_mut_ptr()) != 0 {
+            return None;
+        }
+        s.assume_init()
+    };
+    #[allow(clippy::unnecessary_cast)] // la largeur des champs dépend du système
+    Some(s.f_bavail as u64 * s.f_frsize as u64)
+}
+
 /// Supprime les valises que le Mac a remplacées : il dépose leurs noms dans
 /// `a-retirer.json` après avoir repris leurs écoutes (`devicectl` ne sait pas
 /// supprimer un fichier sur l'iPhone). La valise ouverte attend le prochain
@@ -179,11 +221,9 @@ pub(crate) fn retirer_valises_remplacees(dossier: &Path, ouverte: Option<&Path>)
     let mut restants = Vec::new();
     for nom in noms {
         let racine = dossier.join(&nom);
-        // Un nom simple, et un dossier qui est bien une valise.
-        if nom.contains(['/', '\\'])
-            || nom.starts_with('.')
-            || !racine.join("valise.json").is_file()
-        {
+        // Un nom simple, et un dossier qui est bien une valise, même restée
+        // incomplète après un envoi interrompu.
+        if nom.contains(['/', '\\']) || nom.starts_with('.') || !contenu_de_valise(&racine) {
             continue;
         }
         if ouverte == Some(racine.as_path()) {
@@ -964,6 +1004,10 @@ pub fn run() {
         .setup(|app| {
             let dossier = dossier_valises(app);
             tracing::info!(dossier = %dossier.display(), "dossier des valises");
+            // Avant d'ouvrir quoi que ce soit : le Mac relance l'app pour vider
+            // les anciennes valises, et attend la place libre.
+            retirer_valises_remplacees(&dossier, None);
+            ecrire_place(&dossier);
             let cache = app
                 .path()
                 .app_cache_dir()
@@ -1058,6 +1102,51 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_retrait_prend_aussi_les_valises_incompletes() {
+        let dossier = std::env::temp_dir().join(format!("rusty-retrait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        let creer = |rel: &str| {
+            let p = dossier.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        creer("entiere/valise.json");
+        creer("incomplete/audio/a/1.mp3");
+        creer("gardee/valise.json");
+        creer("ouverte/valise.json");
+        creer("appairages/mac.json");
+        creer(".bibliotheque/valise.json");
+        std::fs::write(
+            dossier.join("a-retirer.json"),
+            r#"["entiere","incomplete","ouverte","appairages",".bibliotheque","../ailleurs"]"#,
+        )
+        .unwrap();
+
+        retirer_valises_remplacees(&dossier, Some(&dossier.join("ouverte")));
+        for (nom, reste) in [
+            ("entiere", false),
+            ("incomplete", false),
+            ("gardee", true),
+            ("ouverte", true),
+            ("appairages", true),
+            (".bibliotheque", true),
+        ] {
+            assert_eq!(dossier.join(nom).exists(), reste, "{nom}");
+        }
+        // La valise ouverte part au lancement suivant.
+        retirer_valises_remplacees(&dossier, None);
+        assert!(!dossier.join("ouverte").exists());
+        assert!(!dossier.join("a-retirer.json").exists());
+
+        ecrire_place(&dossier);
+        let place: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dossier.join("place.json")).unwrap()).unwrap();
+        assert!(place["libre"].as_u64().unwrap() > 0);
+        assert!(place["le"].as_u64().unwrap() > 0);
+        std::fs::remove_dir_all(&dossier).unwrap();
+    }
 
     #[test]
     fn la_copie_d_un_album_range_deux_fois_est_laissee() {

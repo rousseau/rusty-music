@@ -8112,3 +8112,17 @@ notes suspectes.
 Limites : un renommage de casse seule sur un disque insensible à la casse, et
 un fichier renommé **et** retagué d'un coup, restent un retrait plus un ajout.
 La migration n° 20 rend la base illisible pour une version antérieure.
+
+## Envoi d'une valise : la place d'abord — 23 déc. 2026
+
+« The specified file could not be transferred » : l'iPhone était plein.
+`devicectl` ne le dit pas, et chaque envoi interrompu laissait un dossier sans
+`valise.json`, que ni l'app ni le Mac ne montraient (6 Go pour deux essais). De
+plus l'ancienne valise ne partait qu'après l'arrivée de la nouvelle.
+
+L'envoi par le câble prépare maintenant la valise, reprend les écoutes, fait
+vider les anciennes valises et les restes par l'app relancée, lit la place
+libre qu'elle écrit (`place.json`), puis envoie. Le Wi-Fi ne change pas : il
+reprend les morceaux déjà présents, il lui faut donc l'ancienne valise.
+
+Limite : un envoi interrompu laisse l'iPhone sans valise jusqu'au suivant.
