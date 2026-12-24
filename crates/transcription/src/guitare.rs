@@ -21,6 +21,8 @@
 //! Premier jet (26 nov.), sans banc : à régler contre des tablatures
 //! publiées comme l'a été celui de la basse.
 
+use crate::accords::formes::{self, Forme};
+use crate::accords::Segment;
 use crate::Note;
 
 /// Accordage standard, de la corde grave (mi2) à l'aiguë (mi4), en MIDI.
@@ -176,26 +178,130 @@ pub fn preparer(mut notes: Vec<Note>, accordage: &[u8; 6]) -> Vec<Note> {
 /// Pose corde et frette sur des notes [`preparer`]ées : le chemin de doigtés
 /// le moins cher sur tout le morceau.
 pub fn poser(notes: &mut [Note], accordage: &[u8; 6]) {
-    let groupes = accords(notes);
-    if groupes.is_empty() {
-        return;
-    }
-    let candidats: Vec<Vec<Vec<(u8, u8)>>> = groupes
+    poser_selon_accords(notes, accordage, &[]);
+}
+
+/// Ce que gagne un doigté dont toutes les notes tombent dans une forme de
+/// l'accord du moment : de quoi préférer la forme à deux frettes de
+/// déplacement de moins.
+const BONUS_FORME: f32 = 2.0;
+
+/// Comme [`poser`], mais guidé par les accords du morceau
+/// ([`crate::accords`]) : un doigté qui tombe dans une forme de l'accord du
+/// moment ([`formes::formes`]) coûte [`BONUS_FORME`] de moins — c'est la
+/// forme que plaque le guitariste, pas la position la moins chère pour les
+/// seules notes entendues. Rend, pour chaque segment, la forme retenue (le
+/// diagramme à montrer) : celle où tombent le plus de doigtés du chemin,
+/// sinon la plus proche de la main, sinon la première (ouverte ou la plus
+/// basse) ; `None` pour un segment sans accord.
+pub fn poser_selon_accords(
+    notes: &mut [Note],
+    accordage: &[u8; 6],
+    segments: &[Segment],
+) -> Vec<Option<Forme>> {
+    // Les formes ne valent que pour l'accordage standard.
+    let guide = *accordage == STANDARD;
+    let formes_seg: Vec<Vec<Forme>> = segments
         .iter()
-        .map(|g| {
-            let h: Vec<u8> = g.iter().map(|&i| notes[i].hauteur).collect();
-            let mut c = doigtes(&h, accordage);
-            c.sort_by(|a, b| cout_propre(a).total_cmp(&cout_propre(b)));
-            c.truncate(CANDIDATS);
-            c
+        .map(|s| match (&s.accord, guide) {
+            (Some(a), true) => formes::formes(a),
+            _ => Vec::new(),
         })
         .collect();
+    let groupes = accords(notes);
+    // Le segment de chaque groupe, par l'attaque de sa première note.
+    let seg_de: Vec<Option<usize>> = groupes
+        .iter()
+        .map(|g| {
+            let t = notes[g[0]].debut_s;
+            let i = segments.partition_point(|s| s.debut_s <= t);
+            i.checked_sub(1).filter(|&i| t < segments[i].fin_s)
+        })
+        .collect();
+    let dans_une_forme = |k: usize, d: &[(u8, u8)]| -> Option<usize> {
+        let f = &formes_seg[seg_de[k]?];
+        f.iter()
+            .position(|f| !d.is_empty() && d.iter().all(|&(c, fr)| f.contient(c, fr)))
+    };
+    let cout = |k: usize, d: &[(u8, u8)]| -> f32 {
+        cout_propre(d) - dans_une_forme(k, d).map_or(0.0, |_| BONUS_FORME)
+    };
+    let mut choisis: Vec<Option<usize>> = vec![None; groupes.len()];
+    if !groupes.is_empty() {
+        let candidats: Vec<Vec<Vec<(u8, u8)>>> = groupes
+            .iter()
+            .enumerate()
+            .map(|(k, g)| {
+                let h: Vec<u8> = g.iter().map(|&i| notes[i].hauteur).collect();
+                let mut c = doigtes(&h, accordage);
+                c.sort_by(|a, b| cout(k, a).total_cmp(&cout(k, b)));
+                c.truncate(CANDIDATS);
+                c
+            })
+            .collect();
+        poser_chemin(notes, &groupes, &candidats, &cout, &mut choisis);
+        for (k, c) in choisis.iter_mut().enumerate() {
+            *c = c.and_then(|j| dans_une_forme(k, &candidats[k][j]));
+        }
+    }
+    // La forme de chaque segment.
+    formes_seg
+        .iter()
+        .enumerate()
+        .map(|(s, f)| {
+            if f.is_empty() {
+                return None;
+            }
+            let ks: Vec<usize> = (0..groupes.len())
+                .filter(|&k| seg_de[k] == Some(s))
+                .collect();
+            let mut votes = vec![0usize; f.len()];
+            for &k in &ks {
+                if let Some(i) = choisis[k] {
+                    votes[i] += 1;
+                }
+            }
+            let meilleure = (0..f.len())
+                .filter(|&i| votes[i] > 0)
+                .max_by(|&a, &b| votes[a].cmp(&votes[b]).then(b.cmp(&a)));
+            let main_seg: Vec<u8> = ks
+                .iter()
+                .flat_map(|&k| groupes[k].iter().filter_map(|&i| notes[i].frette))
+                .filter(|&fr| fr > 0)
+                .collect();
+            let proche = (!main_seg.is_empty()).then(|| {
+                let m = main_seg.iter().map(|&x| x as f32).sum::<f32>() / main_seg.len() as f32;
+                (0..f.len())
+                    .min_by(|&a, &b| {
+                        let da = (f[a].position().unwrap_or(0) as f32 - m).abs();
+                        let db = (f[b].position().unwrap_or(0) as f32 - m).abs();
+                        da.total_cmp(&db)
+                    })
+                    .unwrap_or(0)
+            });
+            Some(f[meilleure.or(proche).unwrap_or(0)].clone())
+        })
+        .collect()
+}
+
+/// Le coût propre d'un doigté au rang `k` du chemin.
+type CoutDoigte<'a> = dyn Fn(usize, &[(u8, u8)]) -> f32 + 'a;
+
+/// Le plus court chemin de doigtés (Viterbi) ; `choisis` reçoit le rang du
+/// candidat retenu pour chaque groupe.
+fn poser_chemin(
+    notes: &mut [Note],
+    groupes: &[Vec<usize>],
+    candidats: &[Vec<Vec<(u8, u8)>>],
+    cout: &CoutDoigte<'_>,
+    choisis: &mut [Option<usize>],
+) {
     // Viterbi : coût cumulé et prédécesseur de chaque candidat.
     let mut couts: Vec<Vec<f32>> = Vec::with_capacity(groupes.len());
     let mut retours: Vec<Vec<usize>> = Vec::with_capacity(groupes.len());
     // La position de la main après chaque candidat, sur son meilleur chemin.
     let mut mains: Vec<Vec<Option<u8>>> = Vec::with_capacity(groupes.len());
-    couts.push(candidats[0].iter().map(|d| cout_propre(d)).collect());
+    couts.push(candidats[0].iter().map(|d| cout(0, d)).collect());
     retours.push(vec![0; candidats[0].len()]);
     mains.push(candidats[0].iter().map(|d| main(d)).collect());
     for k in 1..groupes.len() {
@@ -220,7 +326,7 @@ pub fn poser(notes: &mut [Note], accordage: &[u8; 6]) {
                     (meilleur, j_meilleur) = (c, j);
                 }
             }
-            c_k.push(meilleur + cout_propre(d));
+            c_k.push(meilleur + cout(k, d));
             r_k.push(j_meilleur);
             m_k.push(main(d).or(mains[k - 1].get(j_meilleur).copied().flatten()));
         }
@@ -234,6 +340,7 @@ pub fn poser(notes: &mut [Note], accordage: &[u8; 6]) {
         .unwrap_or(0);
     for k in (0..groupes.len()).rev() {
         if let Some(d) = candidats[k].get(j) {
+            choisis[k] = Some(j);
             for (&i, &(corde, frette)) in groupes[k].iter().zip(d) {
                 notes[i].corde = Some(corde);
                 notes[i].frette = Some(frette);
@@ -246,6 +353,7 @@ pub fn poser(notes: &mut [Note], accordage: &[u8; 6]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accords::{Accord, Nature};
 
     fn note(debut: f32, hauteur: u8) -> Note {
         Note {
@@ -311,5 +419,50 @@ mod tests {
             appuyees.iter().max().unwrap(),
         );
         assert!(max - min <= 5, "frettes {appuyees:?}");
+    }
+    fn segment(debut: f32, fin: f32, fondamentale: u8, nature: Nature) -> Segment {
+        let a = Accord {
+            fondamentale,
+            nature,
+        };
+        Segment {
+            debut_s: debut,
+            fin_s: fin,
+            accord: Some(a),
+            nom: a.nom(),
+        }
+    }
+
+    /// Si3 et ré4 seuls : sans accord, si à vide et ré à la 7e case de la
+    /// corde de sol (le moins cher) ; sous un sol majeur, la forme de mi
+    /// barrée en 3e case (si en 4e sur sol, ré en 3e sur si), et c'est elle
+    /// que montre le diagramme.
+    #[test]
+    fn l_accord_guide_le_doigte_vers_sa_forme() {
+        let n = vec![note(0.0, 59), note(0.0, 62)];
+        let mut libre = preparer(n.clone(), &STANDARD);
+        poser(&mut libre, &STANDARD);
+        let pos = |n: &[Note]| -> Vec<(u8, u8)> {
+            n.iter()
+                .map(|n| (n.corde.unwrap(), n.frette.unwrap()))
+                .collect()
+        };
+        assert_eq!(pos(&libre), [(4, 0), (3, 7)]);
+        let mut guide = preparer(n, &STANDARD);
+        let f = poser_selon_accords(&mut guide, &STANDARD, &[segment(0.0, 1.0, 7, Nature::Maj)]);
+        assert_eq!(pos(&guide), [(3, 4), (4, 3)]);
+        let f = f[0].as_ref().unwrap();
+        assert_eq!(f.barre, Some(3));
+        assert_eq!(f.frettes[0], Some(3));
+    }
+
+    #[test]
+    fn un_segment_sans_note_montre_la_premiere_forme() {
+        let mut n = vec![note(0.0, 52)];
+        let f = poser_selon_accords(&mut n, &STANDARD, &[segment(1.0, 2.0, 9, Nature::Min)]);
+        assert_eq!(
+            f[0].as_ref().unwrap().frettes,
+            [None, Some(0), Some(2), Some(2), Some(1), Some(0)]
+        );
     }
 }

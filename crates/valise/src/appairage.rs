@@ -5,10 +5,16 @@
 //!
 //! **Appairage au câble.** Le Mac tire un jeton au hasard et le dépose avec
 //! [`FICHIER`] dans les Documents de l'app compagnon, par `devicectl`, au
-//! prochain envoi ou passage par câble. Son serveur refuse toute requête qui
-//! ne le porte pas ; « Oublier l'iPhone » l'efface. Le jeton circule en clair
-//! sur le réseau local (HTTP, pas de TLS) : il protège d'un voisin de Wi-Fi
-//! curieux, pas d'un attaquant qui écoute le réseau.
+//! prochain envoi ou passage par câble ; « Oublier l'iPhone » l'efface.
+//!
+//! **Chacun prouve qu'il a le jeton, sans l'envoyer.** L'iPhone tire un défi
+//! ([`route::DEFI`]) ; l'ordinateur y répond par une [`Preuve`], un HMAC du
+//! défi sous le jeton. L'iPhone ne dit rien de plus à une machine qui ne l'a
+//! pas donnée. Sa propre preuve, un second HMAC sur le même échange, accompagne
+//! ensuite chaque requête ([`Appairage::acces`]) et vaut [`DUREE_ACCES`]. Le
+//! reste n'est pas chiffré (HTTP, pas de TLS) : qui écoute le réseau voit
+//! passer la musique, et peut rejouer un accès le temps qu'il vaut ; Tailscale
+//! évite l'un et l'autre.
 //!
 //! **Pas de Bonjour.** Sur iOS, le multicast brut demande un droit qu'Apple
 //! accorde au cas par cas ; le fichier porte donc les adresses où chercher le
@@ -42,11 +48,13 @@
 //! le jouer ([`route::MORCEAU`]), par son chemin d'origine : le Mac ne sert
 //! qu'un chemin que sa base connaît.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 
 use crate::passage::Passage;
 use rusty_music_core::error::{Error, Result};
@@ -61,8 +69,15 @@ pub const VERSION: u32 = 1;
 /// Port d'écoute du Mac, hors des plages réservées.
 pub const PORT: u16 = 47391;
 
+/// Ce que vaut un accès. Assez pour une grosse valise d'une traite ; l'iPhone
+/// en demande un neuf chaque fois qu'il joint l'ordinateur.
+pub const DUREE_ACCES: Duration = Duration::from_secs(12 * 3600);
+
 /// Les chemins servis par le Mac.
 pub mod route {
+    /// `GET`, `Authorization: Defi <défi>` : l'ordinateur prouve qu'il a le
+    /// jeton ([`super::Preuve`]). La seule route ouverte sans accès.
+    pub const DEFI: &str = "/v1/defi";
     /// `GET` : le Mac répond son nom ([`super::Bonjour`]).
     pub const BONJOUR: &str = "/v1/bonjour";
     /// `GET` : le passage que le Mac tient en attente (204 s'il n'y en a pas).
@@ -107,6 +122,15 @@ pub struct Appairage {
     /// Où chercher le Mac, dans l'ordre (nom `.local`, adresses IPv4).
     #[serde(default)]
     pub adresses: Vec<String>,
+}
+
+/// Réponse de [`route::DEFI`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Preuve {
+    /// Quand l'ordinateur l'a donnée (secondes, à son horloge) : l'accès de
+    /// l'iPhone en part.
+    pub emis_le: u64,
+    pub preuve: String,
 }
 
 /// Réponse de [`route::BONJOUR`].
@@ -198,7 +222,7 @@ impl Appairage {
         Ok(Self {
             version: VERSION,
             mac,
-            jeton: nouveau_jeton()?,
+            jeton: alea()?,
             port,
             adresses,
         })
@@ -208,42 +232,126 @@ impl Appairage {
         serde_json::from_slice(&std::fs::read(chemin)?).map_err(|e| Error::Parsing(e.to_string()))
     }
 
-    /// Écrit le fichier, lisible par son seul propriétaire : il porte le jeton.
+    /// Écrit le fichier, lisible par son seul propriétaire dès sa création : il
+    /// porte le jeton.
     pub fn ecrire(&self, chemin: &Path) -> Result<()> {
         let json = serde_json::to_vec_pretty(self).map_err(|e| Error::Parsing(e.to_string()))?;
-        std::fs::write(chemin, json)?;
+        let provisoire = chemin.with_extension("json.part");
+        let _ = std::fs::remove_file(&provisoire);
+        let mut options = std::fs::File::options();
+        options.write(true).create_new(true);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(chemin, std::fs::Permissions::from_mode(0o600))?;
-        }
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&provisoire)?.write_all(&json)?;
+        std::fs::rename(&provisoire, chemin)?;
         Ok(())
     }
 
-    /// L'en-tête `Authorization` qu'attend le Mac.
-    pub fn autorisation(&self) -> String {
-        format!("Bearer {}", self.jeton)
+    /// Côté ordinateur : la preuve demandée par l'en-tête `Authorization` de
+    /// [`route::DEFI`], ou `None` si ce n'est pas un défi.
+    pub fn repondre_au_defi(&self, entete: Option<&str>) -> Option<Preuve> {
+        let defi = entete?.strip_prefix("Defi ")?;
+        est_un_defi(defi).then(|| {
+            let emis_le = maintenant();
+            Preuve {
+                emis_le,
+                preuve: hexa(
+                    &self
+                        .hmac("ordinateur", defi, emis_le)
+                        .finalize()
+                        .into_bytes(),
+                ),
+            }
+        })
     }
 
-    /// `entete` porte-t-il le jeton ? Comparaison en temps constant : la
-    /// durée de la réponse ne dit pas combien de caractères étaient justes.
+    /// Côté iPhone : l'en-tête `Authorization` des requêtes suivantes, si
+    /// `preuve` répond bien à `defi`. `None` : cette machine n'a pas le jeton.
+    pub fn acces(&self, defi: &str, preuve: &Preuve) -> Option<String> {
+        let emis_le = preuve.emis_le;
+        self.hmac("ordinateur", defi, emis_le)
+            .verify_slice(&octets(&preuve.preuve)?)
+            .ok()?;
+        let mienne = hexa(&self.hmac("iphone", defi, emis_le).finalize().into_bytes());
+        Some(format!("Acces {defi}.{emis_le}.{mienne}"))
+    }
+
+    /// Côté ordinateur : `entete` porte-t-il un accès encore valable ?
+    ///
+    /// `Bearer <jeton>` est celui des Rusty Valise d'avant le 24 décembre
+    /// 2026 : accepté pour qu'elles marchent encore le temps d'être mises à
+    /// jour.
     pub fn autorise(&self, entete: Option<&str>) -> bool {
-        let attendu = self.autorisation();
-        let Some(recu) = entete else { return false };
-        recu.len() == attendu.len()
-            && recu
-                .bytes()
-                .zip(attendu.bytes())
-                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                == 0
+        let Some(entete) = entete else { return false };
+        if let Some(jeton) = entete.strip_prefix("Bearer ") {
+            return egaux(jeton, &self.jeton);
+        }
+        self.acces_valable(entete, maintenant()).is_some()
+    }
+
+    fn acces_valable(&self, entete: &str, maintenant: u64) -> Option<()> {
+        let mut parts = entete.strip_prefix("Acces ")?.split('.');
+        let (defi, emis_le, preuve) = (parts.next()?, parts.next()?, parts.next()?);
+        let emis_le: u64 = emis_le.parse().ok()?;
+        // Une minute de marge : l'horloge peut avoir été remise à l'heure.
+        let frais = emis_le <= maintenant.saturating_add(60)
+            && maintenant.saturating_sub(emis_le) <= DUREE_ACCES.as_secs();
+        if !frais || !est_un_defi(defi) || parts.next().is_some() {
+            return None;
+        }
+        self.hmac("iphone", defi, emis_le)
+            .verify_slice(&octets(preuve)?)
+            .ok()
+    }
+
+    /// `role` sépare les deux preuves : celle de l'ordinateur ne peut pas
+    /// servir d'accès. Les champs n'ont pas de point, le découpage est unique.
+    fn hmac(&self, role: &str, defi: &str, emis_le: u64) -> Hmac<Sha256> {
+        Hmac::<Sha256>::new_from_slice(self.jeton.as_bytes())
+            .expect("HMAC accepte une clé de toute longueur")
+            .chain_update(format!("rusty-valise.{role}.{defi}.{emis_le}"))
     }
 }
 
-/// 24 octets du générateur du système, en hexadécimal.
-fn nouveau_jeton() -> Result<String> {
+/// Comparaison en temps constant : la durée de la réponse ne dit pas combien
+/// de caractères étaient justes.
+fn egaux(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// Secondes depuis 1970.
+fn maintenant() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Ce que [`alea`] produit, rien d'autre.
+fn est_un_defi(defi: &str) -> bool {
+    defi.len() == 48 && defi.bytes().all(|o| o.is_ascii_hexdigit())
+}
+
+fn hexa(octets: &[u8]) -> String {
+    octets.iter().map(|o| format!("{o:02x}")).collect()
+}
+
+fn octets(hexa: &str) -> Option<Vec<u8>> {
+    (hexa.is_ascii() && hexa.len().is_multiple_of(2)).then_some(())?;
+    (0..hexa.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hexa[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// 24 octets du générateur du système, en hexadécimal : un jeton, un défi.
+fn alea() -> Result<String> {
     let mut octets = [0u8; 24];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut octets)?;
-    Ok(octets.iter().map(|o| format!("{o:02x}")).collect())
+    Ok(hexa(&octets))
 }
 
 /// Ce que peut durer un silence de l'ordinateur pendant l'envoi d'un fichier,
@@ -267,8 +375,9 @@ pub struct Client {
 
 impl Client {
     /// Essaie `preferee` puis chaque adresse de l'appairage ; rend le client
-    /// de la première qui répond, et le nom du Mac. Un 401 arrête tout : le
-    /// Mac a oublié cet iPhone ([`Error::AccesRefuse`]).
+    /// de la première qui prouve avoir le jeton, et le nom du Mac. Une machine
+    /// qui ne le prouve pas n'est pas la bonne, on passe à la suivante
+    /// ([`Error::AccesRefuse`] si aucune ne le fait).
     pub fn joindre(a: &Appairage, preferee: Option<&str>) -> Result<(Self, Bonjour)> {
         Self::joindre_avec(a, preferee, SILENCE_MAX)
     }
@@ -307,17 +416,18 @@ impl Client {
                 .filter(|x| Some(*x) != preferee),
         );
         for adresse in adresses {
-            let client = Self {
+            let mut client = Self {
                 agent: agent.clone(),
                 fichiers: fichiers.clone(),
                 calculs: calculs.clone(),
                 base: format!("http://{adresse}:{}", a.port),
-                autorisation: a.autorisation(),
+                autorisation: String::new(),
             };
-            match client.bonjour() {
+            match client.entrer(a) {
                 Ok(b) => return Ok((client, b)),
-                Err(e @ Error::AccesRefuse(_)) => return Err(e),
-                Err(e) => derniere = e,
+                // Un refus en dit plus long qu'une adresse muette.
+                Err(e) if !matches!(derniere, Error::AccesRefuse(_)) => derniere = e,
+                Err(_) => {}
             }
         }
         Err(derniere)
@@ -327,6 +437,16 @@ impl Client {
     pub fn adresse(&self) -> &str {
         let sans_schema = self.base.trim_start_matches("http://");
         sans_schema.rsplit_once(':').map_or(sans_schema, |(h, _)| h)
+    }
+
+    /// Fait prouver à la machine qu'elle a le jeton, puis se présente à elle.
+    fn entrer(&mut self, a: &Appairage) -> Result<Bonjour> {
+        let defi = alea()?;
+        self.autorisation = format!("Defi {defi}");
+        let (code, corps) = self.envoyer("GET", route::DEFI, None)?;
+        attendre(code, 200, route::DEFI)?;
+        self.autorisation = a.acces(&defi, &json(&corps)?).ok_or_else(refus)?;
+        self.bonjour()
     }
 
     fn bonjour(&self) -> Result<Bonjour> {
@@ -515,7 +635,9 @@ impl Client {
 
 fn refus() -> Error {
     Error::AccesRefuse(
-        "le Mac ne reconnaît plus cet iPhone : rebrancher le câble pour l'appairer".into(),
+        "cet ordinateur ne reconnaît pas l'iPhone : mettre à jour Rusty Music, ou rebrancher \
+         le câble pour l'appairer"
+            .into(),
     )
 }
 
@@ -620,10 +742,86 @@ mod tests {
         let b = Appairage::nouveau("Mac".into(), PORT, Vec::new()).unwrap();
         assert_eq!(a.jeton.len(), 48);
         assert_ne!(a.jeton, b.jeton);
-        assert!(a.autorise(Some(&a.autorisation())));
-        assert!(!a.autorise(Some(&b.autorisation())));
+        for (qui, passe) in [(&a, true), (&b, false)] {
+            assert_eq!(a.autorise(Some(&format!("Bearer {}", qui.jeton))), passe);
+            assert_eq!(a.autorise(Some(&acces(qui))), passe);
+        }
         assert!(!a.autorise(Some("Bearer ")));
+        assert!(!a.autorise(Some("Acces ..")));
         assert!(!a.autorise(None));
+    }
+
+    /// Un accès obtenu de `a` par un iPhone au même jeton.
+    fn acces(a: &Appairage) -> String {
+        let defi = alea().unwrap();
+        let preuve = a.repondre_au_defi(Some(&format!("Defi {defi}"))).unwrap();
+        a.acces(&defi, &preuve).unwrap()
+    }
+
+    #[test]
+    fn la_preuve_ne_vaut_que_pour_son_defi_et_son_jeton() {
+        let a = Appairage::nouveau("Mac".into(), PORT, Vec::new()).unwrap();
+        let autre = Appairage::nouveau("Mac".into(), PORT, Vec::new()).unwrap();
+        let defi = alea().unwrap();
+        let demande = format!("Defi {defi}");
+        let preuve = a.repondre_au_defi(Some(&demande)).unwrap();
+        assert!(!preuve.preuve.contains(&a.jeton));
+        assert!(a.acces(&defi, &preuve).is_some());
+        assert!(a.acces(&alea().unwrap(), &preuve).is_none());
+        let fausse = autre.repondre_au_defi(Some(&demande)).unwrap();
+        assert!(a.acces(&defi, &fausse).is_none());
+        // La preuve de l'ordinateur ne sert pas d'accès.
+        let detournee = format!("Acces {defi}.{}.{}", preuve.emis_le, preuve.preuve);
+        assert!(!a.autorise(Some(&detournee)));
+        for mauvais in ["Defi ", "Defi x.y", "Bearer x", ""] {
+            assert!(a.repondre_au_defi(Some(mauvais)).is_none(), "{mauvais}");
+        }
+    }
+
+    #[test]
+    fn un_acces_expire_et_ne_se_prolonge_pas() {
+        let a = Appairage::nouveau("Mac".into(), PORT, Vec::new()).unwrap();
+        let entete = acces(&a);
+        let (la, duree) = (maintenant(), DUREE_ACCES.as_secs());
+        assert!(a.acces_valable(&entete, la + duree - 60).is_some());
+        assert!(a.acces_valable(&entete, la + duree + 60).is_none());
+        assert!(a.acces_valable(&entete, la - 3600).is_none());
+        let emis = entete.split('.').nth(1).unwrap();
+        let prolonge = entete.replace(emis, &(la + 30).to_string());
+        assert!(emis == (la + 30).to_string() || !a.autorise(Some(&prolonge)));
+    }
+
+    /// Une machine inconnue à l'adresse de l'ordinateur ne voit jamais le
+    /// jeton, qu'elle refuse ou qu'elle invente une preuve.
+    #[test]
+    fn le_jeton_ne_part_pas_vers_une_machine_inconnue() {
+        let fausse = r#"{"emis_le":1,"preuve":"00ff"}"#;
+        for reponse in [
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_string(),
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{fausse}",
+                fausse.len()
+            ),
+        ] {
+            let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = ecoute.local_addr().unwrap().port();
+            let fil = std::thread::spawn(move || {
+                let (mut flux, _) = ecoute.accept().unwrap();
+                let mut bloc = [0u8; 4096];
+                let n = flux.read(&mut bloc).unwrap();
+                flux.write_all(reponse.as_bytes()).unwrap();
+                String::from_utf8_lossy(&bloc[..n]).into_owned()
+            });
+            let a = Appairage::nouveau("Mac".into(), port, vec!["127.0.0.1".into()]).unwrap();
+            assert!(matches!(
+                Client::joindre(&a, None),
+                Err(Error::AccesRefuse(_))
+            ));
+            let vu = fil.join().unwrap();
+            assert!(vu.contains("Defi "), "{vu}");
+            assert!(!vu.contains(&a.jeton), "{vu}");
+        }
     }
 
     #[test]
@@ -678,31 +876,37 @@ mod tests {
     /// octets d'un fichier annoncé de 20 000, un toutes les 100 ms, et se tait
     /// sans raccrocher. `entete` : envoie-t-il seulement le début de réponse ?
     fn ordinateur(entete: bool, morceaux: usize) -> Appairage {
-        use std::io::Write;
         let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = ecoute.local_addr().unwrap().port();
+        let a = Appairage::nouveau("Mac".into(), port, vec!["127.0.0.1".into()]).unwrap();
+        let sien = a.clone();
         std::thread::spawn(move || {
             for flux in ecoute.incoming() {
                 let mut flux = flux.unwrap();
+                let sien = sien.clone();
                 std::thread::spawn(move || {
                     let mut recu = String::new();
                     let mut bloc = [0u8; 4096];
                     // Une demande de fichier finit par son corps JSON.
-                    let bonjour = loop {
+                    let accueil = loop {
                         let n = flux.read(&mut bloc).unwrap_or(0);
                         if n == 0 {
                             return;
                         }
                         recu.push_str(&String::from_utf8_lossy(&bloc[..n]));
-                        if recu.contains(route::BONJOUR) && recu.ends_with("\r\n\r\n") {
-                            break true;
+                        if recu.starts_with("GET ") && recu.ends_with("\r\n\r\n") {
+                            // `Preuve` à un défi, `Bonjour` ensuite.
+                            let defi = recu.find("Defi ").map(|i| &recu[i..i + 53]);
+                            break Some(match sien.repondre_au_defi(defi) {
+                                Some(p) => serde_json::to_string(&p).unwrap(),
+                                None => r#"{"mac":"Mac","version":1}"#.into(),
+                            });
                         }
                         if recu.ends_with('}') {
-                            break false;
+                            break None;
                         }
                     };
-                    if bonjour {
-                        let corps = r#"{"mac":"Mac","version":1}"#;
+                    if let Some(corps) = accueil {
                         let _ = write!(
                             flux,
                             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corps}",
@@ -724,7 +928,7 @@ mod tests {
                 });
             }
         });
-        Appairage::nouveau("Mac".into(), port, vec!["127.0.0.1".into()]).unwrap()
+        a
     }
 
     fn telecharger_de(a: &Appairage, nom: &str) -> (Result<u64>, Duration, bool) {
