@@ -503,28 +503,15 @@
           </div>
           <canvas id="parcours-canevas" class="parcours__canevas" role="img"
                   aria-label="La playlist en cours, dessinée"></canvas>
-          <!-- Dedans (`js/dedans.js`) : la forme du morceau en cours. -->
+          <!-- Dedans (`js/dedans.js`) : la forme du morceau en cours, en jardin. -->
           <div id="parcours-dedans" class="dedans" hidden>
-            <canvas id="dedans-forme" class="dedans__forme" role="img"
-                    aria-label="Les passages du morceau, reliés à leurs reprises"></canvas>
-            <div id="dedans-bas" class="dedans__bas" hidden>
-              <div class="dedans__reperes">
-                <h2 id="dedans-titre"></h2>
-                <p id="dedans-ligne"></p>
-                <p id="dedans-harmonie"></p>
-                <div class="dedans__gestes">
-                  <button id="dedans-comparer" class="bouton bouton--mince" type="button"
-                          title="Entendre le passage précédent de même lettre, puis celui-ci">Comparer</button>
-                  <button id="dedans-suivant" class="bouton bouton--mince" type="button"
-                          title="Aller tout de suite au passage suivant"></button>
-                  <span class="dedans__note" title="Calculés à partir du son, sans partition">Passages et accords estimés</span>
-                </div>
-              </div>
-              <div class="dedans__accord">
-                <strong id="dedans-accord"></strong>
-                <canvas id="dedans-notes" role="img"
-                        aria-label="L'accord entendu, sur un réseau de notes voisines"></canvas>
-              </div>
+            <canvas id="dedans-jardin" role="img"
+                    aria-label="Le morceau en jardin : ce qui revient fleurit de la même fleur"></canvas>
+            <div id="dedans-phrase" class="dedans__phrase" hidden>
+              <h2 id="dedans-titre"></h2>
+              <p id="dedans-ligne"></p>
+              <button id="dedans-comparer" type="button"
+                      title="Écouter le premier passage semblable, puis revenir à celui-ci. Les passages sont estimés d'après le son."></button>
             </div>
           </div>
           <div id="parcours-artistes" class="parcours__artistes" hidden></div>

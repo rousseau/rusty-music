@@ -1,61 +1,67 @@
 // « Dedans » : comment le morceau en cours est construit (24 déc. 2026).
 //
-// Un affichage du Parcours (`parcours.js`), qui remplace la courbe d'énergie :
-// elle comparait les morceaux entre eux, et ne disait rien d'un album calme.
-// Ici, tout vient du morceau lui-même :
-//  - ses passages, lettrés A, B, C ; un arc relie chaque passage à sa reprise
-//    (d'après The Shape of Song, Martin Wattenberg, 2001). Clic sur un
-//    passage : y aller. Clic sur un arc, ou « Comparer » : entendre le premier
-//    puis son retour ;
-//  - l'accord entendu, en ruban sous les passages et sur un réseau de notes où
-//    deux voisines s'accordent (quintes à l'horizontale, tierces en biais) ;
-//  - deux lignes de repères, pas plus : trop expliquer gâche l'écoute.
+// Un affichage du Parcours (`parcours.js`). La courbe d'énergie qu'il remplace
+// comparait les morceaux entre eux, et ne disait rien d'un album calme ; sa
+// première version (arcs, lettres, réseau de notes) était juste mais peu
+// claire. Ici, une seule image : un jardin qui pousse avec la musique.
+//  - De gauche à droite, le temps du morceau ; la lune (le soleil en thème
+//    clair) avance avec la tête de lecture. Une tige est haute où c'est fort.
+//  - Une musique qui revient fleurit, toujours de la même fleur ; un passage
+//    entendu une seule fois reste de l'herbe. Quand une fleur revient, toutes
+//    ses semblables s'éclairent et des lucioles vont de la première à elle.
+//  - Les étoiles brillent avec les notes qui sonnent (un douzième du ciel
+//    chacune). L'accord n'est dit qu'au survol.
+//  - Une phrase à la fois : trop expliquer gâche l'écoute.
+// Clic : aller à ce passage. « Réentendre la première fois » joue le premier
+// passage semblable, puis revient à celui-ci.
 //
 // Tout est calculé d'avance par le moteur (`forme_lecture`, `forme.rs`), lu à
-// la tête de lecture : rien n'écoute le son. Lettres et accords sont des
-// estimations, et la vue le dit.
+// la tête de lecture : rien n'écoute le son. Passages et accords sont des
+// estimations.
 //
 // Hors de la chaîne d'exécution (`main.js`) : ce module déclare, et ne dessine
 // qu'à l'appel de `dedans` par la boucle du Parcours.
 import { $, fileAttente, invoke, remonter } from "./socle.js";
-import { couleursFamilles } from "./familles.js";
 import { lecture, transport } from "./etat-lecture.js";
 import { deplacerLecture } from "./etabli-stems.js";
 
 const NOTES = ["Do", "Do♯", "Ré", "Mi♭", "Mi", "Fa", "Fa♯", "Sol", "La♭", "La", "Si♭", "Si"];
 const POLICE = "system-ui, sans-serif";
-const M = 22; // marge intérieure du canevas
-const PIED = 70; // hauteur des passages et des accords, sous les arcs
+const M = 18; // marge du jardin, à gauche et à droite
 const EXTRAIT_S = 8; // durée de chaque extrait comparé
+const TOUR = 2 * Math.PI;
 
-const cvForme = $("dedans-forme");
-const cvNotes = $("dedans-notes");
+const cv = $("dedans-jardin");
 const reduit = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const etat = {
   chemin: null, // le morceau dont on tient (ou attend) la forme
   forme: null,
+  passages: [], // ceux de `forme`, décrits par `decrire`
   attente: "", // ce qu'on dit tant qu'il n'y a pas de forme à dessiner
   jeton: 0,
-  arcs: [],
-  survol: null,
-  compare: null, // { arc, duree, retour, sautA } ; `sautA` : quand on y est allé, Infinity en route
-  accord: null, // le triangle éclairé, pour choisir le suivant près de lui
-  trace: [],
-  taille: "",
+  plantes: null, // { taille, liste } : semées une fois par taille de fenêtre
+  survol: null, // abscisse de la souris
+  compare: null, // { de, a, duree, retour, sautA } ; `sautA` : quand on y est allé, Infinity en route
   cle: "",
 };
 
-const lettre = (k) => (k < 26 ? String.fromCharCode(65 + k) : `${String.fromCharCode(65 + (k % 26))}′`);
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const nomAccord = (a) => `${NOTES[a.fondamentale]} ${a.mineur ? "mineur" : "majeur"}`;
+const borne = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const entre = (a, b, u) => a + (b - a) * u;
+const doux = (x) => borne(x) ** 2 * (3 - 2 * borne(x));
+/// Un hasard stable : la même graine sème toujours la même plante.
+const alea = (a, b = 0) => {
+  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+};
 
 /* ------------------------------------------------------------ données */
 
 async function charger(chemin) {
   const jeton = ++etat.jeton;
   Object.assign(etat, {
-    chemin, forme: null, arcs: [], survol: null, compare: null, accord: null, trace: [], cle: "",
+    chemin, forme: null, passages: [], plantes: null, survol: null, compare: null, cle: "",
     attente: "Recherche des passages du morceau…",
   });
   let forme = null;
@@ -72,14 +78,24 @@ async function charger(chemin) {
     return;
   }
   etat.forme = forme;
-  // Chaque passage, relié au précédent de même lettre. Les grands arcs d'abord :
-  // les petits se dessinent, et se cliquent, par-dessus.
-  const p = forme.passages;
-  p.forEach((q, j) => {
-    const i = p.findLastIndex((x, k) => k < j && x.famille === q.famille);
-    if (i >= 0) etat.arcs.push({ de: p[i], a: q, i, j });
+  etat.passages = decrire(forme);
+}
+
+/// Les passages, chacun avec ses semblables et sa plante. `fleur` : le rang de
+/// son espèce parmi les musiques qui reviennent, -1 si on ne l'entend qu'une
+/// fois ; `herbe` : son feuillage, pour que deux passages uniques qui se
+/// suivent se distinguent.
+function decrire(forme) {
+  const semblables = (p) => forme.passages.filter((x) => x.famille === p.famille);
+  const reviennent = [...new Set(forme.passages.filter((p) => semblables(p).length > 1).map((p) => p.famille))];
+  return forme.passages.map((p, i) => {
+    const memes = semblables(p);
+    const v = forme.energie.slice(Math.floor(p.debut_s * 2), Math.max(1, Math.ceil(p.fin_s * 2)));
+    return {
+      ...p, i, n: memes.indexOf(p), total: memes.length, fleur: reviennent.indexOf(p.famille), herbe: i % 3,
+      volume: v.reduce((x, y) => x + y, 0) / Math.max(1, v.length),
+    };
   });
-  etat.arcs.sort((x, y) => (y.a.fin_s - y.de.debut_s) - (x.a.fin_s - x.de.debut_s));
 }
 
 /// Où en est la lecture, en secondes, extrapolé depuis le dernier relevé (du
@@ -91,8 +107,8 @@ function position() {
   return Math.min(ms / 1000, etat.forme?.duree_s ?? Infinity);
 }
 
-/// Va à `s` secondes. La position est notée sans attendre le sondage : l'arc et
-/// les repères répondent au clic.
+/// Va à `s` secondes. La position est notée sans attendre le sondage : le
+/// jardin répond au clic.
 async function aller(s) {
   const duree = fileAttente.pistes.find((x) => x.path === etat.chemin)?.duration_ms;
   if (!duree) return;
@@ -102,20 +118,17 @@ async function aller(s) {
   l.lueA = performance.now();
 }
 
-const rangPassage = (t) => {
-  const p = etat.forme.passages;
-  const i = p.findIndex((x) => t < x.fin_s);
-  return i < 0 ? p.length - 1 : i;
-};
-const rangAccord = (t) => Math.max(0, etat.forme.accords.findLastIndex((a) => a.debut_s <= t));
+const passageA = (t) => etat.passages.find((x) => t < x.fin_s) ?? etat.passages.at(-1);
+const premier = (p) => etat.passages.find((x) => x.famille === p.famille);
+const accordA = (t) => etat.forme.accords.findLast((a) => a.debut_s <= t) ?? etat.forme.accords[0];
 
 /* ------------------------------------------------------------ comparer */
 
-/// Fait entendre le début d'un passage, puis celui de sa reprise.
-async function comparer(arc) {
-  const long = (p) => p.fin_s - p.debut_s;
-  etat.compare = { arc, duree: Math.min(EXTRAIT_S, long(arc.de), long(arc.a)), retour: false, sautA: Infinity };
-  await aller(arc.de.debut_s);
+/// Fait entendre le début du premier passage semblable, puis celui de `a`.
+async function comparer(a) {
+  const de = premier(a), long = (p) => p.fin_s - p.debut_s;
+  etat.compare = { de, a, duree: Math.min(EXTRAIT_S, long(de), long(a)), retour: false, sautA: Infinity };
+  await aller(de.debut_s);
   if (etat.compare) etat.compare.sautA = performance.now();
 }
 
@@ -125,14 +138,14 @@ function suivreComparaison(t) {
   const c = etat.compare;
   // Un sondage parti avant le saut peut encore rapporter l'ancienne position.
   if (!c || !(performance.now() - c.sautA > 800)) return;
-  const d = (c.retour ? c.arc.a : c.arc.de).debut_s;
+  const d = (c.retour ? c.a : c.de).debut_s;
   if (t < d - 1.5 || t > d + c.duree + 1.5) etat.compare = null;
   else if (t >= d + c.duree) {
     if (c.retour) etat.compare = null;
     else {
       c.retour = true;
       c.sautA = Infinity;
-      aller(c.arc.a.debut_s)
+      aller(c.a.debut_s)
         .catch((e) => {
           etat.compare = null;
           remonter(e, "dedans : comparer");
@@ -142,24 +155,28 @@ function suivreComparaison(t) {
   }
 }
 
-/* ------------------------------------------------------------ dessin */
+/* ------------------------------------------------------------ jardin */
 
-function couleurs() {
-  const s = getComputedStyle(document.documentElement);
-  const v = (n) => s.getPropertyValue(n).trim();
-  const clair = document.documentElement.dataset.theme === "clair";
-  return {
-    panel: v("--panel"), panel2: v("--panel2"), line: v("--line"), txt: v("--txt"), mut: v("--mut"),
-    sur: clair ? "#FFFFFF" : "#14120E", clair, teintes: couleursFamilles(),
-  };
-}
+/// Le jardin de nuit, et le même au petit matin pour le thème clair.
+const NUIT = {
+  ciel: ["#10202E", "#23414A", "#4E6A5C"], collines: ["#1E3A40", "#1B3435", "#182C2A"],
+  sol: ["#14231C", "#0A1310"], astre: "#FFF3D6", halo: "255, 240, 205", etoile: "255, 246, 224",
+  tige: 0.6, graine: 0.38, epi: "oklch(0.8 0.05 110)", clair: 0, texte: "#F4EEDF", fond: "rgb(8 16 16 / .72)",
+};
+const JOUR = {
+  ciel: ["#BFD9DC", "#DDE8DA", "#F7E9CB"], collines: ["#B9CFC0", "#A3C0A8", "#8DB091"],
+  sol: ["#6F9470", "#547A5B"], astre: "#FFF9E6", halo: "255, 250, 225", etoile: "255, 255, 255",
+  tige: 0.45, graine: 0.4, epi: "oklch(0.55 0.08 80)", clair: 0.1, texte: "#1C2B24", fond: "rgb(255 253 246 / .8)",
+};
 
-/// La couleur d'une note : le cercle des quintes sur le cercle des teintes, si
-/// bien que deux notes qui s'accordent ont des couleurs proches.
-const teinteNote = (n, c, a = 1, mineur = false) =>
-  `oklch(${(c.clair ? 0.6 : 0.76) - (mineur ? 0.14 : 0)} 0.13 ${((n * 7) % 12) * 30 + 25} / ${a})`;
+/// Les espèces : teinte (clarté, chroma, angle), pétales, largeur d'un pétale.
+const FLEURS = [
+  [0.8, 0.15, 62, 13, 0.17], [0.74, 0.16, 5, 5, 0.52], [0.8, 0.11, 300, 6, 0.3],
+  [0.88, 0.13, 100, 8, 0.24], [0.78, 0.11, 225, 5, 0.42], [0.76, 0.16, 35, 4, 0.5],
+];
+const espece = (k) => FLEURS[k % FLEURS.length];
 
-function toile(cv) {
+function toile() {
   const r = cv.getBoundingClientRect();
   if (r.width < 10 || r.height < 10) return null;
   const dpr = window.devicePixelRatio || 1;
@@ -170,256 +187,285 @@ function toile(cv) {
   }
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, r.width, r.height);
+  g.globalAlpha = 1;
   return [g, r.width, r.height];
 }
 
-function dessinerForme(t, c) {
-  const z = toile(cvForme);
+function halo(g, x, y, r, teintes) {
+  const d = g.createRadialGradient(x, y, 0, x, y, r);
+  teintes.forEach(([u, c]) => d.addColorStop(u, c));
+  g.fillStyle = d;
+  g.beginPath();
+  g.arc(x, y, r, 0, TOUR);
+  g.fill();
+}
+
+const point = (g, x, y, r) => {
+  g.beginPath();
+  g.arc(x, y, r, 0, TOUR);
+  g.fill();
+};
+
+/// Le volume à l'instant `s`, 0 à 1 (1 : le plus fort du morceau).
+function volume(s) {
+  const { energie } = etat.forme;
+  etat.forme.fort ??= Math.max(1, ...energie);
+  const i = borne(s * 2, 0, energie.length - 1), k = Math.floor(i);
+  return entre(energie[k], energie[k + 1] ?? energie[k], i - k) / etat.forme.fort;
+}
+
+/// Sème : une plante tous les quelques pixels, haute où la musique est forte.
+function semer(W, H) {
+  const taille = `${W}x${H}`;
+  if (etat.plantes?.taille === taille) return etat.plantes.liste;
+  const liste = [], pas = borne(W / 125, 6, 11);
+  for (let x = M + 2, i = 0; x < W - M; x += pas, i++) {
+    const px = x + (alea(i, 1) - 0.5) * pas * 0.9;
+    const t = borne((px - M) / (W - 2 * M)) * etat.forme.duree_s;
+    const p = passageA(t);
+    const fleurit = p.fleur >= 0 && i % 3 !== 1;
+    const part = fleurit ? 0.85 + 0.4 * alea(i, 2) : 0.55 + 0.5 * alea(i, 2);
+    liste.push({ x: px, t, p, i, fleurit, h: H * (0.05 + 0.36 * volume(t)) * part, loin: alea(i, 5) });
+  }
+  liste.sort((a, b) => b.loin - a.loin);
+  etat.plantes = { taille, liste };
+  return liste;
+}
+
+function dessinerCiel(g, W, H, sol, x, t, c, h) {
+  const d = g.createLinearGradient(0, 0, 0, sol);
+  c.ciel.forEach((q, i) => d.addColorStop(i / 2, q));
+  g.fillStyle = d;
+  g.fillRect(0, 0, W, sol + 1);
+  // Les étoiles : chacune a sa note, et brille quand elle sonne.
+  const { notes } = etat.forme;
+  const k = borne(Math.floor(t * 2), 0, notes.length / 12 - 1) * 12;
+  for (let i = 0; i < 84; i++) {
+    const ex = alea(i, 21) * W, ey = alea(i, 22) * H * 0.55;
+    if (ex < 250 && ey < 170) continue; // la phrase est là
+    const v = (notes[k + (i % 12)] ?? 0) / 255;
+    const scintille = reduit.matches ? 1 : 0.8 + 0.2 * Math.sin(h / 700 + i * 2.4);
+    g.fillStyle = `rgba(${c.etoile}, ${(0.16 + 0.74 * v) * scintille})`;
+    point(g, ex, ey, 0.7 + 1.3 * v * (0.5 + alea(i, 23)));
+  }
+  const y = H * (0.42 - 0.14 * Math.sin((Math.PI * t) / etat.forme.duree_s));
+  halo(g, x, y, H * 0.6, [[0, `rgba(${c.halo}, ${0.34 + 0.25 * volume(t)})`], [0.25, `rgba(${c.halo}, .12)`], [1, `rgba(${c.halo}, 0)`]]);
+  g.fillStyle = c.astre;
+  point(g, x, y, Math.max(9, H * 0.022));
+  c.collines.forEach((q, n) => {
+    g.fillStyle = q;
+    g.beginPath();
+    g.moveTo(0, sol + 1);
+    for (let u = 0; u <= W + 14; u += 14) {
+      g.lineTo(u, sol - H * (0.2 - 0.055 * n) * (0.45 + 0.3 * Math.sin((u / W) * 7 + n * 2.1) + 0.18 * Math.sin((u / W) * 17 + n * 5)));
+    }
+    g.lineTo(W + 14, sol + 1);
+    g.fill();
+  });
+  const s = g.createLinearGradient(0, sol, 0, H);
+  s.addColorStop(0, c.sol[0]);
+  s.addColorStop(1, c.sol[1]);
+  g.fillStyle = s;
+  g.fillRect(0, sol, W, H - sol);
+}
+
+/// Une fleur ouverte à `o` (0 à 1) ; `vif` : la musique qu'on entend est la sienne.
+function dessinerFleur(g, x, y, r, k, o, vif, c) {
+  const [l, chroma, teinte, petales, large] = espece(k);
+  const clarte = l - c.clair;
+  g.save();
+  g.translate(x, y);
+  if (vif) {
+    g.globalAlpha = 0.5;
+    halo(g, 0, 0, r * 3, [[0, `oklch(${l} ${chroma} ${teinte} / .8)`], [1, `oklch(${l} ${chroma} ${teinte} / 0)`]]);
+  }
+  g.globalAlpha = vif ? 1 : 0.78;
+  const L = r * o, B = r * large * (0.4 + 0.6 * o);
+  g.rotate(k);
+  for (let i = 0; i < petales; i++) {
+    g.fillStyle = `oklch(${clarte - (i % 2) * 0.06} ${chroma} ${teinte})`;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.bezierCurveTo(L * 0.35, -B * 1.25, L * 0.95, -B, L, 0);
+    g.bezierCurveTo(L * 0.95, B, L * 0.35, B * 1.25, 0, 0);
+    g.fill();
+    g.rotate(TOUR / petales);
+  }
+  g.fillStyle = `oklch(.42 .09 ${teinte + 30})`;
+  point(g, 0, 0, r * 0.2 * o);
+  g.restore();
+}
+
+/// La tête d'une herbe : épi, aigrette ou roseau.
+function dessinerHerbe(g, x, y, genre, i, c) {
+  g.globalAlpha = 0.7;
+  g.fillStyle = g.strokeStyle = c.epi;
+  if (genre === 0) {
+    for (let j = 0; j < 6; j++) {
+      const cote = j % 2 ? 1 : -1;
+      g.beginPath();
+      g.ellipse(x + cote * 2.4, y + j * 3.4, 1.4, 2.6, cote * 0.5, 0, TOUR);
+      g.fill();
+    }
+  } else if (genre === 1) {
+    g.lineWidth = 0.8;
+    g.beginPath();
+    for (let j = 0; j < 11; j++) {
+      const a = (j * TOUR) / 11 + i, r = 6.5;
+      g.moveTo(x, y);
+      g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+    }
+    g.stroke();
+    for (let j = 0; j < 11; j++) point(g, x + Math.cos((j * TOUR) / 11 + i) * 6.5, y + Math.sin((j * TOUR) / 11 + i) * 6.5, 1);
+  } else {
+    g.beginPath();
+    g.ellipse(x, y + 5, 2.3, 8, 0, 0, TOUR);
+    g.fill();
+  }
+}
+
+function dessinerPlante(g, H, sol, b, t, ici, c, h) {
+  const pousse = doux((t - b.t) / 2.6 + 0.08);
+  const vif = b.p.famille === ici.famille && pousse > 0;
+  const y0 = sol + (1 - b.loin) * H * 0.085;
+  const haut = b.h * (0.16 + 0.84 * pousse);
+  const vent = reduit.matches ? 0 : Math.sin(h / 1500 + b.x / 90) * 0.05 + (vif ? Math.sin(h / 420 + b.i) * 0.075 * volume(t) : 0);
+  const x = b.x + Math.sin(vent + (alea(b.i, 3) - 0.5) * 0.35) * haut, y = y0 - haut;
+  const vert = b.fleurit ? 145 : 150 + b.p.herbe * 14;
+  const l = pousse ? c.tige - 0.12 * b.loin + (vif ? 0.06 : 0) : c.graine;
+
+  g.lineCap = "round";
+  g.globalAlpha = pousse ? 1 : 0.5;
+  g.strokeStyle = `oklch(${l} .07 ${vert})`;
+  g.lineWidth = b.fleurit ? 1.8 : 1.5;
+  g.beginPath();
+  g.moveTo(b.x, y0);
+  g.quadraticCurveTo(b.x, y0 - haut * 0.6, x, y);
+  g.stroke();
+  if (!pousse) {
+    // Ce qui n'est pas encore venu : un bouton de la couleur qu'il prendra.
+    if (b.fleurit) {
+      g.globalAlpha = 0.65;
+      g.fillStyle = `oklch(.6 .09 ${espece(b.p.fleur)[2]})`;
+      g.beginPath();
+      g.ellipse(x, y, 2.1, 3.4, 0, 0, TOUR);
+      g.fill();
+    }
+    return;
+  }
+  const feuilles = haut > 26 ? (b.fleurit ? 2 : [3, 2, 0][b.p.herbe]) : 0;
+  g.fillStyle = `oklch(${l - 0.04} .07 ${vert})`;
+  for (let j = 1; j <= feuilles; j++) {
+    const u = j / (feuilles + 1.2), fx = entre(b.x, x, u * u), fy = y0 - haut * u;
+    const L = (8 + haut * 0.09) * (j % 2 ? 1 : -1), A = Math.abs(L);
+    g.beginPath();
+    g.moveTo(fx, fy);
+    g.quadraticCurveTo(fx + L * 0.5, fy - A * 0.75, fx + L, fy - A * 0.55);
+    g.quadraticCurveTo(fx + L * 0.6, fy + 1, fx, fy);
+    g.fill();
+  }
+  if (b.fleurit) {
+    const o = doux((t - b.t - 0.8) / 2.2);
+    const r = borne(H * 0.027, 7, 24) * (0.75 + 0.5 * alea(b.i, 7));
+    if (o > 0.02) dessinerFleur(g, x, y, r * (vif ? 1.18 : 1), b.p.fleur, o, vif, c);
+  } else if (b.i % 2) dessinerHerbe(g, x, y, b.p.herbe, b.i, c);
+}
+
+/// Des lucioles vont du premier passage semblable à celui qui refleurit.
+function dessinerLucioles(g, H, sol, xa, xb, k, h) {
+  const [l, chroma, teinte] = espece(k);
+  for (let i = 0; i < 16; i++) {
+    const u = (h / 6500 + alea(i, 9)) % 1, a = Math.sin(u * Math.PI);
+    const x = entre(xa + (alea(i, 11) - 0.5) * 40, xb, doux(u));
+    const y = sol - H * (0.2 + 0.13 * alea(i, 12)) - a * H * 0.12 + Math.sin(h / 600 + i) * 7;
+    g.globalAlpha = a * 0.3;
+    g.fillStyle = `oklch(${l} ${chroma} ${teinte})`;
+    point(g, x, y, 7);
+    g.globalAlpha = a;
+    g.fillStyle = `oklch(.95 .06 ${teinte})`;
+    point(g, x, y, 2);
+  }
+}
+
+/// Au survol : l'instant visé et son accord, sur le sol.
+function dessinerSurvol(g, W, H, sol, c) {
+  const x = borne(etat.survol, M, W - M);
+  const t = ((x - M) / (W - 2 * M)) * etat.forme.duree_s;
+  const a = accordA(t);
+  const texte = a ? `${mmss(t)} · ${NOTES[a.fondamentale]} ${a.mineur ? "mineur" : "majeur"} (estimé)` : mmss(t);
+  g.globalAlpha = 1;
+  g.font = `13px ${POLICE}`;
+  const w = g.measureText(texte).width + 18;
+  const gx = borne(x - w / 2, 6, W - w - 6), gy = Math.min(H - 30, sol + H * 0.09);
+  g.strokeStyle = c.fond;
+  g.lineCap = "round";
+  g.lineWidth = 24;
+  g.beginPath();
+  g.moveTo(gx + 12, gy + 12);
+  g.lineTo(gx + w - 12, gy + 12);
+  g.stroke();
+  g.fillStyle = c.texte;
+  g.textBaseline = "middle";
+  g.fillText(texte, gx + 9, gy + 12.5);
+  g.fillRect(x - 0.5, sol, 1, gy - sol);
+}
+
+function dessinerJardin(t) {
+  const z = toile();
   if (!z) return;
   const [g, W, H] = z;
-  g.textBaseline = "alphabetic";
+  const c = document.documentElement.dataset.theme === "clair" ? JOUR : NUIT;
   if (!etat.forme) {
-    g.fillStyle = c.mut;
-    g.font = `13px ${POLICE}`;
+    g.fillStyle = c.ciel[1];
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = c.texte;
+    g.font = `14px ${POLICE}`;
     g.textAlign = "center";
     g.fillText(etat.attente, W / 2, H / 2, W - 2 * M);
     g.textAlign = "left";
     return;
   }
-  const f = etat.forme;
-  const X = (s) => M + (s / f.duree_s) * (W - 2 * M);
-  const base = H - PIED, haut = Math.max(20, base - 24);
-  const ici = etat.compare ? (etat.compare.retour ? etat.compare.arc.j : etat.compare.arc.i) : rangPassage(t);
-  const teinte = (p) => c.teintes[p.famille % c.teintes.length];
-  const plusLong = Math.max(f.duree_s * 0.4, ...etat.arcs.map((a) => a.a.fin_s - a.de.debut_s));
-
-  for (const a of etat.arcs) {
-    const x1 = X(a.de.debut_s), x2 = X(a.de.fin_s), x3 = X(a.a.debut_s), x4 = X(a.a.fin_s);
-    const ho = haut * ((a.a.fin_s - a.de.debut_s) / plusLong) ** 0.8;
-    const ro = (x4 - x1) / 2, ri = Math.max(0, (x3 - x2) / 2), hi = ho * Math.min(0.96, ri / ro);
-    const p = new Path2D();
-    p.ellipse((x1 + x4) / 2, base, ro, ho, 0, Math.PI, 2 * Math.PI);
-    p.ellipse((x2 + x3) / 2, base, ri, hi, 0, 2 * Math.PI, Math.PI, true);
-    p.closePath();
-    a.trace = p;
-    const vif = etat.compare ? a === etat.compare.arc : a.i === ici || a.j === ici;
-    g.globalAlpha = etat.survol === a ? 0.85 : vif ? 0.62 : t > a.a.debut_s ? 0.3 : 0.15;
-    g.fillStyle = teinte(a.a);
-    g.fill(p);
-    // Un point file du premier passage vers son retour.
-    if (vif && !reduit.matches && transport.veutJouer) {
-      const an = Math.PI * (1 + ((performance.now() / 2600) % 1));
-      const m1 = (x1 + x2) / 2, m2 = (x3 + x4) / 2;
-      g.globalAlpha = 1;
-      g.fillStyle = c.txt;
-      g.beginPath();
-      g.arc((m1 + m2) / 2 + (Math.cos(an) * (m2 - m1)) / 2, base + (Math.sin(an) * (ho + hi)) / 2, 3.5, 0, 2 * Math.PI);
-      g.fill();
-    }
+  const h = performance.now(), sol = H * 0.86;
+  const X = (s) => M + (s / etat.forme.duree_s) * (W - 2 * M);
+  const ici = passageA(t);
+  // Pendant qu'on réentend la première fois, ce qui a poussé reste debout.
+  const venu = etat.compare ? Math.max(t, etat.compare.a.debut_s) : t;
+  dessinerCiel(g, W, H, sol, X(t), t, c, h);
+  for (const b of semer(W, H)) dessinerPlante(g, H, sol, b, venu, ici, c, h);
+  if (ici.n > 0 && !reduit.matches) {
+    const de = premier(ici);
+    dessinerLucioles(g, H, sol, X((de.debut_s + de.fin_s) / 2), X(t), ici.fleur, h);
   }
+  if (etat.survol !== null) dessinerSurvol(g, W, H, sol, c);
   g.globalAlpha = 1;
-  if (!etat.arcs.length) {
-    g.fillStyle = c.mut;
-    g.font = `13px ${POLICE}`;
-    g.textAlign = "center";
-    g.fillText("Aucune reprise trouvée : ce morceau avance sans revenir en arrière.", W / 2, base / 2, W - 2 * M);
-    g.textAlign = "left";
-  }
-
-  f.passages.forEach((p, i) => {
-    const x = X(p.debut_s) + 1, w = Math.max(1, X(p.fin_s) - X(p.debut_s) - 2);
-    g.globalAlpha = i === ici ? 1 : 0.55;
-    g.fillStyle = teinte(p);
-    g.fillRect(x, base + 2, w, 34);
-    g.globalAlpha = 1;
-    if (w > 16) {
-      g.fillStyle = c.sur;
-      g.font = `600 14px ${POLICE}`;
-      g.fillText(lettre(p.famille), x + 6, base + 19);
-    }
-  });
-  // Le volume, au pied des passages.
-  g.globalAlpha = 0.35;
-  g.fillStyle = c.txt;
-  g.beginPath();
-  g.moveTo(X(0), base + 36);
-  f.energie.forEach((e, i) => g.lineTo(X(Math.min(f.duree_s, i / 2)), base + 36 - (e / 255) * 14));
-  g.lineTo(X(f.duree_s), base + 36);
-  g.fill();
-  f.accords.forEach((a, i) => {
-    const fin = f.accords[i + 1]?.debut_s ?? f.duree_s;
-    g.globalAlpha = a.debut_s <= t ? 1 : 0.5;
-    g.fillStyle = teinteNote(a.fondamentale, c, 1, a.mineur);
-    g.fillRect(X(a.debut_s), base + 42, Math.max(1, X(fin) - X(a.debut_s) - 0.6), 12);
-  });
-  g.globalAlpha = 1;
-  g.fillStyle = c.txt;
-  g.fillRect(X(t) - 1, base - 8, 2, 66);
-  g.beginPath();
-  g.arc(X(t), base - 9, 4.5, 0, 2 * Math.PI);
-  g.fill();
 }
 
-/// Le réseau des notes : une quinte vers la droite, une tierce majeure en
-/// montant à droite. Un accord parfait y est un triangle, majeur pointe en
-/// haut, mineur pointe en bas ; deux accords voisins ont deux notes communes.
-function dessinerNotes(t, c) {
-  const z = toile(cvNotes);
-  if (!z || !etat.forme) return;
-  const [g, W, H] = z;
-  const f = etat.forme;
-  const u = Math.max(34, Math.min(W / 7.2, H / 3.6));
-  const P = (i, j) => [W / 2 + (i + j / 2) * u, H / 2 + 8 - j * u * 0.866];
-  const taille = `${W}x${H}`;
-  if (taille !== etat.taille) Object.assign(etat, { taille, accord: null, trace: [] });
+/* ------------------------------------------------------------ la phrase */
 
-  const noeuds = [];
-  const J = Math.ceil(H / u), I = Math.ceil(W / u) + J;
-  for (let j = -J; j <= J; j++) {
-    for (let i = -I; i <= I; i++) {
-      const [x, y] = P(i, j);
-      if (x > -u && x < W + u && y > -u && y < H + u) noeuds.push({ i, j, x, y, n: (((7 * i + 4 * j + 2) % 12) + 12) % 12 });
-    }
-  }
-  g.strokeStyle = c.line;
-  g.lineWidth = 1;
-  g.beginPath();
-  for (const { i, j, x, y } of noeuds) {
-    for (const [a, b] of [[1, 0], [0, 1], [-1, 1]]) {
-      g.moveTo(x, y);
-      g.lineTo(...P(i + a, j + b));
-    }
-  }
-  g.stroke();
-
-  const accord = f.accords[rangAccord(t)];
-  if (accord) {
-    const cle = `${accord.fondamentale}${accord.mineur}`;
-    if (etat.accord?.cle !== cle) {
-      const o = etat.accord ?? { x: W / 2, y: H / 2 };
-      // Le même accord existe à plusieurs endroits du réseau : le plus proche
-      // du précédent, sans s'éloigner du centre.
-      const cout = (q) => Math.hypot(q.x - o.x, q.y - o.y) + 0.8 * Math.hypot(q.x - W / 2, q.y - H / 2);
-      const [proche] = noeuds
-        .filter((q) => q.n === accord.fondamentale)
-        .map(({ i, j }) => {
-          const s = [P(i, j), P(i + 1, j), accord.mineur ? P(i + 1, j - 1) : P(i, j + 1)];
-          return { s, x: (s[0][0] + s[1][0] + s[2][0]) / 3, y: (s[0][1] + s[1][1] + s[2][1]) / 3, cle };
-        })
-        // Entier à l'écran, et pas sous le nom de l'accord (en haut à gauche).
-        .filter((q) => q.s.every(([x, y]) => x > 8 && x < W - 8 && y > 8 && y < H - 8 && (x > 170 || y > 40)))
-        .sort((a, b) => cout(a) - cout(b));
-      if (proche) {
-        etat.accord = proche;
-        etat.trace.push(proche);
-        if (etat.trace.length > 9) etat.trace.shift();
-      }
-    }
-    if (etat.accord) {
-      g.fillStyle = teinteNote(accord.fondamentale, c, 0.85, accord.mineur);
-      g.beginPath();
-      etat.accord.s.forEach((q) => g.lineTo(...q));
-      g.fill();
-    }
-  }
-  g.strokeStyle = c.txt;
-  g.lineWidth = 2;
-  etat.trace.forEach((q, k) => {
-    if (!k) return;
-    g.globalAlpha = (k / etat.trace.length) * 0.55;
-    g.beginPath();
-    g.moveTo(etat.trace[k - 1].x, etat.trace[k - 1].y);
-    g.lineTo(q.x, q.y);
-    g.stroke();
-  });
-  g.globalAlpha = 1;
-
-  const k = Math.min(f.notes.length / 12 - 1, Math.floor(t * 2)) * 12;
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  g.font = `600 12px ${POLICE}`;
-  for (const { x, y, n } of noeuds) {
-    const v = (f.notes[k + n] ?? 0) / 255;
-    g.fillStyle = c.panel2;
-    g.beginPath();
-    g.arc(x, y, u * 0.23, 0, 2 * Math.PI);
-    g.fill();
-    g.fillStyle = teinteNote(n, c, v);
-    g.beginPath();
-    g.arc(x, y, u * (0.2 + 0.12 * v), 0, 2 * Math.PI);
-    g.fill();
-    g.fillStyle = v > 0.6 ? c.sur : c.mut;
-    g.fillText(NOTES[n], x, y + 1);
-  }
-  g.textAlign = "left";
-  g.textBaseline = "alphabetic";
-}
-
-/* ------------------------------------------------------------ repères */
-
-function volumeMoyen(p) {
-  const v = etat.forme.energie.slice(Math.floor(p.debut_s * 2), Math.max(1, Math.ceil(p.fin_s * 2)));
-  return v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
-}
-
-/// L'accord qui dure le plus dans un passage.
-function accordPrincipal(p) {
-  const { accords, duree_s } = etat.forme;
-  const durees = new Map();
-  accords.forEach((a, i) => {
-    const d = Math.min(accords[i + 1]?.debut_s ?? duree_s, p.fin_s) - Math.max(a.debut_s, p.debut_s);
-    if (d > 0) durees.set(nomAccord(a), (durees.get(nomAccord(a)) ?? 0) + d);
-  });
-  return [...durees].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
-}
-
-/// Le titre et la ligne du passage `i`.
-function direPassage(i) {
-  const p = etat.forme.passages[i];
-  const memes = etat.forme.passages.filter((x) => x.famille === p.famille);
-  const n = memes.indexOf(p) + 1, L = lettre(p.famille);
-  const suite = memes.length - 1;
-  if (n > 1) {
-    const avant = memes[n - 2], v = volumeMoyen(p) / Math.max(1, volumeMoyen(avant));
-    const force = v > 1.15 ? ", plus fort ici" : v < 0.87 ? ", plus doux ici" : "";
-    return [`Le passage ${L} revient`, `${n}ᵉ fois sur ${memes.length}, déjà entendu à ${mmss(avant.debut_s)}${force}.`];
-  }
-  const titre = i === 0 ? "Le morceau s'ouvre sur A" : `Du nouveau : passage ${L}`;
-  if (!suite) return [titre, "On ne l'entend qu'une fois."];
-  return [titre, suite > 1 ? `Il reviendra ${suite} fois, d'abord à ${mmss(memes[1].debut_s)}.` : `Il reviendra à ${mmss(memes[1].debut_s)}.`];
-}
-
-function majReperes(t) {
-  const f = etat.forme;
-  $("dedans-bas").hidden = !f;
-  if (!f) return;
-  const accord = f.accords[rangAccord(t)];
-  const nom = accord ? nomAccord(accord) : "";
-  if ($("dedans-accord").textContent !== nom) $("dedans-accord").textContent = nom;
-
-  const rang = rangPassage(t), suivant = f.passages[rang + 1];
-  if (suivant) {
-    const texte = `Passage ${lettre(suivant.famille)}, dans ${mmss(Math.max(0, suivant.debut_s - t))}`;
-    if ($("dedans-suivant").textContent !== texte) $("dedans-suivant").textContent = texte;
-  }
+/// Le titre et la ligne d'un passage.
+function dire(p) {
   const c = etat.compare;
-  const i = c ? (c.retour ? c.arc.j : c.arc.i) : rang;
-  const cle = `${etat.jeton}:${i}:${c ? c.retour : ""}`;
+  if (c) return c.retour ? ["Et la voici qui revient", `À ${mmss(c.a.debut_s)}.`] : ["La première fois", `À ${mmss(c.de.debut_s)}.`];
+  if (p.n > 0) {
+    const de = premier(p), v = p.volume / Math.max(1, de.volume);
+    const force = v > 1.15 ? ", plus fort" : v < 0.87 ? ", plus doucement" : "";
+    return [`La même fleur revient${force}`, `Déjà entendue à ${mmss(de.debut_s)}.`];
+  }
+  if (p.fleur < 0) return ["De l'herbe : on ne passe ici qu'une fois", ""];
+  const suite = etat.passages.find((x) => x.famille === p.famille && x.i > p.i);
+  return ["Cette fleur s'ouvre pour la première fois", `Elle reviendra à ${mmss(suite.debut_s)}.`];
+}
+
+function majPhrase(t) {
+  $("dedans-phrase").hidden = !etat.forme;
+  if (!etat.forme) return;
+  const p = passageA(t);
+  const cle = `${etat.jeton}:${p.i}:${etat.compare?.retour ?? ""}`;
   if (cle === etat.cle) return;
   etat.cle = cle;
-  const p = f.passages[i];
-  const [titre, ligne] = c
-    ? [c.retour ? "Maintenant, son retour" : "D'abord, la première fois", `Passage ${lettre(p.famille)}, à ${mmss(p.debut_s)}.`]
-    : direPassage(i);
-  $("dedans-titre").textContent = titre;
-  $("dedans-ligne").textContent = ligne;
-  const principal = accordPrincipal(p);
-  $("dedans-harmonie").textContent = principal ? `Accord le plus présent : ${principal}.` : "";
-  const reprise = etat.arcs.some((a) => a.j === i);
-  $("dedans-comparer").hidden = !c && !reprise;
-  $("dedans-comparer").textContent = c ? "Arrêter la comparaison" : "Comparer";
-  $("dedans-suivant").hidden = !!c || !suivant;
+  [$("dedans-titre").textContent, $("dedans-ligne").textContent] = dire(p);
+  $("dedans-comparer").hidden = !etat.compare && p.n < 1;
+  $("dedans-comparer").textContent = etat.compare ? "Arrêter" : "Réentendre la première fois";
 }
 
 /* ------------------------------------------------------------ gestes */
@@ -429,55 +475,29 @@ const proteger = (f) => (e) => Promise.resolve(f(e)).catch((err) => {
   remonter(err, "dedans");
 });
 
-function arcSous(e) {
-  const r = cvForme.getBoundingClientRect(), dpr = cvForme.width / r.width;
-  const x = e.clientX - r.left, y = e.clientY - r.top;
-  const g = cvForme.getContext("2d");
-  const pied = y > r.height - PIED;
-  // `isPointInPath` attend des pixels du canevas, et le tracé suit l'échelle.
-  const arc = pied ? null : etat.arcs.findLast((a) => a.trace && g.isPointInPath(a.trace, x * dpr, y * dpr));
-  const t = ((x - M) / (r.width - 2 * M)) * (etat.forme?.duree_s ?? 0);
-  return { arc: arc ?? null, pied, accords: y > r.height - PIED + 38, t };
-}
-cvForme.addEventListener("pointermove", (e) => {
-  const s = arcSous(e);
-  etat.survol = s.arc;
-  cvForme.style.cursor = etat.forme && (s.arc || s.pied) ? "pointer" : "default";
+cv.addEventListener("pointermove", (e) => {
+  etat.survol = e.clientX - cv.getBoundingClientRect().left;
 });
-cvForme.addEventListener("pointerleave", () => { etat.survol = null; });
-cvForme.addEventListener("click", proteger(async (e) => {
+cv.addEventListener("pointerleave", () => { etat.survol = null; });
+cv.addEventListener("click", proteger(async (e) => {
   if (!etat.forme) return;
-  const s = arcSous(e);
-  if (s.arc) return comparer(s.arc);
-  if (!s.pied) return;
+  const r = cv.getBoundingClientRect();
   etat.compare = null;
-  const t = Math.min(etat.forme.duree_s - 0.5, Math.max(0, s.t));
-  await aller(s.accords ? t : etat.forme.passages[rangPassage(t)].debut_s);
+  await aller(passageA(borne((e.clientX - r.left - M) / (r.width - 2 * M)) * etat.forme.duree_s).debut_s);
 }));
 $("dedans-comparer").addEventListener("click", proteger(async () => {
-  if (etat.compare) {
-    etat.compare = null;
-    return;
-  }
-  const i = rangPassage(position());
-  const arc = etat.arcs.find((a) => a.j === i);
-  if (arc) await comparer(arc);
-}));
-$("dedans-suivant").addEventListener("click", proteger(async () => {
-  const p = etat.forme?.passages[rangPassage(position()) + 1];
-  if (p) await aller(p.debut_s);
+  if (etat.compare) etat.compare = null;
+  else if (etat.forme) await comparer(passageA(position()));
 }));
 
 /// Dessine la vue pour le morceau `chemin` ; appelée à chaque image par la
 /// boucle du Parcours, tant que la vue est ouverte.
 function dedans(chemin) {
   if (chemin !== etat.chemin) charger(chemin);
-  const c = couleurs();
   const t = position();
   if (etat.forme) suivreComparaison(t);
-  majReperes(t);
-  dessinerForme(t, c);
-  dessinerNotes(t, c);
+  majPhrase(t);
+  dessinerJardin(t);
 }
 
 export { dedans };

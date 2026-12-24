@@ -3464,27 +3464,24 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect.poll(async () => (await appels(page, "set_queue")).length).toBeGreaterThan(avant);
   await expect(page.locator("#parcours-message")).toBeVisible();
 
-  // Dedans : le passage en cours, son accord, et des gestes qui déplacent la
+  // Dedans : la phrase du passage en cours, et des gestes qui déplacent la
   // tête (la position de la fixture ne bouge pas : 12 s, au retour de A).
   await page.click('[data-parcours="dedans"]');
   await expect(page.locator("#parcours-dedans")).toBeVisible();
   await expect(page.locator("#parcours-canevas")).toBeHidden();
-  await expect(page.locator("#dedans-titre")).toHaveText("Le passage A revient");
-  await expect(page.locator("#dedans-ligne")).toContainText("déjà entendu à 0:00");
-  await expect(page.locator("#dedans-accord")).toHaveText("La mineur");
+  const titre = page.locator("#dedans-titre");
+  await expect(titre).toHaveText("La même fleur revient");
+  await expect(page.locator("#dedans-ligne")).toHaveText("Déjà entendue à 0:00.");
   const sauts = async () => (await appels(page, "seek")).map((a) => a.positionMs);
   await page.click("#dedans-comparer");
   await expect.poll(async () => (await sauts()).at(-1)).toBe(0);
-  await expect(page.locator("#dedans-titre")).toHaveText("D'abord, la première fois");
-  await page.click("#dedans-comparer"); // « Arrêter la comparaison »
-  await expect(page.locator("#dedans-titre")).toHaveText("Le passage A revient");
-  await page.click("#dedans-suivant");
-  await expect.poll(async () => (await sauts()).at(-1)).toBe(20_000);
-  // Un clic sur un passage va à son début (ici B).
-  await expect(page.locator("#dedans-titre")).toHaveText("Le passage A revient");
-  const forme = await page.locator("#dedans-forme").boundingBox();
+  await expect(titre).toHaveText("La première fois");
+  await page.click("#dedans-comparer"); // « Arrêter »
+  await expect(titre).toHaveText("La même fleur revient");
+  // Un clic dans le jardin va au début du passage visé (ici B).
   const avantClic = (await sauts()).length;
-  await page.mouse.click(forme.x + forme.width * 0.15, forme.y + forme.height - 50);
+  const jardin = await page.locator("#dedans-jardin").boundingBox();
+  await page.mouse.click(jardin.x + jardin.width * 0.15, jardin.y + jardin.height - 50);
   await expect.poll(async () => (await sauts()).length).toBeGreaterThan(avantClic);
   expect((await sauts()).at(-1)).toBe(4_000);
   expect(await erreursJs(page, erreurs)).toEqual([]);
