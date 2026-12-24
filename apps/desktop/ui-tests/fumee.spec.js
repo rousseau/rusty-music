@@ -3439,6 +3439,8 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   }
   // Constellation : la molette zoome, glisser déplace, double-clic recadre.
   await page.click('[data-parcours="constellation"]');
+  // Le canevas revient à l'image suivante.
+  await expect(page.locator("#parcours-canevas")).toBeVisible();
   const cadre = await page.locator("#parcours-canevas").boundingBox();
   await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
   await page.mouse.wheel(0, -300);
@@ -3470,6 +3472,7 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   // (deux morceaux ici, l'un retiré : rien à réordonner ; voir parcours-captures)
   await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
   await page.waitForTimeout(150);
+  await expect(page.locator("#parcours-canevas")).toBeVisible();
   const boite = await page.locator("#parcours-canevas").boundingBox();
   const sauts = (await appels(page, "jump_to")).length;
   await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height / 2);
