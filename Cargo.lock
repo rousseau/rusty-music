@@ -8847,11 +8847,13 @@ dependencies = [
 name = "rusty-music-valise"
 version = "0.1.0"
 dependencies = [
+ "hmac 0.13.0",
  "image",
  "rusqlite",
  "rusty-music-core",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "specta",
  "ureq 3.4.0",
 ]

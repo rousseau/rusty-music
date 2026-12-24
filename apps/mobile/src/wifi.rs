@@ -14,8 +14,9 @@ use serde::Serialize;
 
 use crate::{echec, en_cours, lecture_courante, verrou, Etat};
 
-/// Le Mac appairé au câble, s'il répond. Un refus (jeton oublié par le Mac)
-/// efface l'appairage : le bouton disparaît jusqu'au prochain câble.
+/// Le Mac appairé au câble, s'il répond et prouve que c'est lui. Un refus ne
+/// touche pas à l'appairage : il peut venir d'une autre machine, à la même
+/// adresse sur un autre réseau. Le prochain câble le remplace.
 pub(crate) fn joindre(etat: &Etat) -> Option<(Client, Bonjour)> {
     joindre_avec(etat, &etat.dossier.join(appairage::FICHIER))
 }
@@ -30,8 +31,7 @@ pub(crate) fn joindre_avec(etat: &Etat, chemin: &std::path::Path) -> Option<(Cli
             Some((client, bonjour))
         }
         Err(Error::AccesRefuse(raison)) => {
-            tracing::warn!(%raison, "appairage refusé par le Mac, effacé");
-            let _ = std::fs::remove_file(chemin);
+            tracing::warn!(%raison, "ordinateur non reconnu");
             None
         }
         Err(e) => {
@@ -105,10 +105,9 @@ mod tests {
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex, RwLock};
 
-    /// Un Mac qui a oublié cet iPhone : l'appairage s'efface, le bouton
-    /// « Sur le Mac » disparaît jusqu'au prochain câble.
+    /// Une machine qui refuse n'est pas forcément le Mac : l'appairage reste.
     #[test]
-    fn un_mac_qui_refuse_le_jeton_efface_l_appairage() {
+    fn un_refus_garde_l_appairage() {
         let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = ecoute.local_addr().unwrap().port();
         let fil = std::thread::spawn(move || {
@@ -148,7 +147,7 @@ mod tests {
             lecture: Mutex::new(None),
         };
         assert!(joindre(&etat).is_none());
-        assert!(!fichier.exists());
+        assert!(fichier.exists());
         fil.join().unwrap();
         std::fs::remove_dir_all(&dossier).unwrap();
     }
