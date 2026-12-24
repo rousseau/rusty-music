@@ -63,23 +63,174 @@ Spécifications : `docs/`.
 
 ## Installer
 
-**Utiliser l'application (macOS, sans rien compiler)** — télécharger le
-`.dmg` de la [dernière release](https://github.com/rousseau/rusty-music/releases/latest),
-l'ouvrir, glisser l'app dans Applications. Le paquet n'est pas signé : au
-premier lancement, **clic droit sur l'app → Ouvrir** (un double-clic normal
-est bloqué par Gatekeeper).
+Deux systèmes pris en charge : **macOS** (paquet `.dmg` ou sources) et
+**Linux** (sources). Dans tous les cas, la construction depuis les sources
+suit les mêmes étapes : Rust, quelques bibliothèques système, les modèles,
+puis `cargo`.
 
-**Construire depuis les sources, en une commande** — [Rust](https://rustup.rs)
-et un compilateur C installés (`xcode-select --install`) :
+### Ce qu'il faut dans tous les cas
+
+- **Rust 1.95 ou plus récent**, installé par [rustup](https://rustup.rs) :
+
+  ```bash
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+  ```
+
+  Le dépôt épingle `stable` (`rust-toolchain.toml`) : rustup installe la
+  bonne version, avec rustfmt et clippy, au premier appel de `cargo`.
+- **Un compilateur C et cmake** (SQLite, llama.cpp).
+- **`curl` et `shasum`**, utilisés par les scripts de téléchargement pour
+  vérifier chaque fichier.
+- **~1 Go de téléchargements** : modèles et plan de Paris (GitHub,
+  Hugging Face), et ONNX Runtime, que `cargo` va chercher pendant le build
+  (`cdn.pyke.io`). Derrière un pare-feu, ces trois hôtes doivent passer.
+- **~5 Go de disque** pour le dossier `target/` d'un build release.
+- **Une carte graphique Vulkan (Linux) ou Metal (macOS)** : les réseaux
+  tournent sur le GPU par `wgpu`.
+
+### macOS
+
+**Sans rien compiler** — télécharger le `.dmg` de la
+[dernière release](https://github.com/rousseau/rusty-music/releases/latest)
+(Mac Apple Silicon ; il suit le code avec du retard), l'ouvrir, glisser l'app
+dans Applications. Le paquet n'est pas signé : au premier lancement,
+**clic droit sur l'app → Ouvrir** (un double-clic est bloqué par Gatekeeper),
+ou :
 
 ```bash
-git clone https://github.com/rousseau/rusty-music && cd rusty-music && ./scripts/release.sh
+xattr -dr com.apple.quarantine "/Applications/Rusty Music.app"
 ```
 
-Cette seule commande installe `tauri-cli` si besoin, télécharge les modèles
-nécessaires au build et le plan de Paris (~0,9 Go, empreintes vérifiées), puis
-construit `.app` et `.dmg` dans `target/release/bundle/`. Compte 15-30 min au
-premier lancement.
+**Depuis les sources, en une commande** — après les prérequis :
+
+```bash
+xcode-select --install        # compilateur C (une fois)
+brew install cmake            # ou : pip install cmake
+git clone https://github.com/rousseau/rusty-music && cd rusty-music
+./scripts/release.sh          # Mac Intel et Apple Silicon : ./scripts/release.sh --universal
+```
+
+`release.sh` installe `tauri-cli` si besoin, télécharge les modèles
+nécessaires au build et le plan de Paris (~0,9 Go, empreintes vérifiées),
+puis construit `Rusty Music.app` et le `.dmg` dans
+`target/release/bundle/` (avec Lama intégré, feature `lama-local`). Compter
+15 à 30 minutes la première fois. Copier ensuite l'app dans Applications.
+
+### Linux
+
+Pas encore de paquet : l'application se construit depuis les sources et se
+lance depuis le dépôt. Elle tourne au quotidien sur un iMac 5K de 2014
+(Radeon R9 M295X, Vulkan par RADV) sous Bazzite : lecture, analyse de la
+bibliothèque, carte, touches média et « En cours de lecture » du bureau
+(MPRIS), serveur pour le compagnon iOS.
+
+**1. Les bibliothèques système** (WebKitGTK 4.1 pour l'interface Tauri,
+ALSA pour le son, D-Bus pour MPRIS, Vulkan pour le calcul).
+
+Fedora (et Bazzite, Silverblue… dans une distrobox, voir plus bas) :
+
+```bash
+sudo dnf install gcc gcc-c++ clang cmake curl perl-Digest-SHA \
+  webkit2gtk4.1-devel gtk3-devel libsoup3-devel librsvg2-devel \
+  libappindicator-gtk3-devel openssl-devel alsa-lib-devel dbus-devel \
+  vulkan-loader mesa-vulkan-drivers
+```
+
+Debian 13, Ubuntu 24.04 et dérivées :
+
+```bash
+sudo apt install build-essential pkg-config clang cmake curl \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev \
+  libayatana-appindicator3-dev libssl-dev libasound2-dev libdbus-1-dev \
+  libxdo-dev mesa-vulkan-drivers
+```
+
+Arch, Manjaro (non essayé ; noms des paquets d'après la documentation de
+Tauri) :
+
+```bash
+sudo pacman -S --needed base-devel clang cmake curl webkit2gtk-4.1 gtk3 \
+  libsoup3 librsvg libappindicator-gtk3 openssl alsa-lib dbus \
+  vulkan-icd-loader vulkan-radeon   # ou vulkan-intel, nvidia-utils
+```
+
+**2. Les sources, les modèles et le plan de Paris :**
+
+```bash
+git clone https://github.com/rousseau/rusty-music && cd rusty-music
+./scripts/telecharger-modeles.sh    # CLAP (requis pour compiler), HTDemucs, AERO, Pratiquer
+./scripts/telecharger-ville.sh      # le plan de Paris (~56 Mo)
+```
+
+**3. Construire et lancer**, depuis la racine du dépôt (l'application y
+trouve `models/`) :
+
+```bash
+cargo build --release -p rusty-music-desktop     # ≈ 15-30 min la première fois
+./target/release/rusty-music-desktop
+```
+
+Pour Lama sans Ollama (modèle de langue intégré, comme le paquet macOS),
+ajouter `--features lama-local` à `cargo build`.
+
+`scripts/release.sh` reste propre à macOS (`.app`, `.dmg`) : sous Linux,
+pas de `.deb` ni d'AppImage pour l'instant.
+
+**Fedora atomique (Bazzite, Silverblue, Kinoite)** — le système est en
+lecture seule : on compile dans une
+[distrobox](https://distrobox.it) Fedora, qui partage le dossier personnel,
+l'affichage, le son et le GPU avec l'hôte. C'est la configuration de l'iMac.
+
+```bash
+distrobox create --name rusty --image registry.fedoraproject.org/fedora-toolbox:43
+distrobox enter rusty
+# dans la boîte : la commande dnf de Fedora ci-dessus, rustup, puis les étapes 2 et 3
+```
+
+L'application se lance ensuite depuis la boîte (`distrobox enter rusty --
+./target/release/rusty-music-desktop`, depuis le dépôt).
+
+### Premier lancement
+
+L'application demande le dossier de musique, le scanne, puis le surveille.
+Elle range tout ce qu'elle produit (base SQLite, empreintes, stems, tuiles
+de la carte, modèles téléchargés au premier usage) dans son dossier de
+données, affiché en tête du mode Bibliothèque :
+
+| Système | Dossier de données |
+|---|---|
+| macOS | `~/Library/Application Support/fm.rustymusic.desktop/` |
+| Linux | `~/.local/share/fm.rustymusic.desktop/` |
+
+Les modèles optionnels (démixage de qualité, transcription, Lama…) se
+téléchargent depuis le mode Bibliothèque → Modèles, ou au premier usage ;
+voir la section « Modèles » plus bas. `RUSTY_MUSIC_MODELS` désigne un autre
+dossier de modèles.
+
+### Mettre à jour
+
+```bash
+git pull
+./scripts/telecharger-modeles.sh      # ne retélécharge que ce qui a changé
+cargo build --release -p rusty-music-desktop   # macOS : ./scripts/release.sh
+```
+
+### En cas de problème
+
+- **`shasum: command not found`** (Fedora minimale) : installer
+  `perl-Digest-SHA`.
+- **`cmake` absent** : le build de `llama.cpp` (feature `lama-local`)
+  échoue ; installer cmake, ou construire sans la feature.
+- **Fenêtre blanche ou vide sous Linux** (souvent avec un pilote NVIDIA
+  propriétaire ou sous Wayland) : relancer avec
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./target/release/rusty-music-desktop`.
+- **Aucun GPU trouvé, analyse impossible** : vérifier que Vulkan répond
+  (`vulkaninfo --summary`, paquet `vulkan-tools`).
+- **Pas de son sous Linux** : la sortie passe par ALSA ; avec PipeWire ou
+  PulseAudio, le paquet `pipewire-alsa` (ou `alsa-plugins-pulseaudio`)
+  doit être installé.
+- **`target/` devient énorme** : voir « Garder `target/` sous contrôle »,
+  section Développement.
 
 ## Modèles
 

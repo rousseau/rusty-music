@@ -15,6 +15,7 @@ import { demarrerLecture } from "./lecteur.js";
 import { tracerRouteSurCarte } from "./explorer/chemins.js";
 import { dureeLongue } from "./bibliotheque.js";
 import { pratiquerPlaylist } from "./pratiquer-playlist.js";
+import { ouvrirParcours } from "./parcours.js";
 
 /* ------------------------------------------------- playlists enregistrées
  *
@@ -254,6 +255,8 @@ async function jouerPlaylist(item) {
   fileAttente.pistes = pistes;
   tracerRouteSurCarte(pistes);
   await demarrerLecture(() => invoke("play", { paths: pistes.map((t) => t.path) }));
+  // Comme une playlist composée : son parcours au centre (`js/parcours.js`).
+  await ouvrirParcours(true);
 }
 
 /// Montre les pistes de la playlist au centre, comme celles d'un album :

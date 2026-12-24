@@ -6,10 +6,17 @@
 //! `rusty_music_valise::valise`) et la joue avec le même lecteur que le bureau.
 //! La file porte les chemins **d'origine** des morceaux (leur identité dans
 //! la base) ; `Player::set_resolveur` les traduit en fichiers de la valise.
+//!
+//! Toute commande qui touche à la base, aux fichiers ou au lecteur est
+//! déclarée `#[tauri::command(async)]` : sans cela Tauri l'exécute sur le fil
+//! principal, et l'interface reste figée le temps qu'elle rende (ouverture
+//! d'une valise, file de lecture, ou simple attente du verrou du lecteur pendant
+//! qu'une piste s'ouvre).
 
 mod distant;
 mod en_cours;
 mod passage;
+mod pochettes;
 mod selections;
 mod session;
 mod session_audio;
@@ -79,6 +86,9 @@ pub(crate) struct Etat {
     distant: Mutex<distant::EtatDistant>,
     /// Les morceaux en cours de téléchargement, un seul fil par morceau.
     telechargements: Mutex<HashSet<PathBuf>>,
+    /// Le dernier état de lecture lu, rendu à l'écran quand le lecteur est
+    /// occupé (une piste s'ouvre) plutôt que de l'attendre.
+    lecture: Mutex<Option<EtatLecture>>,
 }
 
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -154,6 +164,48 @@ pub(crate) struct EtatLecture {
     pub pochette: Option<PathBuf>,
 }
 
+/// `racine` porte-t-elle une valise, entière ou non ? Un envoi interrompu
+/// laisse un dossier sans manifeste, que rien n'affiche mais qui prend sa place.
+fn contenu_de_valise(racine: &Path) -> bool {
+    racine.join("valise.json").is_file()
+        || racine.join("base.sqlite").is_file()
+        || racine.join("audio").is_dir()
+}
+
+/// Dit au Mac la place libre, une fois les valises retirées (`devicectl` ne la
+/// donne pas) : il lance l'app, puis lit ce fichier avant d'envoyer. `le`
+/// (millisecondes) distingue cette réponse de celle d'un lancement précédent.
+/// `statvfs` et non la capacité « pour un usage important » d'iOS : celle-ci
+/// compte de l'espace récupérable qu'un transfert n'obtient pas toujours.
+fn ecrire_place(dossier: &Path) {
+    let Some(libre) = place_libre(dossier) else {
+        return;
+    };
+    let le = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let texte = serde_json::json!({ "libre": libre, "le": le }).to_string();
+    if let Err(e) = std::fs::write(dossier.join("place.json"), texte) {
+        tracing::warn!("place libre non écrite : {e}");
+    }
+}
+
+/// Octets libres sur le volume de `dossier`.
+fn place_libre(dossier: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let chemin = std::ffi::CString::new(dossier.as_os_str().as_bytes()).ok()?;
+    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY : `chemin` finit par un zéro, et `s` n'est lu que si l'appel l'a rempli.
+    let s = unsafe {
+        if libc::statvfs(chemin.as_ptr(), s.as_mut_ptr()) != 0 {
+            return None;
+        }
+        s.assume_init()
+    };
+    #[allow(clippy::unnecessary_cast)] // la largeur des champs dépend du système
+    Some(s.f_bavail as u64 * s.f_frsize as u64)
+}
+
 /// Supprime les valises que le Mac a remplacées : il dépose leurs noms dans
 /// `a-retirer.json` après avoir repris leurs écoutes (`devicectl` ne sait pas
 /// supprimer un fichier sur l'iPhone). La valise ouverte attend le prochain
@@ -169,11 +221,9 @@ pub(crate) fn retirer_valises_remplacees(dossier: &Path, ouverte: Option<&Path>)
     let mut restants = Vec::new();
     for nom in noms {
         let racine = dossier.join(&nom);
-        // Un nom simple, et un dossier qui est bien une valise.
-        if nom.contains(['/', '\\'])
-            || nom.starts_with('.')
-            || !racine.join("valise.json").is_file()
-        {
+        // Un nom simple, et un dossier qui est bien une valise, même restée
+        // incomplète après un envoi interrompu.
+        if nom.contains(['/', '\\']) || nom.starts_with('.') || !contenu_de_valise(&racine) {
             continue;
         }
         if ouverte == Some(racine.as_path()) {
@@ -192,8 +242,22 @@ pub(crate) fn retirer_valises_remplacees(dossier: &Path, ouverte: Option<&Path>)
     };
 }
 
+/// Exécute `f` sur un fil à part, pour les commandes qui peuvent attendre un
+/// ordinateur (Wi-Fi, téléchargement d'un morceau, calcul d'une playlist).
+/// Une commande `async` ordinaire bloquerait l'un des quelques fils du
+/// runtime : loin des ordinateurs, quelques attentes suffisaient à figer
+/// toutes les autres commandes, et l'écran restait noir.
+pub(crate) async fn a_part<T: Send + 'static>(
+    app: tauri::AppHandle,
+    f: impl FnOnce(&Etat) -> T + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<Etat>()))
+        .await
+        .map_err(echec)
+}
+
 /// Les valises du dossier : chaque sous-dossier qui porte un `valise.json`.
-#[tauri::command]
+#[tauri::command(async)]
 fn valises(etat: State<Etat>) -> Result<Vec<ValiseResume>, String> {
     {
         let ouverte = verrou(&etat.valise);
@@ -223,7 +287,7 @@ fn valises(etat: State<Etat>) -> Result<Vec<ValiseResume>, String> {
 }
 
 /// Ouvre une valise et rend ses albums, dans l'ordre de la valise.
-#[tauri::command]
+#[tauri::command(async)]
 fn ouvrir_valise(etat: State<Etat>, nom: String) -> Result<Vec<AlbumVue>, String> {
     ouvrir(&etat, &nom)
 }
@@ -243,7 +307,7 @@ fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
         }
     }
     let racine = etat.dossier.join(nom);
-    let lib = Library::open(&racine.join("base.sqlite")).map_err(echec)?;
+    let lib = Library::open_valise(&racine.join("base.sqlite")).map_err(echec)?;
 
     let albums = {
         let mut stmt = lib
@@ -323,7 +387,7 @@ fn ouvrir(etat: &Etat, nom: &str) -> Result<Vec<AlbumVue>, String> {
 
 /// Au lancement : rouvre la valise de la dernière session et reprend sa file
 /// en pause. `None` s'il n'y a rien à reprendre.
-#[tauri::command]
+#[tauri::command(async)]
 fn reprendre(etat: State<Etat>) -> Result<Option<Reprise>, String> {
     retirer_valises_remplacees(&etat.dossier, None);
     let Some(nom) = session::valise_la_plus_recente(&etat.dossier) else {
@@ -339,21 +403,40 @@ fn reprendre(etat: State<Etat>) -> Result<Option<Reprise>, String> {
 
 /// Un passage du Mac (`passage.rs`) : demandé au lancement, avant
 /// [`reprendre`], et à chaque retour au premier plan. Hors du fil principal :
-/// il peut attendre le Mac sur le Wi-Fi.
-#[tauri::command(async)]
-fn recevoir_passage(etat: State<Etat>) -> Result<Option<passage::Recu>, String> {
-    let recu = passage::recevoir(&etat)?;
+/// il peut attendre le Mac sur le Wi-Fi. `wifi: false` ne regarde que le
+/// passage déposé au câble : au lancement, l'écran n'attend pas le Mac (loin
+/// de lui, chaque adresse essayée coûte jusqu'à quelques secondes) ; celui du
+/// Wi-Fi est demandé ensuite, une fois la dernière session affichée.
+#[tauri::command]
+async fn recevoir_passage(
+    app: tauri::AppHandle,
+    wifi: Option<bool>,
+) -> Result<Option<passage::Recu>, String> {
+    a_part(app, move |etat| recevoir_passage_bloquant(etat, wifi))
+        .await
+        .and_then(|r| r)
+}
+
+fn recevoir_passage_bloquant(
+    etat: &Etat,
+    wifi: Option<bool>,
+) -> Result<Option<passage::Recu>, String> {
+    let recu = passage::recevoir(etat, wifi.unwrap_or(true))?;
     if recu.is_some() {
-        en_cours::afficher(lecture_courante(&etat).as_ref());
+        en_cours::afficher(lecture_courante(etat).as_ref());
     }
     Ok(recu)
 }
 
 /// Le nom du Mac appairé s'il répond sur le Wi-Fi (`wifi.rs`) : le bouton
 /// « Sur le Mac » ne se montre qu'alors.
-#[tauri::command(async)]
-fn mac_wifi(etat: State<Etat>) -> Option<String> {
-    wifi::joindre(&etat).map(|(_, bonjour)| bonjour.mac)
+#[tauri::command]
+async fn mac_wifi(app: tauri::AppHandle) -> Option<String> {
+    a_part(app, mac_wifi_bloquant).await.ok().flatten()
+}
+
+fn mac_wifi_bloquant(etat: &Etat) -> Option<String> {
+    wifi::joindre(etat).map(|(_, bonjour)| bonjour.mac)
 }
 
 /// Prend la valise que le Mac tient prête, s'il y en a une (`synchro.rs`) :
@@ -369,7 +452,7 @@ fn synchro_etat(etat: State<Etat>) -> synchro::EtatSynchro {
 }
 
 /// Les catalogues des ordinateurs présents sur le téléphone, un par ordinateur.
-#[tauri::command]
+#[tauri::command(async)]
 fn bibliotheque(etat: State<Etat>) -> Vec<distant::Resume> {
     distant::resumes(&etat.dossier)
 }
@@ -387,9 +470,13 @@ fn bibliotheque_etat(etat: State<Etat>) -> distant::EtatDistant {
 }
 
 /// Rend la lecture au Mac par le Wi-Fi.
-#[tauri::command(async)]
-fn rendre_au_mac(etat: State<Etat>) -> Result<wifi::Rendu, String> {
-    wifi::rendre(&etat)
+#[tauri::command]
+async fn rendre_au_mac(app: tauri::AppHandle) -> Result<wifi::Rendu, String> {
+    a_part(app, rendre_au_mac_bloquant).await.and_then(|r| r)
+}
+
+fn rendre_au_mac_bloquant(etat: &Etat) -> Result<wifi::Rendu, String> {
+    wifi::rendre(etat)
 }
 
 /// Les pistes d'un album de la valise, dans l'ordre du disque (les fichiers
@@ -439,7 +526,7 @@ fn sans_copies(pistes: Vec<(PisteVue, PathBuf)>) -> Vec<(PisteVue, PathBuf)> {
     gardees
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pistes(etat: State<Etat>, album_id: String) -> Result<Vec<PisteVue>, String> {
     let valise = verrou(&etat.valise);
     let v = valise.as_ref().ok_or("aucune valise ouverte")?;
@@ -448,25 +535,6 @@ fn pistes(etat: State<Etat>, album_id: String) -> Result<Vec<PisteVue>, String> 
         .into_iter()
         .map(|(p, _)| p)
         .collect())
-}
-
-/// La pochette d'un album, en URL `data:` (JPEG écrit par l'export).
-#[tauri::command]
-fn pochette(etat: State<Etat>, album_id: String) -> Result<Option<String>, String> {
-    let valise = verrou(&etat.valise);
-    let v = valise.as_ref().ok_or("aucune valise ouverte")?;
-    let chemin: Option<String> = v
-        .lib
-        .conn
-        .query_row(
-            "SELECT pochette FROM valise_album WHERE id = ?1",
-            params![album_id],
-            |r| r.get(0),
-        )
-        .map_err(echec)?;
-    Ok(chemin
-        .and_then(|c| std::fs::read(v.racine.join(c)).ok())
-        .map(|o| format!("data:image/jpeg;base64,{}", base64(&o))))
 }
 
 /// Ouvre la sortie audio au premier besoin, résolveur et gain branchés.
@@ -525,14 +593,20 @@ fn chemins_album(etat: &Etat, album_id: &str) -> Result<Vec<PathBuf>, String> {
 
 /// Joue l'album `album_id` à partir de la piste de rang `rang`. Hors du fil
 /// principal : dans le catalogue, la piste est d'abord téléchargée.
-#[tauri::command(async)]
-fn jouer(etat: State<Etat>, album_id: String, rang: usize) -> Result<(), String> {
-    let file = chemins_album(&etat, &album_id)?;
+#[tauri::command]
+async fn jouer(app: tauri::AppHandle, album_id: String, rang: usize) -> Result<(), String> {
+    a_part(app, move |etat| jouer_bloquant(etat, album_id, rang))
+        .await
+        .and_then(|r| r)
+}
+
+fn jouer_bloquant(etat: &Etat, album_id: String, rang: usize) -> Result<(), String> {
+    let file = chemins_album(etat, &album_id)?;
     let rang = rang.min(file.len() - 1);
-    if distant::ouvert(&etat) {
-        distant::assurer(&etat, &file[rang])?;
+    if distant::ouvert(etat) {
+        distant::assurer(etat, &file[rang])?;
     }
-    let mut garde = lecteur(&etat)?;
+    let mut garde = lecteur(etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
     player.play_depuis(&file, rang).map_err(echec)
 }
@@ -571,47 +645,57 @@ pub(crate) fn transport(etat: &Etat, geste: Geste) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn basculer_pause(etat: State<Etat>) -> Result<(), String> {
     transport(&etat, Geste::Pause(None))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn suivante(etat: State<Etat>) -> Result<(), String> {
     transport(&etat, Geste::Suivante)
 }
 
-#[tauri::command(async)]
-fn precedente(etat: State<Etat>) -> Result<(), String> {
+#[tauri::command]
+async fn precedente(app: tauri::AppHandle) -> Result<(), String> {
+    a_part(app, precedente_bloquant).await.and_then(|r| r)
+}
+
+fn precedente_bloquant(etat: &Etat) -> Result<(), String> {
     // Dans le catalogue, la piste d'avant a pu quitter le cache.
-    if distant::ouvert(&etat) {
+    if distant::ouvert(etat) {
         let avant = verrou(&etat.player).as_ref().and_then(|p| {
             let i = p.rang_courant()?;
             p.queue().get(i.checked_sub(1)?).cloned()
         });
         if let Some(origine) = avant {
-            distant::assurer(&etat, &origine)?;
+            distant::assurer(etat, &origine)?;
         }
     }
-    transport(&etat, Geste::Precedente)
+    transport(etat, Geste::Precedente)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn aller_a(etat: State<Etat>, position_ms: u64) -> Result<(), String> {
     transport(&etat, Geste::AllerA(Duration::from_millis(position_ms)))
 }
 
 /// Met l'album à la suite de la file — ou le lance si rien ne joue.
-#[tauri::command(async)]
-fn ajouter_album(etat: State<Etat>, album_id: String) -> Result<(), String> {
-    let album = chemins_album(&etat, &album_id)?;
+#[tauri::command]
+async fn ajouter_album(app: tauri::AppHandle, album_id: String) -> Result<(), String> {
+    a_part(app, move |etat| ajouter_album_bloquant(etat, album_id))
+        .await
+        .and_then(|r| r)
+}
+
+fn ajouter_album_bloquant(etat: &Etat, album_id: String) -> Result<(), String> {
+    let album = chemins_album(etat, &album_id)?;
     let rien = verrou(&etat.player)
         .as_ref()
         .is_none_or(|p| p.is_finished() || p.rang_courant().is_none());
-    if rien && distant::ouvert(&etat) {
-        distant::assurer(&etat, &album[0])?;
+    if rien && distant::ouvert(etat) {
+        distant::assurer(etat, &album[0])?;
     }
-    let mut garde = lecteur(&etat)?;
+    let mut garde = lecteur(etat)?;
     let player = garde.as_mut().expect("ouvert par `lecteur`");
     if player.is_finished() || player.rang_courant().is_none() {
         return player.play(&album).map_err(echec);
@@ -623,7 +707,7 @@ fn ajouter_album(etat: State<Etat>, album_id: String) -> Result<(), String> {
 }
 
 /// La file du lecteur, avec ce qu'il faut pour l'afficher.
-#[tauri::command]
+#[tauri::command(async)]
 fn file_lecture(etat: State<Etat>) -> Result<FileVue, String> {
     let (file, rang, retirable) = {
         let garde = verrou(&etat.player);
@@ -682,14 +766,20 @@ fn file_lecture(etat: State<Etat>) -> Result<FileVue, String> {
 }
 
 /// Saute à la piste de rang `rang` de la file.
-#[tauri::command(async)]
-fn sauter_a(etat: State<Etat>, rang: usize) -> Result<(), String> {
-    if distant::ouvert(&etat) {
+#[tauri::command]
+async fn sauter_a(app: tauri::AppHandle, rang: usize) -> Result<(), String> {
+    a_part(app, move |etat| sauter_a_bloquant(etat, rang))
+        .await
+        .and_then(|r| r)
+}
+
+fn sauter_a_bloquant(etat: &Etat, rang: usize) -> Result<(), String> {
+    if distant::ouvert(etat) {
         let cible = verrou(&etat.player)
             .as_ref()
             .and_then(|p| p.queue().get(rang).cloned());
         if let Some(origine) = cible {
-            distant::assurer(&etat, &origine)?;
+            distant::assurer(etat, &origine)?;
         }
     }
     let mut garde = verrou(&etat.player);
@@ -701,7 +791,7 @@ fn sauter_a(etat: State<Etat>, rang: usize) -> Result<(), String> {
 
 /// Retire de la file la piste de rang `rang`, si elle n'est pas déjà confiée
 /// à la sortie (la piste en cours et celle préchargée ne se retirent pas).
-#[tauri::command]
+#[tauri::command(async)]
 fn retirer_de_la_file(etat: State<Etat>, rang: usize) -> Result<(), String> {
     let mut garde = verrou(&etat.player);
     let Some(player) = garde.as_mut() else {
@@ -767,9 +857,25 @@ pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
     })
 }
 
-#[tauri::command]
+/// Sondé par l'écran deux fois par seconde. `jouer`, `sauter_a`… tiennent le
+/// verrou du lecteur le temps d'ouvrir le fichier (et, dans le catalogue, de
+/// le recevoir) : on rend alors le dernier état connu au lieu d'attendre.
+#[tauri::command(async)]
 fn etat_lecture(etat: State<Etat>) -> Option<EtatLecture> {
-    lecture_courante(&etat)
+    if lecteur_occupe(&etat) {
+        return verrou(&etat.lecture).clone();
+    }
+    let l = lecture_courante(&etat);
+    *verrou(&etat.lecture) = l.clone();
+    l
+}
+
+/// Le verrou du lecteur est-il tenu ailleurs en ce moment ?
+fn lecteur_occupe(etat: &Etat) -> bool {
+    matches!(
+        etat.player.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    )
 }
 
 /// Mémoire d'écoute, au même seuil que le bureau ([`SuiviEcoute`]) : une
@@ -824,7 +930,9 @@ fn precharger_suivante(etat: &Etat) {
         };
         // Dans le catalogue, la suivante attend d'être téléchargée
         // (`distant::precharger`) : `a_precharger` l'enjamberait sinon.
-        let suivante = player.queue().get(player.verrou()).cloned();
+        let suivante = player
+            .prochaine()
+            .and_then(|rang| player.queue().get(rang).cloned());
         if let Some(origine) = suivante {
             let fichier = etat
                 .fichiers
@@ -867,33 +975,6 @@ fn precharger_suivante(etat: &Etat) {
     }
 }
 
-/// Encodage base64 sans dépendance, comme sur le bureau.
-fn base64(octets: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::with_capacity(octets.len().div_ceil(3) * 4);
-    for bloc in octets.chunks(3) {
-        let b = [
-            bloc[0],
-            *bloc.get(1).unwrap_or(&0),
-            *bloc.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        s.push(T[(n >> 18) as usize & 63] as char);
-        s.push(T[(n >> 12) as usize & 63] as char);
-        s.push(if bloc.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        s.push(if bloc.len() > 2 {
-            T[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    s
-}
-
 /// Le dossier des valises : `$RUSTY_VALISES` s'il est posé, sinon le dossier
 /// Documents de l'app (sur iOS, celui que le Finder montre).
 fn dossier_valises(app: &tauri::App) -> PathBuf {
@@ -919,9 +1000,14 @@ pub fn run() {
     session_audio::configurer();
 
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(pochettes::PROTOCOLE, pochettes::servir)
         .setup(|app| {
             let dossier = dossier_valises(app);
             tracing::info!(dossier = %dossier.display(), "dossier des valises");
+            // Avant d'ouvrir quoi que ce soit : le Mac relance l'app pour vider
+            // les anciennes valises, et attend la place libre.
+            retirer_valises_remplacees(&dossier, None);
+            ecrire_place(&dossier);
             let cache = app
                 .path()
                 .app_cache_dir()
@@ -940,6 +1026,7 @@ pub fn run() {
                 cache,
                 distant: Mutex::new(distant::EtatDistant::default()),
                 telechargements: Mutex::new(HashSet::new()),
+                lecture: Mutex::new(None),
             });
             // Les morceaux de la bibliothèque distante qui suivent dans la
             // file, sur leur propre fil : un téléchargement ne doit pas
@@ -965,7 +1052,9 @@ pub fn run() {
                     let etat = handle.state::<Etat>();
                     precharger_suivante(&etat);
                     suivre_ecoute(&etat, &mut ecoute);
-                    affiche.battement(lecture_courante(&etat).as_ref());
+                    let lecture = lecture_courante(&etat);
+                    affiche.battement(lecture.as_ref());
+                    *verrou(&etat.lecture) = lecture;
                     // Session toutes les cinq secondes, comme le bureau : iOS
                     // peut fermer l'app suspendue sans prévenir.
                     if tour.is_multiple_of(20) {
@@ -982,7 +1071,6 @@ pub fn run() {
             valises,
             ouvrir_valise,
             pistes,
-            pochette,
             reprendre,
             recevoir_passage,
             mac_wifi,
@@ -1014,6 +1102,51 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_retrait_prend_aussi_les_valises_incompletes() {
+        let dossier = std::env::temp_dir().join(format!("rusty-retrait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        let creer = |rel: &str| {
+            let p = dossier.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        creer("entiere/valise.json");
+        creer("incomplete/audio/a/1.mp3");
+        creer("gardee/valise.json");
+        creer("ouverte/valise.json");
+        creer("appairages/mac.json");
+        creer(".bibliotheque/valise.json");
+        std::fs::write(
+            dossier.join("a-retirer.json"),
+            r#"["entiere","incomplete","ouverte","appairages",".bibliotheque","../ailleurs"]"#,
+        )
+        .unwrap();
+
+        retirer_valises_remplacees(&dossier, Some(&dossier.join("ouverte")));
+        for (nom, reste) in [
+            ("entiere", false),
+            ("incomplete", false),
+            ("gardee", true),
+            ("ouverte", true),
+            ("appairages", true),
+            (".bibliotheque", true),
+        ] {
+            assert_eq!(dossier.join(nom).exists(), reste, "{nom}");
+        }
+        // La valise ouverte part au lancement suivant.
+        retirer_valises_remplacees(&dossier, None);
+        assert!(!dossier.join("ouverte").exists());
+        assert!(!dossier.join("a-retirer.json").exists());
+
+        ecrire_place(&dossier);
+        let place: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dossier.join("place.json")).unwrap()).unwrap();
+        assert!(place["libre"].as_u64().unwrap() > 0);
+        assert!(place["le"].as_u64().unwrap() > 0);
+        std::fs::remove_dir_all(&dossier).unwrap();
+    }
 
     #[test]
     fn la_copie_d_un_album_range_deux_fois_est_laissee() {

@@ -343,6 +343,12 @@ pub(crate) enum Corps {
 
 /// Le protocole : (code HTTP, corps).
 pub(crate) fn traiter(a: &Appairage, r: &Requete, cote: &impl Cote) -> (u16, Corps) {
+    if (r.methode, r.chemin) == ("GET", route::DEFI) {
+        return match a.repondre_au_defi(r.autorisation) {
+            Some(p) => json(&p),
+            None => (400, Corps::Rien),
+        };
+    }
     if !a.autorise(r.autorisation) {
         return (401, Corps::Rien);
     }
@@ -451,8 +457,19 @@ fn servir(app: &tauri::AppHandle, mut requete: tiny_http::Request) {
         .iter()
         .find(|h| h.field.equiv("Authorization"))
         .map(|h| h.value.as_str().to_string());
+    if trop_longue(&requete) {
+        tracing::warn!(octets = ?requete.body_length(), "requête Wi-Fi démesurée, ignorée");
+        // `tiny_http` finit de lire le corps annoncé quand il libère la
+        // requête, dans un tampon de cette taille : une annonce démesurée
+        // ferait tomber l'app faute de mémoire. On ne la libère donc pas.
+        std::mem::forget(requete);
+        return;
+    }
+    // Le corps ne se lit que pour qui a le droit d'en envoyer un.
     let mut corps = Vec::new();
-    let _ = requete.as_reader().take(CORPS_MAX).read_to_end(&mut corps);
+    if a.autorise(autorisation.as_deref()) {
+        let _ = requete.as_reader().take(CORPS_MAX).read_to_end(&mut corps);
+    }
     let methode = requete.method().as_str().to_string();
     let chemin = requete.url().split('?').next().unwrap_or("").to_string();
     let (code, reponse) = traiter(
@@ -469,6 +486,10 @@ fn servir(app: &tauri::AppHandle, mut requete: tiny_http::Request) {
         tracing::warn!(%chemin, "requête Wi-Fi sans le bon jeton, refusée");
     }
     repondre(requete, code, reponse);
+}
+
+fn trop_longue(requete: &tiny_http::Request) -> bool {
+    requete.body_length().is_some_and(|n| n as u64 > CORPS_MAX)
 }
 
 fn repondre(requete: tiny_http::Request, code: u16, corps: Corps) {
@@ -893,7 +914,7 @@ mod tests {
     #[test]
     fn l_esprit_se_demande_par_chemin() {
         let a = appairage();
-        let jeton = a.autorisation();
+        let jeton = format!("Bearer {}", a.jeton);
         let f = Faux::default();
         let corps = serde_json::to_vec(&DemandeEsprit {
             depart: selections::Depart::Album,
@@ -934,9 +955,47 @@ mod tests {
     }
 
     #[test]
+    fn le_defi_ouvre_un_acces_et_rien_d_autre() {
+        let a = appairage();
+        let f = Faux::default();
+        let defi = "0123456789abcdef".repeat(3);
+        let demande = format!("Defi {defi}");
+        let (code, corps) = traiter(&a, &requete(&demande, "GET", route::DEFI, b""), &f);
+        assert_eq!(code, 200);
+        let preuve = serde_json::from_slice(&octets(corps)).unwrap();
+        let acces = a.acces(&defi, &preuve).unwrap();
+        let bonjour =
+            |entete: &str| traiter(&a, &requete(entete, "GET", route::BONJOUR, b""), &f).0;
+        assert_eq!(bonjour(&acces), 200);
+        assert_eq!(bonjour(&demande), 401);
+        assert_eq!(
+            traiter(&a, &requete("Defi x", "GET", route::DEFI, b""), &f).0,
+            400
+        );
+    }
+
+    #[test]
+    fn un_corps_demesure_se_voit_avant_d_etre_lu() {
+        use std::io::Write;
+        let serveur = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let adresse = serveur.server_addr().to_ip().unwrap();
+        for (octets, demesure) in [(CORPS_MAX, false), (1 << 50, true)] {
+            let mut flux = std::net::TcpStream::connect(adresse).unwrap();
+            write!(
+                flux,
+                "POST /v1/passage HTTP/1.1\r\nHost: x\r\nContent-Length: {octets}\r\n\r\n"
+            )
+            .unwrap();
+            let requete = serveur.recv().unwrap();
+            assert_eq!(trop_longue(&requete), demesure);
+            std::mem::forget(requete);
+        }
+    }
+
+    #[test]
     fn le_passage_en_attente_se_prend_puis_s_accuse() {
         let a = appairage();
-        let jeton = a.autorisation();
+        let jeton = format!("Bearer {}", a.jeton);
         let vide = Faux::default();
         assert_eq!(
             traiter(&a, &requete(&jeton, "GET", route::PASSAGE, b""), &vide).0,
@@ -962,7 +1021,7 @@ mod tests {
     #[test]
     fn la_lecture_rendue_par_l_iphone_est_accusee() {
         let a = appairage();
-        let jeton = a.autorisation();
+        let jeton = format!("Bearer {}", a.jeton);
         let f = Faux::default();
         let corps = serde_json::to_vec(&passage(7)).unwrap();
         let (code, reponse) = traiter(&a, &requete(&jeton, "POST", route::PASSAGE, &corps), &f);
@@ -990,7 +1049,7 @@ mod tests {
     #[test]
     fn la_valise_ne_sert_que_ses_fichiers() {
         let a = appairage();
-        let jeton = a.autorisation();
+        let jeton = format!("Bearer {}", a.jeton);
         let f = Faux {
             fichiers: HashMap::from([("audio/a/01.mp3".into(), PathBuf::from("/m/a.mp3"))]),
             ..Default::default()
@@ -1035,7 +1094,7 @@ mod tests {
     #[test]
     fn le_catalogue_se_fait_attendre_et_ne_sert_que_les_morceaux_connus() {
         let a = appairage();
-        let jeton = a.autorisation();
+        let jeton = format!("Bearer {}", a.jeton);
         let mut f = Faux::default();
         // Pas encore prêt : 202, l'iPhone redemandera.
         assert_eq!(
@@ -1191,7 +1250,7 @@ mod tests {
             .telecharger_morceau("/etc/passwd", &dossier.join("x"))
             .is_err());
 
-        // Un autre jeton : le client le dit, sans chercher plus loin.
+        // Un autre jeton : le client ne reconnaît pas cet ordinateur.
         let intrus = Appairage {
             jeton: "intrus".into(),
             ..a.clone()

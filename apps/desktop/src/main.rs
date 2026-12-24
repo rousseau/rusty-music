@@ -660,6 +660,9 @@ fn main() {
             });
             app.manage(tuiles::Archives::default());
 
+            // Avant que quoi que ce soit ne cherche des stems.
+            renommer_anciens_stems(&app.state::<Etat>());
+
             // Le serveur Wi-Fi du compagnon iOS, si un iPhone a été appairé.
             wifi::demarrer(app.handle());
 
@@ -819,8 +822,11 @@ fn main() {
                     let _garde = GardePasse::nouvelle(&etat.scan);
                     let succes = match Library::open(&etat.db) {
                         Ok(lib) => {
-                            let jobs = coeurs_arriere_plan();
-                            match rusty_music_core::scan::scan_root_jobs(&lib, &racine, jobs, false) {
+                            let jobs = fils_pour_passe(&lib);
+                            let rapport =
+                                rusty_music_core::scan::scan_root_jobs(&lib, &racine, jobs, false);
+                            suivre_deplacements(&etat, &lib);
+                            match rapport {
                                 Ok(rep) => {
                                     tracing::info!(root = %racine.display(), ?rep, "rattrapage au démarrage");
                                     true
@@ -1186,6 +1192,7 @@ fn main() {
             scratch_main,
             scratch_sortir,
             spectre_transport,
+            grille_lecture,
             start_superres,
             superres_state,
             superres_disponible,

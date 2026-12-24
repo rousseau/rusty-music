@@ -8118,3 +8118,40 @@ doigté, sinon la forme par défaut), et un bouton « Grille » (barres
 obliques, un temps par barre). alphaTab crée seul un accord nommé sans être
 déclaré : sur la basse, la voix et le piano, `sansDiagrammeVide` lui retire
 son diagramme vide.
+
+## Bibliothèque : les données perdues relevées par la revue de code — 23 déc. 2026
+
+- **Fichier renommé ou déplacé** : il gardait son nouveau chemin et perdait
+  tout le reste (favori, écoutes, playlists, réglages de Pratiquer, analyse,
+  place sur la carte). Les ajouts passent maintenant avant les retraits ; à la
+  disparition d'un fichier, `db/deplacements.rs` cherche le même enregistrement
+  (taille, durée, titre, artiste, album, piste ; la date en plus sans tags) et
+  lui passe la main. La surveillance suit aussi les dossiers entiers. Le
+  dossier de stems et les versions HD suivent par la table `deplacement`.
+- **Stems** : un dossier par morceau, nommé d'après le chemin et non le seul
+  titre ; deux « Intro.flac » partageaient le même. Les anciens dossiers sont
+  renommés au démarrage quand leur morceau est sans ambiguïté, sinon laissés
+  en place. Une séparation interrompue ne laisse plus de jeu incomplet.
+- **Doubles albums** : `tracks.disc_no` ; seuls les albums où un numéro de
+  piste revient sont relus au prochain scan.
+- **MusicBrainz** : un artiste n'est plus « fait » tant que ses albums ne le
+  sont pas. **Familles** : un morceau analysé mais pas projeté ne les fait plus
+  échouer. **Carte SD** : une passe d'analyse par fil unique, comme prévu.
+
+Limites : un renommage de casse seule sur un disque insensible à la casse, et
+un fichier renommé **et** retagué d'un coup, restent un retrait plus un ajout.
+La migration n° 20 rend la base illisible pour une version antérieure.
+
+## Envoi d'une valise : la place d'abord — 23 déc. 2026
+
+« The specified file could not be transferred » : l'iPhone était plein.
+`devicectl` ne le dit pas, et chaque envoi interrompu laissait un dossier sans
+`valise.json`, que ni l'app ni le Mac ne montraient (6 Go pour deux essais). De
+plus l'ancienne valise ne partait qu'après l'arrivée de la nouvelle.
+
+L'envoi par le câble prépare maintenant la valise, reprend les écoutes, fait
+vider les anciennes valises et les restes par l'app relancée, lit la place
+libre qu'elle écrit (`place.json`), puis envoie. Le Wi-Fi ne change pas : il
+reprend les morceaux déjà présents, il lui faut donc l'ancienne valise.
+
+Limite : un envoi interrompu laisse l'iPhone sans valise jusqu'au suivant.

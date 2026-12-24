@@ -47,6 +47,7 @@ const ECRANS = {
     ...NAVIGATEUR,
     "bloc-chercher": TOUJOURS, "bloc-vue-lib": TOUJOURS, "bloc-familles-ecoute": SELON,
     "choisir-edition": SELON, "album-playlist": SELON, "playlist-nouvelle": SELON, "tri-albums": SELON,
+    "parcours-vue": SELON,
   },
   pratiquer: {
     ...ETABLI, "bloc-usage": SELON, "bloc-partitions": SELON,

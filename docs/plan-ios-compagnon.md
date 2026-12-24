@@ -377,14 +377,18 @@ albums ajoutés transitent, les retraits se font par le manifeste.
 déverrouillé, même réseau) :
 1. rapatrie le `journal.json` de chaque valise du téléphone et l'importe ;
 2. prépare la valise dans les données de l'app (`valise-envoi/`) ;
-3. la dépose dans `Documents/valise-AAAA-MM-JJ-HHMM` ;
-4. `devicectl` ne sait pas supprimer : les anciennes valises (celles dont le
-   journal est repris, ou qui n'en ont pas) sont listées dans
-   `Documents/a-retirer.json`, que l'app traite à la liste des valises
-   (`retirer_valises_remplacees`, la valise ouverte attend) ;
+3. vide les anciennes valises (depuis le 23 déc. 2026, avant l'envoi et non
+   après : l'iPhone n'avait pas la place des deux). `devicectl` ne sait pas
+   supprimer : celles dont le journal est repris, ou qui n'en ont pas, et les
+   envois interrompus (sans `valise.json`) sont listés dans
+   `Documents/a-retirer.json` ; le Mac relance l'app, qui les supprime à son
+   lancement (`retirer_valises_remplacees`) et écrit la place libre dans
+   `Documents/place.json`. L'iPhone doit être déverrouillé ;
+4. si la place suffit, dépose la valise dans
+   `Documents/valise-AAAA-MM-JJ-HHMM` ;
 5. efface la copie locale.
-Une écoute faite entre l'envoi et le prochain affichage de la liste sur le
-téléphone est perdue avec l'ancienne valise (rare, accepté). Tout recopier à
+Un envoi interrompu laisse l'iPhone sans valise jusqu'au suivant (accepté).
+Tout recopier à
 chaque envoi : la différence ne passe que par le Wi-Fi (ci-dessous).
 
 **Fait (3 nov. 2026) : B, par différence.** Tranché le même jour : le Mac
@@ -592,11 +596,12 @@ l'écoute tant que l'app est ouverte dès qu'un iPhone est appairé.
 - appairage : `rusty_music_valise::appairage`. Le premier envoi de valise ou
   passage par le câble tire un jeton (24 octets de `/dev/urandom`) et dépose
   `appairage.json` dans les Documents de l'app : nom du Mac, jeton, port
-  (47391), adresses. Toute requête sans le jeton reçoit un 401 ; « Oublier
-  l'iPhone » (bloc iPhone de Valise) efface le jeton et arrête le serveur, et
-  l'iPhone efface son appairage au premier refus. Le jeton circule en clair
-  (HTTP sur le réseau local, sans TLS) : il arrête un voisin de Wi-Fi
-  curieux, pas quelqu'un qui écoute le réseau ;
+  (47391), adresses. « Oublier l'iPhone » (bloc iPhone de Valise) efface le
+  jeton et arrête le serveur. Depuis le 24 déc. 2026, le jeton ne circule
+  plus : l'ordinateur prouve d'abord qu'il l'a (défi, HMAC-SHA-256), puis
+  l'iPhone présente un accès de 12 h tiré du même échange. Un refus ne touche
+  plus à l'appairage de l'iPhone, il peut venir d'une autre machine. Les
+  données restent en clair (HTTP, sans TLS) ;
 - **pas de Bonjour**, contrairement au plan : sur iOS, le multicast brut
   (`mdns-sd`) demande le droit `com.apple.developer.networking.multicast`,
   qu'Apple accorde au cas par cas. Le fichier porte les adresses où chercher
@@ -832,13 +837,13 @@ l'enchaînement quand le téléchargement est plus lent que la piste.
 | Flux progressif (HTTP Range, décodage au fil de l'eau) | le lecteur décode la piste entière avant de jouer ; à reprendre avec V15 |
 | Partage SMB / Fichiers d'iOS | pas de métadonnées ni d'écoutes ; l'app ne lit pas un partage réseau sans le monter |
 | Serveur Subsonic ou DLNA tiers | un autre catalogue que le nôtre ; les écoutes ne reviennent pas |
-| Exposer le port hors de Tailscale | jeton en clair ; Tailscale chiffre déjà le trafic |
+| Exposer le port hors de Tailscale | données en clair ; Tailscale chiffre déjà le trafic |
 
 ### Sécurité
 
 Le jeton ouvre désormais **toute** la bibliothèque, plus une seule valise.
-Il reste en clair sur le réseau local ; hors de la maison, seul Tailscale
-(chiffré) est essayé. « Oublier l'iPhone » révoque toujours le jeton. Les
+Il ne passe plus sur le réseau (24 déc. 2026), mais la musique, si ;
+Tailscale la chiffre. « Oublier l'iPhone » révoque toujours le jeton. Les
 chemins servis restent contrôlés (pas de `..`, sous une racine connue).
 
 ### Ordre

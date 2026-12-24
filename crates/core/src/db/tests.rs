@@ -241,7 +241,13 @@ fn prune_missing_ne_retire_que_les_disparus_de_la_racine() {
     }
     assert_eq!(lib.count().unwrap(), 3);
 
-    assert_eq!(lib.prune_missing(&racine).unwrap(), 1);
+    assert_eq!(
+        lib.prune_missing(&racine).unwrap(),
+        Elagage {
+            retires: 1,
+            deplaces: 0
+        }
+    );
     assert_eq!(lib.count().unwrap(), 2);
 
     // Le fichier encore présent est toujours là.
@@ -696,7 +702,7 @@ fn search_albums_regroupe_par_album() {
 /// insérées après, donc indexées au vol par les déclencheurs.
 #[test]
 fn migration_indexe_une_base_deja_peuplee() {
-    let conn = Connection::open_in_memory().unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(include_str!("../../sql/schema.sql"))
         .unwrap();
     conn.execute(
@@ -705,7 +711,7 @@ fn migration_indexe_une_base_deja_peuplee() {
     )
     .unwrap();
 
-    migrate(&conn).unwrap();
+    migrations().to_latest(&mut conn).unwrap();
     let lib = Library { conn };
 
     assert_eq!(
@@ -776,7 +782,7 @@ fn purge_dates_ne_se_repete_pas() {
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO mb_fetched (mbid, kind) VALUES ('mbid-x', 'artist')",
+        "INSERT INTO mb_fetched (mbid, kind) VALUES ('mbid-x', 'artist'), ('mbid-x', 'albums')",
         [],
     )
     .unwrap();
@@ -3309,4 +3315,115 @@ fn le_tempo_deezer_range_zero_en_inconnu_et_marque_chaque_demande() {
     assert!(faits.contains("rec-c"));
     lib.bpm_deezer_poser("rec-a", Some(42), Some(75.4)).unwrap();
     assert_eq!(lib.bpm_deezer("rec-a").unwrap(), Some(75.4));
+}
+
+/// Une panne entre les genres d'un artiste et ses albums : il reste à faire.
+#[test]
+fn un_artiste_sans_ses_albums_reste_a_faire() {
+    let mut lib = Library::open_in_memory().unwrap();
+    lib.upsert(&TrackMeta {
+        path: "/m/1.flac".into(),
+        mb_artist_id: Some("mbid-a".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    lib.mb_poser_genres("mbid-a", "artist", &[("rock".into(), 3)])
+        .unwrap();
+    assert_eq!(
+        lib.mb_artistes_en_attente("artist", 10).unwrap(),
+        ["mbid-a"]
+    );
+    lib.mb_poser_albums("mbid-a", &[]).unwrap();
+    assert!(lib.mb_artistes_en_attente("artist", 10).unwrap().is_empty());
+}
+
+/// Un morceau analysé mais pas encore projeté n'a pas de famille : il ne doit
+/// pas faire échouer celles des autres.
+#[test]
+fn un_morceau_sans_famille_ne_bloque_pas_les_autres() {
+    let lib = Library::open_in_memory().unwrap();
+    for i in 1..=3 {
+        lib.upsert(&TrackMeta {
+            path: format!("/m/{i}.flac").into(),
+            ..Default::default()
+        })
+        .unwrap();
+        lib.save_embedding(i, "m", &[0.1, 0.2]).unwrap();
+    }
+    lib.update_map("m", &[(1, 0.0, 0.0, 0), (2, 0.0, 0.0, 0)])
+        .unwrap();
+    let familles = lib.familles("m").unwrap();
+    assert_eq!(familles.len(), 1);
+    assert_eq!(familles[0].2, 2);
+    lib.genres_suspects("m").unwrap();
+}
+
+/// Un double album se lit disque par disque, et la migration n°20 ne fait
+/// relire que les albums où un numéro de piste revient.
+#[test]
+fn un_double_album_se_lit_disque_par_disque() {
+    let piste = |album: &str, disque: Option<i64>, no: i64| TrackMeta {
+        path: format!("/m/{album}/{disque:?}-{no}.flac").into(),
+        title: Some(format!("{}-{no}", disque.unwrap_or(1))),
+        artist: Some("X".into()),
+        album: Some(album.into()),
+        track_no: Some(no),
+        disc_no: disque,
+        ..Default::default()
+    };
+    let mut conn = Connection::open_in_memory().unwrap();
+    migrations().to_version(&mut conn, 19).unwrap();
+    for (album, disque, no) in [
+        ("Double", 1, 1),
+        ("Double", 2, 1),
+        ("Simple", 1, 1),
+        ("Simple", 1, 2),
+    ] {
+        conn.execute(
+            "INSERT INTO tracks(path, size_bytes, mtime, artist, album, track_no)
+             VALUES (?1, 5, 6, 'X', ?2, ?3)",
+            params![format!("/m/{album}/{disque}-{no}.flac"), album, no],
+        )
+        .unwrap();
+    }
+    migrations().to_latest(&mut conn).unwrap();
+    let lib = Library { conn };
+    let inchange = |p: &str| lib.is_unchanged(Path::new(p), 5, 6).unwrap();
+    assert!(!inchange("/m/Double/1-1.flac"));
+    assert!(!inchange("/m/Double/2-1.flac"));
+    assert!(inchange("/m/Simple/1-1.flac"));
+
+    let lib = Library::open_in_memory().unwrap();
+    for (disque, no) in [(Some(2), 1), (Some(2), 2), (None, 1), (None, 2)] {
+        lib.upsert(&piste("Double", disque, no)).unwrap();
+    }
+    let titres: Vec<_> = lib
+        .tracks_of_album("Double", None)
+        .unwrap()
+        .into_iter()
+        .filter_map(|t| t.title)
+        .collect();
+    assert_eq!(titres, ["1-1", "1-2", "2-1", "2-2"]);
+}
+
+/// Une valise exportée par un bureau plus récent (migration que l'app de
+/// l'iPhone ne connaît pas encore) s'ouvre quand même, sans migration.
+#[test]
+fn une_base_en_avance_s_ouvre_comme_valise() {
+    let dossier = std::env::temp_dir().join(format!("rusty-base-avance-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dossier);
+    let base = dossier.join("base.sqlite");
+    Library::open(&base).unwrap();
+    rusqlite::Connection::open(&base)
+        .unwrap()
+        .pragma_update(None, "user_version", 9999)
+        .unwrap();
+    assert!(Library::open(&base).is_err());
+    let lib = Library::open_valise(&base).unwrap();
+    let version: i64 = lib
+        .conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 9999);
+    std::fs::remove_dir_all(&dossier).unwrap();
 }

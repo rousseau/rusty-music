@@ -261,11 +261,10 @@ pub struct CleArrivee {
 }
 ```
 
-**`disque` n'a pas de source aujourd'hui.** `tracks` porte `track_no` mais aucun
-numéro de disque ; un coffret de trois disques voit donc ses trois pistes nº 1
-départagées par `track_id`. `lofty` lit l'étiquette `DISCNUMBER` — il faut une
-colonne, ou accepter le désordre à l'intérieur d'un coffret. Peu grave, mais à
-ne pas découvrir à l'implémentation.
+**`disque` a une source depuis le 23 déc. 2026** : `tracks.disc_no`, l'étiquette
+`DISCNUMBER` ou, à défaut, le nom du dossier (« CD1 », « Disc 2 »). Le
+peuplement ne s'en sert pas encore : un coffret de trois disques y voit toujours
+ses trois pistes nº 1 départagées par `track_id`.
 
 **`album` avant `piste`, et c'est structurant.** Sur les 1 341 arrivées de 2019,
 un tri par (année, id) éparpillerait les treize pistes d'un album parmi 98

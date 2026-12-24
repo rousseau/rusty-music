@@ -351,7 +351,7 @@ impl Candidats for Library {
         let mut stmt = self.conn.prepare(
             "SELECT id FROM tracks
               WHERE album = ?1 AND COALESCE(album_artist, artist) = ?2
-              ORDER BY track_no, title COLLATE NOCASE, path",
+              ORDER BY COALESCE(disc_no, 1), track_no, title COLLATE NOCASE, path",
         )?;
         let ids = stmt
             .query_map(params![album, artiste], |r| r.get(0))?

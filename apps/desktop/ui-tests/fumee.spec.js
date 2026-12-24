@@ -984,6 +984,46 @@ test("vue « En cours » : le morceau joué, des fonds aux couleurs de la pochet
   await expect(page.locator("#en-cours")).toBeHidden();
 });
 
+test("pouls : la pochette du transport bat les temps, le fond d'« En cours » prend la pochette ; rien ne bouge en mouvement réduit", async ({ page }) => {
+  await page.addInitScript(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#2a6fb0"/><circle cx="5" cy="5" r="3" fill="#e0b040"/></svg>';
+    window.__FIXTURES__.cover = `data:image/svg+xml;base64,${btoa(svg)}`;
+    // La lecture avance (la réponse figée reste à 12 s, où aucun temps ne tombe).
+    const etat = window.__FIXTURES__.playback_state, t0 = performance.now();
+    window.__FIXTURES__.playback_state = (a, e) => {
+      const r = etat(a, e);
+      return { ...r, position_ms: r.position_ms + Math.round(performance.now() - t0) };
+    };
+    // Compte les battements : chaque temps lance une animation sur la pochette.
+    window.__battements__ = 0;
+    const animer = Element.prototype.animate;
+    Element.prototype.animate = function (...a) {
+      if (this.id === "transport-art") window.__battements__ += 1;
+      return animer.apply(this, a);
+    };
+  });
+  await page.reload();
+  await versAlbums(page);
+  await expect(page.locator("#grille .album")).toHaveCount(3);
+  await lireUnAlbum(page);
+  // 120 BPM dans les réponses figées : deux temps par seconde.
+  await expect.poll(() => page.evaluate(() => window.__battements__), { timeout: 5000 }).toBeGreaterThan(2);
+  await page.click("#bascule-en-cours");
+  await expect(page.locator("#en-cours")).toBeVisible();
+  // Le fond est dessiné aux couleurs de la pochette (un canevas de 48 × 30).
+  await expect.poll(() => page.locator("#en-cours-fond").evaluate((c) => {
+    const d = c.getContext("2d").getImageData(24, 15, 1, 1).data;
+    return d[3];
+  })).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  // Mouvement réduit : plus un battement.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForTimeout(300);
+  const avant = await page.evaluate(() => window.__battements__);
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => window.__battements__)).toBe(avant);
+});
+
 test("vue « En cours » : le bouton du transport et la touche F l'ouvrent et la ferment", async ({ page }) => {
   await lireUnAlbum(page);
   const bouton = page.locator("#bascule-en-cours");
@@ -3367,4 +3407,42 @@ test("E5 : un conseil du groove suit la fin d'un passage de boucle", async ({ pa
   );
   // Le texte entier au survol, si la ligne le coupe.
   await expect(etat).toHaveAttribute("title", /devant le disque/);
+});
+
+test("Parcours : un album lu se dessine au centre dans ses quatre affichages ; un clic sur le ruban lit le morceau visé", async ({ page }) => {
+  // Vide d'abord : le Parcours le dit.
+  await page.click('[data-vuelib="parcours"]');
+  await expect(page.locator("#parcours-vue")).toBeVisible();
+  await expect(page.locator("#fil-titre")).toHaveText("Parcours");
+  await expect(page.locator("#grille")).toBeHidden();
+  await expect(page.locator("#parcours-legende")).toBeEmpty();
+
+  await page.click('[data-vuelib="albums"]');
+  await expect(page.locator("#parcours-vue")).toBeHidden();
+  await lireUnAlbum(page);
+  await page.click('[data-vuelib="parcours"]');
+  await expect(page.locator("#parcours-legende")).toContainText(PISTES[0].title);
+  for (const a of ["ruban", "constellation", "artistes", "pochette"]) {
+    await page.click(`[data-parcours="${a}"]`);
+    await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(150);
+  }
+  // Constellation : la molette zoome, glisser déplace, double-clic recadre.
+  await page.click('[data-parcours="constellation"]');
+  const cadre = await page.locator("#parcours-canevas").boundingBox();
+  await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
+  await page.mouse.wheel(0, -300);
+  await page.mouse.down();
+  await page.mouse.move(cadre.x + cadre.width / 2 + 60, cadre.y + cadre.height / 2 + 30);
+  await page.mouse.up();
+  await page.mouse.dblclick(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
+  await page.waitForTimeout(150);
+  // Ruban : un clic sur le deuxième morceau le lit.
+  await page.click('[data-parcours="ruban"]');
+  // Le ruban n'existe qu'une fois redessiné (à l'image suivante).
+  await page.waitForTimeout(150);
+  const boite = await page.locator("#parcours-canevas").boundingBox();
+  await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height - 90);
+  await expect.poll(async () => (await appels(page, "jump_to")).length).toBeGreaterThan(0);
+  expect(await erreursJs(page, erreurs)).toEqual([]);
 });

@@ -712,7 +712,7 @@ fn meme_classe(h: u8, n: &NoteDI) -> bool {
     n.confiance >= CONFIANCE_JEU
         && n.hauteur().is_some_and(|m| {
             let e = (m - h as f32).rem_euclid(12.0);
-            e < 0.5 || e > 11.5
+            !(0.5..=11.5).contains(&e)
         })
 }
 

@@ -438,10 +438,12 @@ export const commands = {
 	 * 
 	 *  1. reprend les écoutes des valises déjà sur le téléphone (`journal.json`) ;
 	 *  2. prépare la valise dans les données de l'app ;
-	 *  3. la dépose dans les Documents de l'app compagnon, sous `nom` ;
-	 *  4. liste les anciennes valises dans `a-retirer.json` — l'app les supprime
+	 *  3. vide les anciennes valises, envois interrompus compris : elles sont
+	 *     listées dans `a-retirer.json`, et l'app, relancée, les supprime
 	 *     (devicectl ne sait pas le faire) — seulement celles dont les écoutes
 	 *     sont reprises ;
+	 *  4. vérifie la place, puis dépose la valise dans les Documents de l'app
+	 *     compagnon, sous `nom` ;
 	 *  5. efface la copie locale.
 	 */
 	valise_envoyer: (udid: string | null, nom: string) => __TAURI_INVOKE<null>("valise_envoyer", { udid, nom }),
@@ -1130,6 +1132,19 @@ export const commands = {
 	 *  trait « au-dessus, c'est reconstruit ».
 	 */
 	spectre_transport: (path: string, width: number, height: number) => __TAURI_INVOKE<SpectreTransport_Serialize>("spectre_transport", { path, width, height }),
+	/**
+	 *  La grille d'un morceau, calculée à sa première lecture et gardée pour la
+	 *  session (`null` quand rien ne pulse).
+	 * 
+	 *  **À la demande, pas dans la passe de descripteurs.** Celle-ci ne lit que
+	 *  cinq extraits de dix secondes : on en tire un tempo, pas l'endroit où
+	 *  tombent les temps d'un morceau entier. Ici, le morceau décodé une fois et
+	 *  le peigne de `battements.rs` : une fraction de seconde, hors du fil
+	 *  principal, seulement pour ce qu'on écoute vraiment. Pas en base : à
+	 *  recalculer, ça ne coûte presque rien ; à garder, il faudrait une migration
+	 *  et une version d'algorithme de plus.
+	 */
+	grille_lecture: (path: string) => __TAURI_INVOKE<GrilleLecture | null>("grille_lecture", { path }),
 	/**
 	 *  Les stems déjà calculés pour un morceau, s'il y en a.
 	 * 
@@ -3654,6 +3669,22 @@ export type Greffon_Serialize = {
 	mesures_par_section: number,
 	/**  Pourquoi on s'est rabattu sur la greffe d'un bloc, s'il y a lieu. */
 	repli: string | null,
+};
+
+/**
+ *  La grille de battements du morceau joué : ce qui fait battre la pochette du
+ *  transport et l'anneau du morceau dans le nuage, et règle la dérive du fond
+ *  de la vue « En cours » (`ui/js/pouls.js`).
+ */
+export type GrilleLecture = {
+	bpm: number | null,
+	/**  Instant du premier battement, en secondes depuis le début du fichier. */
+	phase_s: number | null,
+	/**
+	 *  Ce que vaut la phase : vers 1, rien ne pulse ; au-delà de 2, la
+	 *  pulsation est franche (`battements::Grille::nettete`).
+	 */
+	nettete: number | null,
 };
 
 export type Groove = Groove_Serialize | Groove_Deserialize;

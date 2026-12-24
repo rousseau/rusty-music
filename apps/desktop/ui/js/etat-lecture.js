@@ -21,6 +21,9 @@ const lecture = {
   courant: null, // le chemin du morceau chargé
   fini: false, // la file est épuisée, plus rien à reprendre
   positionMs: 0,
+  // `performance.now()` du relevé de `positionMs`, pour l'extrapoler entre
+  // deux sondages (le pouls, `pouls.js`).
+  lueA: undefined,
   // Le multipiste des stems, relu par `battementStems` (`stems_state`).
   // Les relevés (position, pause…) restent vides jusqu'au premier.
   stems: {

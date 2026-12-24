@@ -17,6 +17,10 @@ impl Library {
     /// est vide** : sans elle, les artistes sans genre — un quart d'entre eux —
     /// seraient réinterrogés à chaque passe, à une requête par seconde.
     ///
+    /// Pour `"artist"`, la trace des disques est exigée aussi : la passe fait
+    /// les deux à la suite, et une panne entre les deux laissait un artiste
+    /// tenu pour fait dont les albums ne venaient jamais.
+    ///
     /// Les plus représentés d'abord : la couverture en morceaux monte alors
     /// bien plus vite que la couverture en artistes, et une passe interrompue
     /// laisse déjà un résultat exploitable.
@@ -24,8 +28,11 @@ impl Library {
         let mut stmt = self.conn.prepare(
             "SELECT t.mb_artist_id, COUNT(*) n FROM tracks t
               WHERE t.mb_artist_id IS NOT NULL AND t.mb_artist_id <> ''
-                AND NOT EXISTS (SELECT 1 FROM mb_fetched f
-                                 WHERE f.mbid = t.mb_artist_id AND f.kind = ?1)
+                AND NOT (EXISTS (SELECT 1 FROM mb_fetched f
+                                  WHERE f.mbid = t.mb_artist_id AND f.kind = ?1)
+                         AND (?1 <> 'artist'
+                              OR EXISTS (SELECT 1 FROM mb_fetched f
+                                          WHERE f.mbid = t.mb_artist_id AND f.kind = 'albums')))
               GROUP BY t.mb_artist_id ORDER BY n DESC LIMIT ?2",
         )?;
         let brut: Vec<String> = stmt
