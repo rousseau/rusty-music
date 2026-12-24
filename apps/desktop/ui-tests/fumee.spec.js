@@ -3432,7 +3432,7 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect(page.locator('[data-parcours="autour"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#parcours-autour")).toBeVisible();
   await expect(page.locator(".parcours-autour__tete h2")).toHaveText(PISTES[0].album);
-  for (const a of ["courbe", "constellation", "artistes", "pochette", "autour"]) {
+  for (const a of ["dedans", "constellation", "artistes", "pochette", "autour"]) {
     await page.click(`[data-parcours="${a}"]`);
     await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
     await page.waitForTimeout(150);
@@ -3464,25 +3464,28 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect.poll(async () => (await appels(page, "set_queue")).length).toBeGreaterThan(avant);
   await expect(page.locator("#parcours-message")).toBeVisible();
 
-  // Courbe : une forme réordonne la suite (deplacer_file) ; un clic sur un
-  // point lit le morceau.
-  await page.click('[data-parcours="courbe"]');
-  await expect(page.locator("#parcours-outils")).toBeVisible();
-  await page.click('[data-forme="retombee"]');
-  // (deux morceaux ici, l'un retiré : rien à réordonner ; voir parcours-captures)
-  await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
-  await page.waitForTimeout(150);
-  await expect(page.locator("#parcours-canevas")).toBeVisible();
-  const boite = await page.locator("#parcours-canevas").boundingBox();
-  const sauts = (await appels(page, "jump_to")).length;
-  await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height / 2);
-  await expect.poll(async () => (await appels(page, "jump_to")).length).toBeGreaterThan(sauts);
-  // Un glisser dessine une forme (une montée) et réordonne.
-  const gauche = boite.x + boite.width * 0.3, droite = boite.x + boite.width * 0.95;
-  await page.mouse.move(gauche, boite.y + boite.height - 130);
-  await page.mouse.down();
-  for (let k = 1; k <= 10; k++) await page.mouse.move(gauche + ((droite - gauche) * k) / 10, boite.y + boite.height - 130 - k * 25);
-  await page.mouse.up();
-  await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
+  // Dedans : le passage en cours, son accord, et des gestes qui déplacent la
+  // tête (la position de la fixture ne bouge pas : 12 s, au retour de A).
+  await page.click('[data-parcours="dedans"]');
+  await expect(page.locator("#parcours-dedans")).toBeVisible();
+  await expect(page.locator("#parcours-canevas")).toBeHidden();
+  await expect(page.locator("#dedans-titre")).toHaveText("Le passage A revient");
+  await expect(page.locator("#dedans-ligne")).toContainText("déjà entendu à 0:00");
+  await expect(page.locator("#dedans-accord")).toHaveText("La mineur");
+  const sauts = async () => (await appels(page, "seek")).map((a) => a.positionMs);
+  await page.click("#dedans-comparer");
+  await expect.poll(async () => (await sauts()).at(-1)).toBe(0);
+  await expect(page.locator("#dedans-titre")).toHaveText("D'abord, la première fois");
+  await page.click("#dedans-comparer"); // « Arrêter la comparaison »
+  await expect(page.locator("#dedans-titre")).toHaveText("Le passage A revient");
+  await page.click("#dedans-suivant");
+  await expect.poll(async () => (await sauts()).at(-1)).toBe(20_000);
+  // Un clic sur un passage va à son début (ici B).
+  await expect(page.locator("#dedans-titre")).toHaveText("Le passage A revient");
+  const forme = await page.locator("#dedans-forme").boundingBox();
+  const avantClic = (await sauts()).length;
+  await page.mouse.click(forme.x + forme.width * 0.15, forme.y + forme.height - 50);
+  await expect.poll(async () => (await sauts()).length).toBeGreaterThan(avantClic);
+  expect((await sauts()).at(-1)).toBe(4_000);
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });

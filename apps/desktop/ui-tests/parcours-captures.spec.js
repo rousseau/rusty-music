@@ -100,29 +100,10 @@ for (const theme of ["sombre", "clair"]) {
     test.setTimeout(240_000);
     await lancerDerive(page, theme);
 
-    // Courbe : l'arc réel, puis une forme choisie qui réordonne la suite.
-    await page.click('[data-parcours="courbe"]');
+    // Dedans : la forme du morceau en cours.
+    await page.click('[data-parcours="dedans"]');
     await page.waitForTimeout(900);
-    await capture(page, "parcours-courbe", theme);
-    await page.click('[data-forme="vague"]');
-    await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà/);
-    await page.waitForTimeout(700);
-    await capture(page, "parcours-courbe-vague", theme);
-    // Une forme dessinée à la main : une montée lente puis une chute.
-    const b = await page.locator("#parcours-canevas").boundingBox();
-    const y = (e) => b.y + 34 + (1 - e) * (b.height - 108 - 34);
-    const x0 = b.x + 22 + 44, x1 = b.x + b.width - 30;
-    await page.mouse.move(x0 + (x1 - x0) * 0.42, y(0.3));
-    await page.mouse.down();
-    for (let k = 1; k <= 24; k++) {
-      const u = 0.42 + (0.58 * k) / 24;
-      const e = u < 0.85 ? 0.3 + (0.62 * (u - 0.42)) / 0.43 : 0.92 - (0.7 * (u - 0.85)) / 0.15;
-      await page.mouse.move(x0 + (x1 - x0) * u, y(e));
-      if (k === 16) await capture(page, "parcours-courbe-dessin", theme);
-    }
-    await page.mouse.up();
-    await page.waitForTimeout(700);
-    await capture(page, "parcours-courbe-dessinee", theme);
+    await capture(page, "parcours-dedans", theme);
 
     // Constellation : la route, les voisins ; survol, puis clic.
     await page.click('[data-parcours="constellation"]');

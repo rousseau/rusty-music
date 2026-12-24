@@ -3275,13 +3275,42 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   color: var(--mut); font-size: 13px;
 }
 .parcours__titre { color: var(--txt); font-weight: 600; }
-.parcours__outils { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.parcours__outils-titre { color: var(--mut); font-size: 12px; }
 .parcours { position: relative; }
 .parcours__message {
   position: absolute; right: calc(var(--gouttiere) + 10px); top: 58px; z-index: 2; pointer-events: none;
   margin: 0; padding: 4px 12px; border-radius: 999px; font-size: 12px;
   background: color-mix(in srgb, var(--accent) 16%, var(--panel)); color: var(--txt);
+}
+
+/* Dedans : la forme du morceau, puis ses repères et l'accord entendu. */
+.dedans {
+  container-type: inline-size;
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--rayon);
+}
+.dedans[hidden], .dedans__bas[hidden] { display: none; }
+.dedans__forme { flex: 3 1 0; min-height: 170px; width: 100%; display: block; }
+.dedans__bas {
+  flex: 2 1 0; min-height: 190px; display: grid; border-top: 1px solid var(--line);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.2fr);
+}
+.dedans__reperes { display: flex; flex-direction: column; gap: 6px; padding: 18px 22px; min-width: 0; overflow: auto; }
+.dedans__reperes h2 { margin: 0; font-size: 24px; line-height: 1.15; color: var(--txt); text-wrap: balance; }
+.dedans__reperes p { margin: 0; color: var(--mut); font-size: 14px; }
+.dedans__gestes { padding-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dedans__gestes .bouton { margin: 0; font-variant-numeric: tabular-nums; }
+.dedans__gestes .bouton[hidden] { display: none; }
+.dedans__note { color: var(--mut); font-size: 12px; }
+.dedans__accord { position: relative; border-left: 1px solid var(--line); min-width: 0; overflow: hidden; }
+.dedans__accord canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dedans__accord strong {
+  position: absolute; z-index: 1; left: 0; top: 0; padding: 8px 14px 6px; font-size: 15px;
+  color: var(--txt); background: var(--panel); border-radius: 0 0 var(--rayon) 0;
+}
+@container (max-width: 640px) {
+  .dedans__reperes { padding: 12px 14px; gap: 4px; }
+  .dedans__reperes h2 { font-size: 18px; }
+  .dedans__reperes p { font-size: 13px; }
 }
 
 /* Artistes : une carte par artiste, dans l'ordre d'écoute. La carte d'un

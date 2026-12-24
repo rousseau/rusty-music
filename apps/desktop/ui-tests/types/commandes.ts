@@ -1157,6 +1157,12 @@ export const commands = {
 	 */
 	grille_lecture: (path: string) => __TAURI_INVOKE<GrilleLecture | null>("grille_lecture", { path }),
 	/**
+	 *  La forme d'un morceau, calculée quand la vue « Dedans » la demande et gardée
+	 *  pour la session, comme [`grille_lecture`] et pour les mêmes raisons (`null`
+	 *  pour un morceau trop court, trop long ou muet).
+	 */
+	forme_lecture: (path: string) => __TAURI_INVOKE<FormeLecture | null>("forme_lecture", { path }),
+	/**
 	 *  Les stems déjà calculés pour un morceau, s'il y en a.
 	 * 
 	 *  Permet de retrouver un démixage d'une session précédente sans le refaire —
@@ -1639,6 +1645,13 @@ export type Accord = {
 	cents_corde: number | null,
 	/**  Probabilité de voisement de pYIN. */
 	confiance: number | null,
+};
+
+/**  Un accord estimé, tenu jusqu'au suivant. `fondamentale` : 0 = do. */
+export type AccordLecture = {
+	debut_s: number | null,
+	fondamentale: number,
+	mineur: boolean,
 };
 
 /**  Un accord du morceau, de son temps de départ au suivant. */
@@ -3568,6 +3581,20 @@ export type FiltresPlaylist_Serialize = {
 export type Forme = Forme_Serialize | Forme_Deserialize;
 
 /**
+ *  La forme du morceau joué, pour la vue « Dedans » du Parcours
+ *  (`ui/js/dedans.js`). Voir `rusty_music_analysis::forme`.
+ */
+export type FormeLecture = {
+	duree_s: number | null,
+	passages: PassageLecture[],
+	accords: AccordLecture[],
+	/**  Toutes les demi-secondes, 0..255. */
+	energie: number[],
+	/**  Les douze notes toutes les demi-secondes, à la suite, 0..255. */
+	notes: number[],
+};
+
+/**
  *  Une forme d'accord : la frette de chaque corde, de la grave (mi2) à
  *  l'aiguë (mi4) ; `None` : corde étouffée.
  */
@@ -4793,6 +4820,13 @@ export type PassageFini_Serialize = {
 	propre: boolean,
 	/**  La vitesse que l'escalier propose (proposée, jamais imposée). */
 	proposition: Proposition | null,
+};
+
+/**  Un passage du morceau : deux passages de même `famille` se ressemblent. */
+export type PassageLecture = {
+	debut_s: number | null,
+	fin_s: number | null,
+	famille: number,
 };
 
 /**  Une passe journalisée, telle que l'interface la montre. */

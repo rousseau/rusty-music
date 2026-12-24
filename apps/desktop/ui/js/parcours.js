@@ -11,12 +11,12 @@ import "./accueil.js"; // l'ordre d'exécution : voir main.js
 // accessible par « Parcours » dans le rail ; en Explorer, la visualisation
 // courante, qui trace déjà la route.
 //
-// Quatre affichages de la même file, au choix (mémorisé par appareil) ; la
-// troisième reprise (22 déc. 2026) les rend agissants — chacun change la
-// file, et seulement après le morceau en cours :
-//  - Courbe : l'arc d'énergie de la playlist ; on dessine celui qu'on veut
-//    (ou on choisit une forme) et les morceaux à venir se réordonnent pour le
-//    suivre. Un clic sur un point lit le morceau.
+// Plusieurs affichages, au choix (mémorisé par appareil) :
+//  - Dedans (`dedans.js`, 24 déc. 2026) : comment le morceau en cours est
+//    construit — ses reprises, ses accords, de quoi les comparer à l'oreille.
+//  - Autour (23 déc. 2026) : ce qui l'entoure dans la bibliothèque.
+// Les suivants montrent la file et agissent sur elle, seulement après le
+// morceau en cours :
 //  - Constellation : la bibliothèque estompée (positions t-SNE du Nuage,
 //    Règle 2), les familles nommées, la route et une comète ; zoom, glisser,
 //    double-clic recadre. Survol : la pochette ; clic sur une étape : la
@@ -29,10 +29,8 @@ import "./accueil.js"; // l'ordre d'exécution : voir main.js
 //    pendant l'écoute ; elle se défait en carreaux au tempo à la fin, et
 //    vole en éclats si l'on passe au suivant.
 //
-// Reprises esthétiques : 20 déc. (crête aléatoire du ruban, liens croisés des
-// artistes, styles trame/mosaïque/traits/taches abandonnés) ; 22 déc. (le
-// ruban, qui redisait la file, devient la courbe ; mur dessiné → cartes ;
-// particules → peinture et destruction).
+// Abandonnés : le ruban, qui redisait la file (22 déc.), puis la courbe
+// d'énergie à dessiner, plate sur un album calme (24 déc.).
 //
 // Données : la file (`fileAttente.pistes`), les points de `map_view` (famille,
 // position t-SNE, tempo, énergie, année) et les pochettes (`pochette`) — rien
@@ -47,14 +45,14 @@ import { ouvrirAlbumsArtiste, poser, scrollActuel, selectionner } from "./ecoute
 import { artistesDecouvrables, chargerArtistesDecouvrir, contactMb } from "./decouvrir.js";
 import { ouvrirAlbumDePiste } from "./vues.js";
 import { demarrerLecture, dessinerFile } from "./lecteur.js";
+import { dedans } from "./dedans.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
-const AFFICHAGES = ["courbe", "constellation", "artistes", "pochette", "autour"];
+const AFFICHAGES = ["dedans", "constellation", "artistes", "pochette", "autour"];
 const memorise = localStorage.getItem(CLE_AFFICHAGE);
 
 const parcours = {
-  // « ruban » (avant le 22 déc.) est devenu « courbe ».
-  affichage: AFFICHAGES.includes(memorise) ? memorise : "courbe",
+  affichage: AFFICHAGES.includes(memorise) ? memorise : "dedans",
   points: null, // Map id → MapPoint
   pointsSource: null, // le tableau d'où `points` a été construit
   bornes: null, // étendue t-SNE de toute la bibliothèque
@@ -74,12 +72,6 @@ const parcours = {
   voisins: [],
   voisinsPour: "",
   centres: null,
-  // Courbe : la forme voulue (u 0..1 sur la durée, énergie 0..1), le tracé
-  // en cours, le plan du dessin, le point survolé.
-  cible: null,
-  trace: null,
-  planCourbe: null,
-  survolCourbe: null,
   // Pochette : la toile du morceau, son fond flou, les éclats qui tombent.
   toilePour: "",
   toile: null,
@@ -292,7 +284,7 @@ function legende(g, H, c, texte, surImage = false) {
 
 /* ------------------------------------------------------------ agir sur la file
  *
- * Trois gestes du Parcours changent la file : réordonner (courbe, mur des
+ * Trois gestes du Parcours changent la file : réordonner (mur des
  * artistes), retirer (mur), insérer un détour (constellation). Le moteur ne
  * laisse toucher qu'à ce qui suit le morceau en cours et ce qu'il a déjà
  * confié à la sortie (`verrou`) : `premierLibre` le dit, chaque geste s'y
@@ -370,230 +362,6 @@ function signaler(texte) {
 }
 
 /* ------------------------------------------------------------ affichages */
-
-/* ---- Courbe : l'arc d'énergie de la playlist, et celui qu'on veut ----
- *
- * 22 déc. 2026 : le ruban redisait la file en barres (« il ne se passe pas
- * grand-chose »). Il devient un outil : l'arc d'énergie de la playlist, un
- * point par morceau à son moment, et une cible que l'on dessine à la souris
- * (ou qu'on choisit : montée, vague, plateau, retombée). Au lâcher, les
- * morceaux à venir se réordonnent pour la suivre au mieux — un choix glouton,
- * créneau par créneau, du morceau dont l'énergie est la plus proche de la
- * cible à ce moment-là, en évitant deux fois de suite le même artiste. Rien
- * n'est ajouté ni retiré : seul l'ordre change, et seulement après ce qu'on
- * écoute.
- */
-
-const FORMES = {
-  montee: { nom: "Montée", f: (u) => 0.2 + 0.7 * u },
-  vague: { nom: "Vague", f: (u) => 0.5 + 0.32 * Math.sin(u * 2 * Math.PI * 1.5 - Math.PI / 2) },
-  sommet: { nom: "Sommet", f: (u) => 0.25 + 0.65 * Math.sin(Math.PI * u) },
-  retombee: { nom: "Retombée", f: (u) => 0.85 - 0.65 * u },
-};
-
-/// La cible, fonction de u (0..1 sur la durée totale) ; `null` hors de son tracé.
-function cibleEn(u) {
-  const c = parcours.cible;
-  if (!c || c.length < 2) return null;
-  if (u < c[0].u || u > c[c.length - 1].u) return null;
-  let k = 1;
-  while (k < c.length - 1 && c[k].u < u) k++;
-  const a = c[k - 1], b = c[k];
-  const f = b.u === a.u ? 0 : (u - a.u) / (b.u - a.u);
-  return a.e + (b.e - a.e) * f;
-}
-
-/// Le plan de la courbe : où va chaque chose, partagé avec les gestes.
-function planCourbe(W, H, ms) {
-  const total = ms.reduce((s, m) => s + m.duree, 0);
-  const g0 = M + 44, g1 = W - M - 8;
-  const haut = 34, bas = H - 108;
-  const debuts = [];
-  let s = 0;
-  for (const m of ms) { debuts.push(s); s += m.duree; }
-  return {
-    total, debuts, haut, bas, g0, g1,
-    X: (sec) => g0 + (sec / total) * (g1 - g0),
-    U: (x) => borne((x - g0) / (g1 - g0)),
-    Y: (e) => bas - borne(e) * (bas - haut),
-    E: (y) => borne((bas - y) / (bas - haut)),
-  };
-}
-
-function energieDe(m) {
-  return m.p?.energy ?? 0.5;
-}
-
-/// Une courbe lisse par des points d'abscisses croissantes, sans dépasser
-/// (cubique monotone de Fritsch-Carlson : pas de bosse inventée entre deux
-/// morceaux).
-function lisse(g, pts) {
-  const n = pts.length;
-  if (n < 2) return;
-  const d = [], m = new Array(n);
-  for (let i = 0; i < n - 1; i++) {
-    const dx = pts[i + 1][0] - pts[i][0];
-    d.push(dx === 0 ? 0 : (pts[i + 1][1] - pts[i][1]) / dx);
-  }
-  m[0] = d[0];
-  m[n - 1] = d[n - 2];
-  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
-  for (let i = 0; i < n - 1; i++) {
-    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
-    const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
-    if (h > 9) { const k = 3 / Math.sqrt(h); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
-  }
-  g.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 0; i < n - 1; i++) {
-    const dx = (pts[i + 1][0] - pts[i][0]) / 3;
-    g.bezierCurveTo(pts[i][0] + dx, pts[i][1] + m[i] * dx, pts[i + 1][0] - dx, pts[i + 1][1] - m[i + 1] * dx, pts[i + 1][0], pts[i + 1][1]);
-  }
-}
-
-function courbe(g, W, H, ms, ou, c, t) {
-  const P = planCourbe(W, H, ms);
-  parcours.planCourbe = P;
-  const libre = ou.rang + 1;
-
-  // Le fond : trois bandes (calme, entre-deux, intense), à peine marquées.
-  [["intense", 0.67, 1], ["", 0.33, 0.67], ["calme", 0, 0.33]].forEach(([nom, a, b], k) => {
-    g.fillStyle = alpha(c.txt, k === 1 ? 0.025 : 0.045);
-    g.fillRect(P.g0, P.Y(b), P.g1 - P.g0, P.Y(a) - P.Y(b));
-    if (nom) {
-      g.font = `11px ${POLICE}`;
-      g.fillStyle = c.mut;
-      g.textAlign = "right";
-      g.fillText(nom, P.g0 - 8, (P.Y(a) + P.Y(b)) / 2 + 4);
-      g.textAlign = "left";
-    }
-  });
-
-  // Ce qui est joué : un voile sur le passé.
-  const xMaintenant = P.X(ou.depuis);
-  g.fillStyle = alpha(c.panel, 0.55);
-  g.fillRect(P.g0, P.haut, xMaintenant - P.g0, P.bas - P.haut);
-
-  // La cible : ce qu'on a dessiné ou choisi.
-  const cible = parcours.trace ?? parcours.cible;
-  if (cible && cible.length > 1) {
-    g.save();
-    g.strokeStyle = alpha(c.accent, 0.5);
-    g.lineWidth = 14;
-    g.lineCap = "round";
-    g.lineJoin = "round";
-    g.beginPath();
-    lisse(g, cible.map((p) => [P.g0 + p.u * (P.g1 - P.g0), P.Y(p.e)]));
-    g.stroke();
-    g.restore();
-  }
-
-  // L'arc réel : un point par morceau, au milieu de sa durée.
-  const pts = ms.map((m, i) => [P.X(P.debuts[i] + m.duree / 2), P.Y(energieDe(m))]);
-  g.lineWidth = 2;
-  g.strokeStyle = alpha(c.txt, 0.75);
-  g.lineCap = "round";
-  g.beginPath();
-  lisse(g, pts);
-  g.stroke();
-  const pc = pouls(t, ms[ou.rang]?.p?.bpm);
-  pts.forEach(([x, y], i) => {
-    const m = ms[i];
-    const col = m.p?.energy == null ? c.mut : couleurFamille(m.p, c.teintes, c.accent);
-    const actif = i === ou.rang;
-    const r = actif ? 7 + 2 * pc : parcours.survolCourbe === i ? 7 : 5;
-    g.beginPath();
-    g.arc(x, y, r, 0, 2 * Math.PI);
-    g.fillStyle = i < ou.rang ? alpha(col, 0.45) : col;
-    g.fill();
-    g.strokeStyle = c.panel;
-    g.lineWidth = 2;
-    g.stroke();
-  });
-
-  // Maintenant.
-  g.strokeStyle = c.txt;
-  g.lineWidth = 1.5;
-  g.setLineDash([2, 4]);
-  g.beginPath();
-  g.moveTo(xMaintenant, P.haut - 6);
-  g.lineTo(xMaintenant, P.bas);
-  g.stroke();
-  g.setLineDash([]);
-  g.font = `600 11px ${POLICE}`;
-  g.fillStyle = c.txt;
-  g.fillText(`${mmss(ou.depuis)} / ${mmss(P.total)}`, Math.min(xMaintenant + 6, W - M - 90), P.haut - 10);
-
-  // Les pochettes, le long du temps ; le morceau survolé, en clair.
-  const s = 26;
-  ms.forEach((m, i) => {
-    const xa = P.X(P.debuts[i]), xz = P.X(P.debuts[i] + m.duree);
-    if (xz - xa < s * 0.6 && i !== ou.rang && i !== parcours.survolCourbe) return;
-    const x = (xa + xz) / 2 - s / 2;
-    g.globalAlpha = i < ou.rang ? 0.4 : 1;
-    vignette(g, m.t.path, m.artiste, x, P.bas + 12, s, 4, couleurFamille(m.p, c.teintes, c.accent), c);
-    g.globalAlpha = 1;
-  });
-  const i = parcours.survolCourbe ?? ou.rang;
-  const m = ms[i];
-  if (m) {
-    g.font = `${i === ou.rang ? "600 " : ""}12px ${POLICE}`;
-    g.fillStyle = c.txt;
-    const texte = `${i + 1}. ${txt(m.t.title, "(sans titre)")} — ${m.artiste} · énergie ${m.p?.energy != null ? Math.round(m.p.energy * 100) + " %" : "inconnue"}`;
-    const x = borne(pts[i][0] - g.measureText(texte).width / 2, M, W - M - g.measureText(texte).width);
-    g.fillText(ajuster(g, texte, W - 2 * M), x, P.bas + 58);
-  }
-
-  legende(g, H, c, (libre < ms.length
-      ? "dessine l'arc voulu sur la courbe, ou choisis une forme : les morceaux à venir se réordonnent pour le suivre · clic sur un point : le lire"
-      : "plus rien à réordonner : c'est le dernier morceau"));
-}
-
-/// Réordonne les morceaux à venir pour suivre la cible.
-async function suivreCible() {
-  const ms = morceaux();
-  if (!ms.length || !parcours.cible) return;
-  const libre = await premierLibre();
-  if (libre >= ms.length - 1) return signaler("trop peu de morceaux à venir pour réordonner");
-  const total = ms.reduce((s, m) => s + m.duree, 0);
-  let tps = ms.slice(0, libre).reduce((s, m) => s + m.duree, 0);
-  const restants = ms.slice(libre);
-  const ordre = ms.slice(0, libre);
-  let precedent = ordre[ordre.length - 1]?.artiste;
-  while (restants.length) {
-    let meilleur = 0, cout = Infinity;
-    restants.forEach((m, k) => {
-      const u = (tps + m.duree / 2) / total;
-      const voulu = cibleEn(u);
-      const d = voulu == null ? 0 : Math.abs(energieDe(m) - voulu);
-      const c = d + (m.artiste === precedent ? 0.08 : 0) + k * 1e-4;
-      if (c < cout) { cout = c; meilleur = k; }
-    });
-    const [m] = restants.splice(meilleur, 1);
-    ordre.push(m);
-    tps += m.duree;
-    precedent = m.artiste;
-  }
-  const avant = fileAttente.pistes.map((t) => t.path).join("|");
-  await reordonner(ordre.map((m) => m.t));
-  const apres = fileAttente.pistes.map((t) => t.path).join("|");
-  signaler(avant === apres
-    ? "la file suivait déjà cette forme au mieux"
-    : `file réordonnée pour suivre la forme (${ms.length - libre} morceaux à venir)`);
-}
-
-function choisirForme(cle) {
-  const ms = morceaux();
-  if (!ms.length) return;
-  const ou = ouEnEst(ms);
-  const total = ms.reduce((s, m) => s + m.duree, 0);
-  const u0 = (ou.depuis) / total;
-  const f = FORMES[cle].f;
-  parcours.cible = Array.from({ length: 41 }, (_, k) => {
-    const v = k / 40;
-    return { u: u0 + (1 - u0) * v, e: borne(f(v)) };
-  });
-  suivreCible().catch((e) => remonter(e, "parcours : forme"));
-}
 
 /* ---- Constellation : la route dans la bibliothèque, zoomable ----
  *
@@ -1678,14 +1446,16 @@ function vide(g, W, H, c, texte) {
 function dessinerParcours(t) {
   const c = couleurs();
   const ms = morceaux();
-  // Artistes et Autour sont des pages (DOM), les autres des dessins.
-  const page = ms.length > 0 && ["artistes", "autour"].includes(parcours.affichage) ? parcours.affichage : null;
+  // Dedans, Artistes et Autour ont leur propre page, les autres un dessin.
+  const page = ms.length > 0 && ["dedans", "artistes", "autour"].includes(parcours.affichage) ? parcours.affichage : null;
   cv.hidden = !!page;
   mur.hidden = page !== "artistes";
   autourEl.hidden = page !== "autour";
+  $("parcours-dedans").hidden = page !== "dedans";
   if (page) {
     const ou = ouEnEst(ms);
-    if (page === "artistes") artistes(ms, ou, c);
+    if (page === "dedans") dedans(ms[ou.rang].t.path);
+    else if (page === "artistes") artistes(ms, ou, c);
     else autour(ms, ou);
     majLegende(ms, ou);
     return;
@@ -1707,8 +1477,7 @@ function dessinerParcours(t) {
     return;
   }
   const ou = ouEnEst(ms);
-  if (parcours.affichage === "courbe") courbe(g, r.width, r.height, ms, ou, c, t);
-  else if (parcours.affichage === "constellation") constellation(g, r.width, r.height, ms, ou, c, t);
+  if (parcours.affichage === "constellation") constellation(g, r.width, r.height, ms, ou, c, t);
   else pochetteArt(g, r.width, r.height, ms, ou, c, t);
   majLegende(ms, ou);
 }
@@ -1765,22 +1534,12 @@ function choisirAffichage(a, garder = true) {
     b.classList.toggle("segment--actif", actif);
     b.setAttribute("aria-pressed", String(actif));
   });
-  $("parcours-outils").hidden = a !== "courbe";
-  cv.style.cursor = a === "courbe" ? "crosshair" : a === "constellation" ? "grab" : "default";
+  cv.style.cursor = a === "constellation" ? "grab" : "default";
   parcours.survol = null;
-  parcours.survolCourbe = null;
   lancer();
 }
 document.querySelectorAll("[data-parcours]").forEach((b) =>
   b.addEventListener("click", () => choisirAffichage(b.dataset.parcours)),
-);
-document.querySelectorAll("[data-forme]").forEach((b) =>
-  b.addEventListener("click", () => {
-    if (b.dataset.forme === "effacer") {
-      parcours.cible = null;
-      lancer();
-    } else choisirForme(b.dataset.forme);
-  }),
 );
 choisirAffichage(parcours.affichage);
 
@@ -1788,72 +1547,6 @@ function pointCanevas(e) {
   const r = cv.getBoundingClientRect();
   return [e.clientX - r.left, e.clientY - r.top];
 }
-
-/// Courbe : le morceau dont la durée couvre l'abscisse `x` (la colonne).
-function pointCourbeSous(x, y) {
-  const P = parcours.planCourbe;
-  if (!P || y < P.haut - 10 || y > P.bas + 46) return null;
-  const ms = morceaux();
-  const i = P.debuts.findIndex((d, k) => x >= P.X(d) && x < P.X(d + ms[k].duree));
-  return i < 0 ? null : i;
-}
-
-// Courbe : on dessine en glissant ; un clic (sans glisser) lit le morceau.
-let dessin = null;
-cv.addEventListener("pointerdown", (e) => {
-  if (parcours.affichage !== "courbe" || e.button !== 0 || !parcours.planCourbe) return;
-  const [x, y] = pointCanevas(e);
-  const P = parcours.planCourbe;
-  dessin = { x, y, bouge: false };
-  parcours.trace = [{ u: P.U(x), e: P.E(y) }];
-  cv.setPointerCapture(e.pointerId);
-});
-cv.addEventListener("pointermove", (e) => {
-  if (parcours.affichage !== "courbe") return;
-  const [x, y] = pointCanevas(e);
-  if (!dessin) {
-    const i = pointCourbeSous(x, y);
-    if (i !== parcours.survolCourbe) {
-      parcours.survolCourbe = i;
-      lancer();
-    }
-    return;
-  }
-  const P = parcours.planCourbe;
-  if (Math.hypot(x - dessin.x, y - dessin.y) > 6) dessin.bouge = true;
-  const u = P.U(x);
-  // Une cible est une fonction du temps : revenir en arrière efface.
-  while (parcours.trace.length && parcours.trace[parcours.trace.length - 1].u >= u) parcours.trace.pop();
-  parcours.trace.push({ u, e: P.E(y) });
-  lancer();
-});
-const finDessin = async (e, annule = false) => {
-  if (!dessin) return;
-  const d = dessin;
-  dessin = null;
-  const trace = parcours.trace;
-  parcours.trace = null;
-  if (annule) return lancer();
-  if (!d.bouge) {
-    const [x, y] = pointCanevas(e);
-    const i = pointCourbeSous(x, y);
-    if (i != null) await lireRang(i);
-    return lancer();
-  }
-  if (trace.length > 2) {
-    parcours.cible = trace;
-    await suivreCible();
-  }
-  lancer();
-};
-cv.addEventListener("pointerup", (e) => finDessin(e).catch((err) => remonter(err, "parcours : courbe")));
-cv.addEventListener("pointercancel", (e) => finDessin(e, true));
-cv.addEventListener("pointerleave", () => {
-  if (parcours.affichage === "courbe" && parcours.survolCourbe != null && !dessin) {
-    parcours.survolCourbe = null;
-    lancer();
-  }
-});
 
 // Constellation : la molette (ou le pincement du trackpad) zoome autour du
 // curseur, glisser déplace, double-clic revient au cadrage sur la route ; un

@@ -58,7 +58,7 @@
           <button class="segment" data-vuelib="albums">Albums</button>
           <button class="segment" data-vuelib="playlists">Playlists</button>
           <button class="segment segments__seul" data-vuelib="parcours"
-                  title="La playlist en cours, dessinée : ruban, constellation, artistes, pochette">Parcours</button>
+                  title="Le morceau et la playlist en cours : dedans, constellation, artistes, pochette, autour">Parcours</button>
         </div>
       </div>
 
@@ -488,29 +488,45 @@
              raison. Le fond de l'album à la une prend les couleurs de sa
              pochette (Règle 3, troisième exception). -->
         <!-- Le Parcours d'Écouter (`js/parcours.js`) : la playlist en cours,
-             en cinq affichages (quatre agissent sur la file, « Autour » sur la bibliothèque). S'ouvre au
+             en cinq affichages (« Dedans » : le morceau ; « Autour » : la bibliothèque ; les autres : la file). S'ouvre au
              lancement d'une playlist ou d'un album. -->
         <section id="parcours-vue" class="parcours" hidden aria-label="Parcours de la playlist en cours">
           <div class="parcours__barre">
             <div class="segments parcours__affichages" role="group" aria-label="Affichage du parcours">
-              <button class="segment" type="button" data-parcours="courbe" aria-pressed="false">Courbe</button>
+              <button class="segment" type="button" data-parcours="dedans" aria-pressed="false">Dedans</button>
               <button class="segment" type="button" data-parcours="constellation" aria-pressed="false">Constellation</button>
               <button class="segment" type="button" data-parcours="artistes" aria-pressed="false">Artistes</button>
               <button class="segment" type="button" data-parcours="pochette" aria-pressed="false">Pochette</button>
               <button class="segment" type="button" data-parcours="autour" aria-pressed="false">Autour</button>
             </div>
-            <div id="parcours-outils" class="parcours__outils" role="group" aria-label="Forme d'énergie voulue" hidden>
-              <span class="parcours__outils-titre">Forme :</span>
-              <button class="bouton bouton--mince" type="button" data-forme="montee">Montée</button>
-              <button class="bouton bouton--mince" type="button" data-forme="vague">Vague</button>
-              <button class="bouton bouton--mince" type="button" data-forme="sommet">Sommet</button>
-              <button class="bouton bouton--mince" type="button" data-forme="retombee">Retombée</button>
-              <button class="bouton bouton--mince" type="button" data-forme="effacer" title="Effacer la forme dessinée">Effacer</button>
-            </div>
             <p id="parcours-message" class="parcours__message" role="status" hidden></p>
           </div>
           <canvas id="parcours-canevas" class="parcours__canevas" role="img"
                   aria-label="La playlist en cours, dessinée"></canvas>
+          <!-- Dedans (`js/dedans.js`) : la forme du morceau en cours. -->
+          <div id="parcours-dedans" class="dedans" hidden>
+            <canvas id="dedans-forme" class="dedans__forme" role="img"
+                    aria-label="Les passages du morceau, reliés à leurs reprises"></canvas>
+            <div id="dedans-bas" class="dedans__bas" hidden>
+              <div class="dedans__reperes">
+                <h2 id="dedans-titre"></h2>
+                <p id="dedans-ligne"></p>
+                <p id="dedans-harmonie"></p>
+                <div class="dedans__gestes">
+                  <button id="dedans-comparer" class="bouton bouton--mince" type="button"
+                          title="Entendre le passage précédent de même lettre, puis celui-ci">Comparer</button>
+                  <button id="dedans-suivant" class="bouton bouton--mince" type="button"
+                          title="Aller tout de suite au passage suivant"></button>
+                  <span class="dedans__note" title="Calculés à partir du son, sans partition">Passages et accords estimés</span>
+                </div>
+              </div>
+              <div class="dedans__accord">
+                <strong id="dedans-accord"></strong>
+                <canvas id="dedans-notes" role="img"
+                        aria-label="L'accord entendu, sur un réseau de notes voisines"></canvas>
+              </div>
+            </div>
+          </div>
           <div id="parcours-artistes" class="parcours__artistes" hidden></div>
           <div id="parcours-autour" class="parcours__autour" hidden></div>
           <p id="parcours-legende" class="parcours__legende" aria-live="polite"></p>
