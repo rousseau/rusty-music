@@ -468,6 +468,40 @@ pub(crate) fn artist_links(
     lib.liens_artiste(&mbid).map_err(echec)
 }
 
+/// Artistes dont les influences restent en mémoire : une écoute d'une soirée.
+const INFLUENCES_GARDEES: usize = 128;
+
+/// Les influences d'un artiste, dans les deux sens, d'après Wikidata (P737,
+/// « influencé par ») — « Autour » au centre du Parcours. MusicBrainz n'en
+/// garde pas : c'est la seule source.
+///
+/// **À la demande, en mémoire, pas en base.** Une requête au plus par
+/// artiste et par session, quand on lance un de ses albums ; une réponse
+/// d'une seconde, qui ne vaut pas une migration. Hors ligne, une erreur que
+/// l'interface tait (le bloc ne s'affiche pas).
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn influences_artiste(
+    mbid: String,
+    contact: String,
+) -> Result<rusty_music_enrichissement::wikidata::Influences, String> {
+    use rusty_music_enrichissement::wikidata::{Client, Influences};
+    static CACHE: Mutex<Vec<(String, Influences)>> = Mutex::new(Vec::new());
+
+    if let Some((_, i)) = verrou(&CACHE).iter().find(|(m, _)| *m == mbid) {
+        return Ok(i.clone());
+    }
+    let influences = Client::new(&contact)
+        .influences(&mbid)
+        .map_err(|e| e.to_string())?;
+    let mut cache = verrou(&CACHE);
+    if cache.len() >= INFLUENCES_GARDEES {
+        cache.remove(0);
+    }
+    cache.push((mbid, influences.clone()));
+    Ok(influences)
+}
+
 /// Avancement de la passe « Compléter ».
 #[derive(Clone, Default, serde::Serialize)]
 #[cfg_attr(test, derive(specta::Type))]

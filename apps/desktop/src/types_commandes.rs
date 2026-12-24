@@ -141,6 +141,7 @@ fn exporter_les_types_des_commandes() {
             lien_ecrire_critique,
             start_lastfm,
             artist_links,
+            influences_artiste,
             completer_apercu,
             completer_lancer,
             completer_arreter,

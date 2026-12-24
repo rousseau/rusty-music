@@ -1069,6 +1069,7 @@ fn main() {
             labels_piste,
             popularites,
             artist_links,
+            influences_artiste,
             start_decouvrir,
             decouvrir_state,
             decouvrir_feed,

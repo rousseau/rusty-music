@@ -728,6 +728,10 @@ async function lireAlbum(item) {
   fileAttente.pistes = pistes;
   tracerRouteSurCarte(pistes);
   await demarrerLecture(() => invoke("play", { paths: pistes.map((t) => t.path) }));
+  // Un album lancé depuis sa pochette a son parcours au centre, comme une
+  // playlist (22 déc. 2026), ouvert sur ce qui l'entoure dans la
+  // bibliothèque ; un double-clic dans sa liste n'en sort pas.
+  await ouvrirParcours(true, "autour");
 }
 
 const ALCHIMIE_PISTES = 20;

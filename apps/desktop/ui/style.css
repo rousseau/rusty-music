@@ -3275,3 +3275,120 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   color: var(--mut); font-size: 13px;
 }
 .parcours__titre { color: var(--txt); font-weight: 600; }
+.parcours__outils { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.parcours__outils-titre { color: var(--mut); font-size: 12px; }
+.parcours { position: relative; }
+.parcours__message {
+  position: absolute; right: calc(var(--gouttiere) + 10px); top: 58px; z-index: 2; pointer-events: none;
+  margin: 0; padding: 4px 12px; border-radius: 999px; font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel)); color: var(--txt);
+}
+
+/* Artistes : une carte par artiste, dans l'ordre d'écoute. La carte d'un
+   artiste qui tient plus d'un cinquième de la playlist prend deux colonnes. */
+.parcours__artistes {
+  flex: 1; min-height: 260px; overflow: auto; padding: 14px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-auto-flow: dense; gap: 14px; align-content: start;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--rayon);
+}
+.parcours-artiste {
+  position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  grid-column: span var(--poids, 1); align-self: start; padding: 8px; border-radius: 12px;
+  border: 1px solid transparent; transition: opacity .2s, border-color .2s, transform .2s;
+}
+.parcours-artiste--mobile { cursor: grab; }
+.parcours-artiste--joue { opacity: .45; }
+.parcours-artiste--actuel { border-color: var(--famille); background: color-mix(in srgb, var(--famille) 10%, transparent); }
+.parcours-artiste--glisse { opacity: .35; }
+.parcours-artiste--cible { border-color: var(--accent); border-style: dashed; transform: translateX(6px); }
+.parcours-artiste__pochette {
+  position: relative; aspect-ratio: 1; border-radius: 9px; overflow: hidden;
+  background: color-mix(in srgb, var(--famille) 30%, var(--panel2));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--famille) 55%, transparent);
+}
+.parcours-artiste__pochette img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.parcours-artiste__pochette img:not([src]) { display: none; }
+.parcours-artiste__pochette[data-initiales]::before {
+  content: attr(data-initiales); position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 28px; font-weight: 600; color: var(--txt);
+}
+.parcours-artiste__bouton {
+  border: 0; border-radius: 999px; cursor: pointer; font: inherit; line-height: 1;
+  background: color-mix(in srgb, var(--panel) 85%, transparent); color: var(--txt);
+}
+.parcours-artiste__bouton:hover, .parcours-artiste__bouton:focus-visible { background: var(--accent); color: var(--panel); }
+.parcours-artiste__lire, .parcours-artiste__retirer {
+  position: absolute; opacity: 0; transition: opacity .15s;
+}
+.parcours-artiste__lire { left: 50%; top: 50%; translate: -50% -50%; width: 44px; height: 44px; font-size: 18px; }
+.parcours-artiste__retirer { right: 6px; top: 6px; width: 26px; height: 26px; font-size: 16px; }
+.parcours-artiste:hover .parcours-artiste__lire, .parcours-artiste:hover .parcours-artiste__retirer,
+.parcours-artiste__bouton:focus-visible { opacity: 1; }
+.parcours-artiste__nom { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parcours-artiste__info { color: var(--mut); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parcours-artiste__barre { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.parcours-artiste__barre > span { display: block; height: 100%; background: var(--famille); }
+.parcours-artiste__ligne { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.parcours-artiste__ligne .parcours-artiste__nom { flex: 1; }
+.parcours-artiste__deplier { flex: none; padding: 2px 7px; font-size: 11px; }
+.parcours-artiste__morceaux {
+  list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px;
+}
+.parcours-artiste__morceaux li { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.parcours-artiste__morceaux li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parcours-artiste__morceaux .parcours-artiste__bouton { padding: 2px 6px; font-size: 11px; }
+.parcours-artiste__morceau--actuel { font-weight: 600; }
+.parcours-artiste__morceau--joue { color: var(--mut); }
+
+/* Autour : l'album en cours et ce qui l'entoure dans la bibliothèque. */
+.parcours__autour {
+  flex: 1; min-height: 260px; overflow: auto; padding: 18px 20px;
+  display: flex; flex-direction: column; gap: 18px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--rayon);
+}
+.parcours-autour__tete { display: flex; gap: 18px; align-items: center; }
+.parcours-autour__tete h2 { margin: 0 0 4px; font-size: 20px; color: var(--txt); }
+.parcours-autour__tete p { margin: 0; color: var(--mut); font-size: 13px; }
+.parcours-autour__une, .parcours-autour__pochette {
+  position: relative; flex: none; border-radius: 10px; background: var(--panel2) center / cover no-repeat;
+}
+.parcours-autour__une { width: 112px; height: 112px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+.parcours-autour__une[data-initiales]::before, .parcours-autour__pochette[data-initiales]::before {
+  content: attr(data-initiales); position: absolute; inset: 0; display: grid; place-items: center;
+  font-weight: 600; color: var(--mut);
+}
+.parcours-autour__corps { display: flex; flex-direction: column; gap: 16px; }
+.parcours-autour__section h3 {
+  margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--txt);
+  display: flex; gap: 10px; align-items: baseline;
+}
+.parcours-autour__source { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--mut); }
+.parcours-autour__rangee { display: flex; flex-wrap: wrap; gap: 10px; }
+.parcours-autour__rangee--defile { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+.parcours-autour__album {
+  width: 112px; cursor: pointer; display: flex; flex-direction: column; gap: 3px;
+  opacity: calc(.55 + .45 * var(--proche, 1));
+}
+.parcours-autour__album:hover, .parcours-autour__album:focus-visible { opacity: 1; }
+.parcours-autour__pochette { width: 112px; height: 112px; }
+.parcours-autour__ensuite {
+  position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; font-size: 15px;
+  opacity: 0; transition: opacity .15s;
+}
+.parcours-autour__album:hover .parcours-autour__ensuite, .parcours-autour__ensuite:focus-visible { opacity: 1; }
+.parcours-autour__titre { font-size: 12px; font-weight: 600; color: var(--txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parcours-autour__sous { font-size: 11px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parcours-autour__artiste {
+  display: inline-flex; gap: 6px; align-items: baseline; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel2); color: var(--txt); font: inherit; font-size: 12px;
+}
+button.parcours-autour__artiste { cursor: pointer; }
+button.parcours-autour__artiste:hover { border-color: var(--accent); }
+.parcours-autour__artiste small { color: var(--mut); font-size: 11px; }
+.parcours-autour__artiste--ailleurs { background: transparent; color: var(--mut); }
+.parcours-autour__source--lien { cursor: pointer; text-decoration: underline dotted; }
+.parcours-autour__source--lien:hover { color: var(--accent); }
+.parcours-autour__sens { align-self: center; min-width: 140px; color: var(--mut); font-size: 12px; font-style: italic; }
+.parcours-autour__section > .parcours-autour__rangee + .parcours-autour__rangee { margin-top: 8px; }
+.parcours-autour__note { margin: 0; color: var(--mut); font-size: 12px; }

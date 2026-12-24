@@ -763,6 +763,17 @@ export const commands = {
 	 *  toute la bibliothèque — inutile d'habiller ça d'un état de fond.
 	 */
 	artist_links: (mbid: string, contact: string) => __TAURI_INVOKE<([string, string, string])[]>("artist_links", { mbid, contact }),
+	/**
+	 *  Les influences d'un artiste, dans les deux sens, d'après Wikidata (P737,
+	 *  « influencé par ») — « Autour » au centre du Parcours. MusicBrainz n'en
+	 *  garde pas : c'est la seule source.
+	 * 
+	 *  **À la demande, en mémoire, pas en base.** Une requête au plus par
+	 *  artiste et par session, quand on lance un de ses albums ; une réponse
+	 *  d'une seconde, qui ne vaut pas une migration. Hors ligne, une erreur que
+	 *  l'interface tait (le bloc ne s'affiche pas).
+	 */
+	influences_artiste: (mbid: string, contact: string) => __TAURI_INVOKE<Influences_Serialize>("influences_artiste", { mbid, contact }),
 	completer_apercu: (contact: string, cleLastfm: string) => __TAURI_INVOKE<ApercuCompleter>("completer_apercu", { contact, cleLastfm }),
 	/**
 	 *  Lance « Compléter » : les genres MusicBrainz des artistes en attente, puis
@@ -3857,6 +3868,61 @@ export type Identite_Serialize = {
 	corde_imposee: boolean,
 };
 
+/**  Une influence, telle que Wikidata la rend. */
+export type Influence = Influence_Serialize | Influence_Deserialize;
+
+/**  Une influence, telle que Wikidata la rend. */
+export type Influence_Deserialize = {
+	sens: Sens,
+	/**  L'élément Wikidata de l'autre artiste (`Q…`), pour le lien vers sa page. */
+	qid: string,
+	/**  Son nom, en français si Wikidata l'a, sinon en anglais, sinon le `Q…`. */
+	nom: string,
+	/**
+	 *  Son identifiant MusicBrainz, s'il est connu : c'est par lui que
+	 *  l'interface sait s'il est dans la bibliothèque.
+	 */
+	mbid?: string | null,
+};
+
+/**  Une influence, telle que Wikidata la rend. */
+export type Influence_Serialize = {
+	sens: Sens,
+	/**  L'élément Wikidata de l'autre artiste (`Q…`), pour le lien vers sa page. */
+	qid: string,
+	/**  Son nom, en français si Wikidata l'a, sinon en anglais, sinon le `Q…`. */
+	nom: string,
+	/**
+	 *  Son identifiant MusicBrainz, s'il est connu : c'est par lui que
+	 *  l'interface sait s'il est dans la bibliothèque.
+	 */
+	mbid: string | null,
+};
+
+/**
+ *  Les influences d'un artiste, et l'élément Wikidata d'où elles viennent (la
+ *  source à citer). `qid` vide : aucun élément ne porte ce MBID.
+ */
+export type Influences = Influences_Serialize | Influences_Deserialize;
+
+/**
+ *  Les influences d'un artiste, et l'élément Wikidata d'où elles viennent (la
+ *  source à citer). `qid` vide : aucun élément ne porte ce MBID.
+ */
+export type Influences_Deserialize = {
+	qid: string,
+	liste: Influence_Deserialize[],
+};
+
+/**
+ *  Les influences d'un artiste, et l'élément Wikidata d'où elles viennent (la
+ *  source à citer). `qid` vide : aucun élément ne porte ce MBID.
+ */
+export type Influences_Serialize = {
+	qid: string,
+	liste: Influence_Serialize[],
+};
+
 /**
  *  Le degré d'intervention (`docs/plan-balade.md`, le principe), réglé une
  *  fois dans le rail d'Explorer.
@@ -5524,6 +5590,13 @@ export type Section = {
 	fin_s: number | null,
 	etiquette: string,
 };
+
+/**  Le sens d'une influence, vu depuis l'artiste demandé. */
+export type Sens = 
+/**  L'artiste demandé a été influencé par celui-ci. */
+"influence_par" | 
+/**  L'artiste demandé a influencé celui-ci. */
+"a_influence";
 
 /**  Une sortie récente, telle qu'elle paraît dans le fil du mode Découvrir. */
 export type SortieFil = SortieFil_Serialize | SortieFil_Deserialize;

@@ -20,9 +20,14 @@ async function appels(page, cmd) {
   return page.evaluate((c) => window.__APPELS__.filter((a) => a.cmd === c).map((a) => a.args), cmd);
 }
 
+/// Lance le premier album depuis sa pochette : son Parcours s'ouvre au centre
+/// (22 déc. 2026) ; « ← » ramène à la grille d'où partent les tests.
 async function lireUnAlbum(page) {
   await page.locator("#grille .album__lecture").first().click({ force: true });
   await expect(page.locator("#np-titre")).toHaveText(PISTES[0].title);
+  await expect(page.locator("#parcours-vue")).toBeVisible();
+  await page.click("#retour");
+  await expect(page.locator("#grille")).toBeVisible();
 }
 
 let erreurs;
@@ -3409,7 +3414,7 @@ test("E5 : un conseil du groove suit la fin d'un passage de boucle", async ({ pa
   await expect(etat).toHaveAttribute("title", /devant le disque/);
 });
 
-test("Parcours : un album lu se dessine au centre dans ses quatre affichages ; un clic sur le ruban lit le morceau visé", async ({ page }) => {
+test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur la file", async ({ page }) => {
   // Vide d'abord : le Parcours le dit.
   await page.click('[data-vuelib="parcours"]');
   await expect(page.locator("#parcours-vue")).toBeVisible();
@@ -3417,18 +3422,25 @@ test("Parcours : un album lu se dessine au centre dans ses quatre affichages ; u
   await expect(page.locator("#grille")).toBeHidden();
   await expect(page.locator("#parcours-legende")).toBeEmpty();
 
+  // Lancer un album depuis sa pochette ouvre son parcours ; « ← » ramène.
   await page.click('[data-vuelib="albums"]');
   await expect(page.locator("#parcours-vue")).toBeHidden();
-  await lireUnAlbum(page);
+  await lireUnAlbum(page); // ouvre le Parcours, puis « ← »
   await page.click('[data-vuelib="parcours"]');
   await expect(page.locator("#parcours-legende")).toContainText(PISTES[0].title);
-  for (const a of ["ruban", "constellation", "artistes", "pochette"]) {
+  // Lancé depuis la pochette, l'album ouvrait « Autour ».
+  await expect(page.locator('[data-parcours="autour"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#parcours-autour")).toBeVisible();
+  await expect(page.locator(".parcours-autour__tete h2")).toHaveText(PISTES[0].album);
+  for (const a of ["courbe", "constellation", "artistes", "pochette", "autour"]) {
     await page.click(`[data-parcours="${a}"]`);
     await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
     await page.waitForTimeout(150);
   }
   // Constellation : la molette zoome, glisser déplace, double-clic recadre.
   await page.click('[data-parcours="constellation"]');
+  // Le canevas revient à l'image suivante.
+  await expect(page.locator("#parcours-canevas")).toBeVisible();
   const cadre = await page.locator("#parcours-canevas").boundingBox();
   await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
   await page.mouse.wheel(0, -300);
@@ -3437,12 +3449,40 @@ test("Parcours : un album lu se dessine au centre dans ses quatre affichages ; u
   await page.mouse.up();
   await page.mouse.dblclick(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
   await page.waitForTimeout(150);
-  // Ruban : un clic sur le deuxième morceau le lit.
-  await page.click('[data-parcours="ruban"]');
-  // Le ruban n'existe qu'une fois redessiné (à l'image suivante).
+
+  // Artistes : des cartes, et ▶ lit.
+  await page.click('[data-parcours="artistes"]');
+  await expect(page.locator("#parcours-artistes")).toBeVisible();
+  await expect(page.locator("#parcours-canevas")).toBeHidden();
+  await expect(page.locator(".parcours-artiste").first()).toBeVisible();
+  await page.locator(".parcours-artiste__deplier").first().click();
+  const morceaux = page.locator(".parcours-artiste__morceaux li");
+  await expect(morceaux.first()).toBeVisible();
+  // Retirer le dernier morceau de la file : set_queue sans lui.
+  const avant = (await appels(page, "set_queue")).length;
+  await morceaux.last().locator("button", { hasText: "×" }).click();
+  await expect.poll(async () => (await appels(page, "set_queue")).length).toBeGreaterThan(avant);
+  await expect(page.locator("#parcours-message")).toBeVisible();
+
+  // Courbe : une forme réordonne la suite (deplacer_file) ; un clic sur un
+  // point lit le morceau.
+  await page.click('[data-parcours="courbe"]');
+  await expect(page.locator("#parcours-outils")).toBeVisible();
+  await page.click('[data-forme="retombee"]');
+  // (deux morceaux ici, l'un retiré : rien à réordonner ; voir parcours-captures)
+  await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
   await page.waitForTimeout(150);
+  await expect(page.locator("#parcours-canevas")).toBeVisible();
   const boite = await page.locator("#parcours-canevas").boundingBox();
-  await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height - 90);
-  await expect.poll(async () => (await appels(page, "jump_to")).length).toBeGreaterThan(0);
+  const sauts = (await appels(page, "jump_to")).length;
+  await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height / 2);
+  await expect.poll(async () => (await appels(page, "jump_to")).length).toBeGreaterThan(sauts);
+  // Un glisser dessine une forme (une montée) et réordonne.
+  const gauche = boite.x + boite.width * 0.3, droite = boite.x + boite.width * 0.95;
+  await page.mouse.move(gauche, boite.y + boite.height - 130);
+  await page.mouse.down();
+  for (let k = 1; k <= 10; k++) await page.mouse.move(gauche + ((droite - gauche) * k) / 10, boite.y + boite.height - 130 - k * 25);
+  await page.mouse.up();
+  await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
