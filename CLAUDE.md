@@ -83,7 +83,7 @@ crates/analysis/      Explorer : empreintes CLAP, projection 2D, descripteurs
 crates/carto/         Explorer : tuiles vectorielles (MVT / PMTiles)
 crates/osm/           import d'un plan OpenStreetMap (jamais lié à l'app)
 crates/editor/        Pratiquer, Créer : démixage, pulsation, étirement, greffe
-crates/transcription/ Pratiquer : basse, batterie, sections
+crates/transcription/ Pratiquer : basse, batterie, guitare, voix, piano, accords, sections
 crates/superres/      super-résolution AERO (bouton « HD »)
 crates/cli/           binaire `rusty-music`
 apps/desktop/         application Tauri (ui/ : HTML/CSS/JS)
@@ -121,7 +121,7 @@ migration (`db::schema::migrations`, `PRAGMA user_version`). Pièges : README.
   (réseau, routage), `docs/carto-anneau.md`, `docs/frise-filiations.md`,
   `docs/nommage-familles.md`, `docs/recherche-llm-playlist.md` (Lama),
   `docs/recherche-lama-sans-ollama.md` (Lama sans Ollama).
-- **Pratiquer, Créer** : `docs/ui-spec-editeur.md` (l'établi, décision 13), `docs/plan-editer-pratique-creation.md`
+- **Pratiquer, Créer** : `docs/ui-spec-editeur.md` (l'établi, décision 13), `docs/plan-editer-pratique-creation.md`, `docs/plan-accords.md` (diagrammes et doigtés de guitare guidés par les accords)
   et `docs/recherche-editer-pratique-creation.md`, `docs/module3-demixage.md`,
   `docs/module3-roformer.md` ; coach de pratique (jeu comparé à la
   référence) : `docs/recherche-coach-pratique.md` ; armure et accords tirés

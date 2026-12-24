@@ -189,11 +189,12 @@ const fixtures = {
   transcrire: (a) => ({
     version: 5, instrument: a.instrument, modele: a.instrument === "drums" ? "adtof" : "basic-pitch",
     notes: [], coups: [], mesures: [], accordage: [], choix: null, doigtes: 6, basses: /** @type {const} */ ("quatre"),
-    hauteurs: [], grille: 3, identites: [], sans_effet: 0,
+    hauteurs: [], grille: 3, identites: [], sans_effet: 0, formes: [], accords_guides: "",
   }),
   corriger_transcription: (a) => ({
     version: 5, instrument: "bass", modele: "basic-pitch", notes: [], coups: [], mesures: [], accordage: [],
     choix: null, doigtes: 6, basses: a.basses ?? /** @type {const} */ ("quatre"), hauteurs: [], grille: 3, identites: [], sans_effet: 0,
+    formes: [], accords_guides: "",
   }),
   stems_greffer: {
     chemin: "/cache/greffe.wav", origine: "/Musique/Les Essais/Second/01.mp3", facteur: 1, octaves: 0,

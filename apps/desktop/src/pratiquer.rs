@@ -3,7 +3,7 @@
 //! guitare, voix ; MuScriptor), doigtés, corrections de la transcription et export.
 
 use super::*;
-use rusty_music_transcription::corrections;
+use rusty_music_transcription::{accords, corrections, ensemble};
 
 /// Lance les stems après un décompte de métronome (Pratiquer) : la musique
 /// part de `debut`, en secondes du morceau, et `clics` donne chaque clic
@@ -77,6 +77,15 @@ pub(crate) struct VueTranscription {
     /// D'où viennent ces paroles : « lrc », « tags », « lrclib ».
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_paroles: Option<String>,
+    /// Guitare : la forme d'accord retenue par le doigté pour chaque accord
+    /// de l'ensemble ([`VueEnsemble`]), au même rang — le diagramme à
+    /// montrer ; vide si les accords n'ont pas guidé le doigté.
+    #[serde(default)]
+    formes: Vec<Option<accords::formes::Forme>>,
+    /// L'empreinte des accords qui ont guidé le doigté
+    /// (`ensemble::signature`) ; vide : aucun.
+    #[serde(default)]
+    accords_guides: String,
 }
 
 /// Le cache des paroles d'un morceau, dans le dossier de ses stems.
@@ -304,6 +313,13 @@ pub(crate) struct VueEnsemble {
     accords: Vec<rusty_music_transcription::ensemble::AccordMorceau>,
     /// Les parties qui y ont contribué (« bass », « guitar »…).
     parties: Vec<String>,
+    /// Pour chaque accord, au même rang, la forme de guitare par défaut
+    /// (ouverte, ou la plus basse sur le manche) : le diagramme quand le
+    /// doigté de la guitare n'en a pas retenu (`VueTranscription::formes`).
+    formes: Vec<Option<accords::formes::Forme>>,
+    /// L'empreinte des accords (`ensemble::signature`) : la guitare dont
+    /// `accords_guides` diffère a un doigté à reposer.
+    signature: String,
 }
 
 /// La tonalité et les accords d'un morceau, d'après ses partitions déjà
@@ -315,10 +331,20 @@ pub(crate) fn ensemble_du_morceau(
     etat: State<Etat>,
     id: i64,
 ) -> Result<Option<VueEnsemble>, String> {
-    use rusty_music_transcription::ensemble::{accords, tonalite, Partie, Role};
-    let chemin = chemin_du_morceau(&etat, id)?;
+    ensemble_calcule(&etat, id, None)
+}
+
+/// [`ensemble_du_morceau`] ; `guitare` : les notes de guitare à prendre à
+/// la place de celles en cache (une transcription en train de s'écrire).
+fn ensemble_calcule(
+    etat: &State<Etat>,
+    id: i64,
+    guitare: Option<&[rusty_music_transcription::Note]>,
+) -> Result<Option<VueEnsemble>, String> {
+    use rusty_music_transcription::ensemble::{tonalite, Partie, Role};
+    let chemin = chemin_du_morceau(etat, id)?;
     let source = PathBuf::from(&chemin);
-    let dossier = dossier_stems(&etat, &source);
+    let dossier = dossier_stems(etat, &source);
     let lire = |cle: &str| {
         std::fs::read(dossier.join(format!("transcription-{cle}.json")))
             .ok()
@@ -333,40 +359,87 @@ pub(crate) fn ensemble_du_morceau(
         ("piano", Role::Harmonie),
         ("vocals", Role::Melodie),
     ] {
+        if guitare.is_some() && instrument == "guitar" {
+            continue;
+        }
         if let Some(v) = lire(&format!("{instrument}-muscriptor")).or_else(|| lire(instrument)) {
             vues.push((instrument.to_string(), role, v));
         }
     }
-    if vues.is_empty() {
-        return Ok(None);
-    }
-    let parties: Vec<Partie> = vues
+    let mut parties: Vec<Partie> = vues
         .iter()
         .map(|(_, role, v)| Partie {
             notes: &v.notes,
             role: *role,
         })
         .collect();
+    let mut noms: Vec<String> = vues.iter().map(|(i, _, _)| i.clone()).collect();
+    if let Some(notes) = guitare {
+        parties.push(Partie {
+            notes,
+            role: Role::Harmonie,
+        });
+        noms.push("guitar".into());
+    }
+    if parties.is_empty() {
+        return Ok(None);
+    }
     let Some(t) = tonalite(&parties) else {
         return Ok(None);
     };
     let pulsation = pulsation_de(
-        &etat,
+        etat,
         &source,
         &dossier.join(rusty_music_editor::pulsation::FICHIER_CACHE),
         rusty_music_editor::pulsation::Modele::Complet,
     )?;
-    let a = accords(
+    let a = ensemble::accords(
         &parties,
         &pulsation.temps,
         &pulsation.premiers_temps,
         t.armure,
     );
+    let formes = ensemble::segments(&a)
+        .iter()
+        .map(|s| {
+            s.accord
+                .as_ref()
+                .and_then(|a| accords::formes::formes(a).into_iter().next())
+        })
+        .collect();
     Ok(Some(VueEnsemble {
         tonalite: t,
+        signature: ensemble::signature(&a),
         accords: a,
-        parties: vues.into_iter().map(|(i, _, _)| i).collect(),
+        parties: noms,
+        formes,
     }))
+}
+
+/// Pose le doigté de la guitare `notes`, guidé par les accords de
+/// l'ensemble du morceau (ces notes comprises) : les formes retenues, au
+/// rang des accords, et l'empreinte de ceux-ci. Sans accords (rien
+/// d'harmonique), le doigté se pose seul.
+fn doigter_guitare(
+    etat: &State<Etat>,
+    id: i64,
+    notes: &mut [rusty_music_transcription::Note],
+) -> (Vec<Option<accords::formes::Forme>>, String) {
+    use rusty_music_transcription::guitare;
+    match ensemble_calcule(etat, id, Some(notes)) {
+        Ok(Some(e)) if !e.accords.is_empty() => {
+            let segments = ensemble::segments(&e.accords);
+            let formes = guitare::poser_selon_accords(notes, &guitare::STANDARD, &segments);
+            (formes, e.signature)
+        }
+        r => {
+            if let Err(e) = r {
+                tracing::warn!("accords : doigté de guitare sans eux ({e})");
+            }
+            guitare::poser(notes, &guitare::STANDARD);
+            (Vec::new(), String::new())
+        }
+    }
 }
 
 /// Vrai si les poids de MuScriptor sont sur la machine (dossier des modèles
@@ -485,8 +558,20 @@ fn transcrire_brut(
         .and_then(|o| serde_json::from_slice::<VueTranscription>(&o).ok())
         .filter(a_jour)
     {
-        let doigtes_a_jour = instrument != "bass"
-            || (t.doigtes == VERSION_DOIGTES && t.basses == basses && t.choix == choix);
+        let doigtes_a_jour = match instrument.as_str() {
+            "bass" => t.doigtes == VERSION_DOIGTES && t.basses == basses && t.choix == choix,
+            // Le doigté de la guitare suit les accords de l'ensemble : reposé
+            // quand ils changent (une partie de plus), sans retranscrire.
+            "guitar" => {
+                ensemble_calcule(etat, id, Some(&t.notes))
+                    .ok()
+                    .flatten()
+                    .map(|e| e.signature)
+                    .unwrap_or_default()
+                    == t.accords_guides
+            }
+            _ => true,
+        };
         if doigtes_a_jour && t.grille == VERSION_MESURES {
             return Ok(t);
         }
@@ -500,6 +585,9 @@ fn transcrire_brut(
         )?;
         let metrique = pulsation.metrique().unwrap_or(4);
         t.mesures = if instrument == "guitar" {
+            if !doigtes_a_jour {
+                (t.formes, t.accords_guides) = doigter_guitare(etat, id, &mut t.notes);
+            }
             let mesures = quantification::quantifier_accords(
                 &t.notes,
                 &pulsation.temps,
@@ -628,6 +716,8 @@ fn transcrire_brut(
             sans_effet: 0,
             paroles: Vec::new(),
             source_paroles: None,
+            formes: Vec::new(),
+            accords_guides: String::new(),
         };
         if let Ok(o) = serde_json::to_vec(&vue) {
             if let Err(e) = std::fs::write(&cache, o) {
@@ -724,11 +814,13 @@ fn transcrire_brut(
     } else {
         "basic-pitch"
     };
+    let mut formes = Vec::new();
+    let mut accords_guides = String::new();
     let (notes, hauteurs, accordage, mesures) = match instrument.as_str() {
         "guitar" => {
             let accordage = guitare::STANDARD;
             let mut notes = guitare::preparer(brutes, &accordage);
-            guitare::poser(&mut notes, &accordage);
+            (formes, accords_guides) = doigter_guitare(etat, id, &mut notes);
             let hauteurs = notes.iter().map(|n| n.hauteur).collect();
             let mesures = quantification::quantifier_accords(
                 &notes,
@@ -804,6 +896,8 @@ fn transcrire_brut(
         sans_effet: 0,
         paroles: Vec::new(),
         source_paroles: None,
+        formes,
+        accords_guides,
     };
     if let Ok(o) = serde_json::to_vec(&vue) {
         if let Err(e) = std::fs::write(&cache, o) {
@@ -1066,6 +1160,8 @@ mod tests {
             sans_effet: 0,
             paroles: Vec::new(),
             source_paroles: None,
+            formes: Vec::new(),
+            accords_guides: String::new(),
         }
     }
 
