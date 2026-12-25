@@ -71,10 +71,131 @@ function versEcran(p, r) {
     return [q.x, q.y];
   }
   // Le nuage, lui, reste toujours en t-SNE — `p.x`/`p.y` n'ont jamais été
-  // touchés, que la ville soit active ou non.
+  // touchés, que la ville soit active ou non. La nuée déplace le dessin, pas
+  // la donnée (`positionNuee`).
   const { k, dx, dy } = carte.vue;
   const c = echelle(r);
-  return [r.width / 2 + (p.x * c) * k + dx, r.height / 2 + (p.y * c) * k + dy];
+  const [x, y] = positionNuee(p);
+  return [r.width / 2 + (x * c) * k + dx, r.height / 2 + (y * c) * k + dy];
+}
+
+/* ---------------------------------------------------------------- la nuée
+ *
+ * 25 déc. 2026. Le nuage a deux formes, et ce sont les mêmes points : « par
+ * le son » (l'embedding t-SNE, comme toujours) et « par famille » (une fleur
+ * par famille, en phyllotaxie ; au cœur, les artistes les plus présents).
+ * Passer de l'une à l'autre fait glisser chaque point jusqu'à sa place, une
+ * fois ; rien ne bouge ensuite (Règle 5). Tout ce qui se dessine par-dessus
+ * (survol, route, halo, pouls) passe par `versEcran` et suit donc les points.
+ * Le lasso et le tracé à la main parlent en coordonnées de l'embedding : ils
+ * attendent le retour à la forme « par le son ».
+ */
+
+const mouvementReduit = window.matchMedia("(prefers-reduced-motion: reduce)");
+/// 0 : par le son ; 1 : par famille ; entre les deux pendant le glissement.
+let melange = 0;
+let fleurs = { points: null, aspect: 0, etiquettes: [] };
+
+/// Pose chaque point dans la fleur de sa famille (`p.fx`, `p.fy`, repère du
+/// nuage) et son retard de départ (`p.fr`). Refait quand les points ou les
+/// proportions du canevas changent.
+function poserFleurs(r) {
+  // Le repère du nuage est calé sur le petit côté : en largeur, x déborde de [-1, 1].
+  const aspect = Math.max(1, Math.min(2.4, r.width / Math.max(1, r.height)));
+  if (fleurs.points === carte.points && Math.abs(fleurs.aspect - aspect) < 0.02) return;
+  const parFamille = new Map();
+  const parArtiste = new Map();
+  for (const p of carte.points) {
+    if (!parFamille.has(p.cluster)) parFamille.set(p.cluster, []);
+    parFamille.get(p.cluster).push(p);
+    const a = p.album_artist ?? p.artist ?? "";
+    parArtiste.set(a, (parArtiste.get(a) ?? 0) + 1);
+  }
+  const artiste = (p) => p.album_artist ?? p.artist ?? "";
+  const familles = [...parFamille.entries()].sort((a, b) => b[1].length - a[1].length);
+  // Deux rangées, les grandes familles réparties entre elles.
+  const rangs = [familles.filter((_, i) => i % 2 === 0), familles.filter((_, i) => i % 2 === 1)].filter((l) => l.length);
+  const rayon = ([, l]) => Math.sqrt(l.length);
+  const ecart = 0.06;
+  const large = (l) => l.reduce((s, f) => s + 2 * rayon(f), 0);
+  const haut = (l) => Math.max(...l.map(rayon));
+  const c = Math.min(
+    ...rangs.map((l) => (2 * aspect * 0.96 - ecart * (l.length - 1)) / large(l)),
+    (2 * 0.86 - ecart * rangs.length) / (2 * rangs.reduce((s, l) => s + haut(l), 0)),
+  );
+  const etiquettes = [];
+  rangs.forEach((l, k) => {
+    let x = -(large(l) * c + ecart * (l.length - 1)) / 2;
+    const yc = rangs.length === 1 ? 0 : k === 0 ? -0.9 + haut(l) * c : 0.82 - haut(l) * c;
+    for (const f of l) {
+      const [cluster, points] = f;
+      const R = rayon(f) * c;
+      const cx = x + R;
+      x += 2 * R + ecart;
+      points.sort((p, q) => parArtiste.get(artiste(q)) - parArtiste.get(artiste(p))
+        || artiste(p).localeCompare(artiste(q)) || (p.album ?? "").localeCompare(q.album ?? "")
+        || (p.track_no ?? 0) - (q.track_no ?? 0));
+      points.forEach((p, i) => {
+        const d = R * Math.sqrt((i + 0.5) / points.length);
+        const angle = i * 2.399963;
+        p.fx = cx + d * Math.cos(angle);
+        p.fy = yc + d * Math.sin(angle);
+        p.fr = ((p.id * 2654435761) >>> 0) / 4294967296;
+      });
+      etiquettes.push({ x: cx, y: yc + R, cluster, effectif: points.length });
+    }
+  });
+  fleurs = { points: carte.points, aspect, etiquettes };
+}
+
+/// La position dessinée d'un point, dans le repère du nuage. Ce qui n'est pas
+/// un morceau (un sommet de lasso, de tracé) n'a pas de fleur : inchangé.
+function positionNuee(p) {
+  if (melange === 0 || p.fx === undefined) return [p.x, p.y];
+  // Chaque point part à son heure : le nuage s'effiloche puis se rassemble.
+  const u = Math.max(0, Math.min(1, melange * 1.4 - p.fr * 0.4));
+  const e = u * u * (3 - 2 * u);
+  return [p.x + (p.fx - p.x) * e, p.y + (p.fy - p.y) * e];
+}
+
+let glissement = 0;
+/// Change la forme du nuage ; les points glissent (sauf mouvement réduit).
+function changerForme(forme) {
+  carte.forme = forme;
+  const cible = forme === "famille" ? 1 : 0;
+  cancelAnimationFrame(glissement);
+  if (mouvementReduit.matches) {
+    melange = cible;
+    dessinerCarte();
+    return;
+  }
+  const depart = melange;
+  const debut = performance.now();
+  const duree = 1100;
+  const image = (t) => {
+    const u = Math.min(1, (t - debut) / duree);
+    melange = depart + (cible - depart) * u;
+    dessinerCarte();
+    if (u < 1) glissement = requestAnimationFrame(image);
+  };
+  glissement = requestAnimationFrame(image);
+}
+
+/// Le nom de chaque famille sous sa fleur, quand la forme est installée.
+function dessinerEtiquettesFleurs(r) {
+  if (melange < 0.6) return;
+  const style = getComputedStyle(document.documentElement);
+  ctx.save();
+  ctx.globalAlpha = (melange - 0.6) / 0.4;
+  ctx.fillStyle = style.getPropertyValue("--mut").trim() || "#9A9284";
+  ctx.font = `${style.getPropertyValue("--t-legende").trim() || "12px"} ${style.getPropertyValue("--mono").trim() || "monospace"}`;
+  ctx.textAlign = "center";
+  for (const e of fleurs.etiquettes) {
+    const [x, y] = versEcran({ x: e.x, y: e.y }, r);
+    const nom = (carte.familles ?? []).find(([c]) => c === e.cluster)?.[1] ?? "";
+    ctx.fillText(nom ? `${nom}  ${e.effectif}` : String(e.effectif), x, y + 18);
+  }
+  ctx.restore();
 }
 
 /// L'inverse de `versEcran` : du pixel vers le repère du nuage. Le dessin en a
@@ -202,8 +323,10 @@ function dessinerCarte() {
     return;
   }
 
-  // Le nuage t-SNE, tel qu'il a toujours été.
+  // Le nuage : par le son (t-SNE), ou par famille (la nuée).
+  if (melange > 0 || carte.forme === "famille") poserFleurs(r);
   dessinerNuage(r);
+  dessinerEtiquettesFleurs(r);
   surcoucheSur(r, encre, accent);
 }
 
@@ -556,7 +679,7 @@ cnv.addEventListener("mousedown", (e) => {
   // Alt+glisser : lasso. Disponible dans tous les modes de chemin — c'est une
   // sélection, pas un chemin, et rien ne justifie de la cacher derrière un
   // mode.
-  if (e.altKey) {
+  if (e.altKey && carte.forme === "son") {
     const r = cnv.getBoundingClientRect();
     carte.lasso = [versCarte(e.clientX - r.left, e.clientY - r.top, r)];
     carte.route = null;
@@ -565,7 +688,7 @@ cnv.addEventListener("mousedown", (e) => {
     return;
   }
 
-  if (carte.chemin === "dessine" && e.shiftKey) {
+  if (carte.chemin === "dessine" && e.shiftKey && carte.forme === "son") {
     const r = cnv.getBoundingClientRect();
     carte.trace = [versCarte(e.clientX - r.left, e.clientY - r.top, r)];
     carte.route = null;
@@ -798,6 +921,13 @@ function patienter(texte) {
 
 window.addEventListener("resize", () => {
   if (!$("carte-vue").hidden) dessinerCarte();
+});
+
+$("outil-forme").addEventListener("click", () => {
+  const famille = carte.forme !== "famille";
+  $("outil-forme").setAttribute("aria-pressed", String(famille));
+  changerForme(famille ? "famille" : "son");
+  $("carte-aide").textContent = aideCourante();
 });
 
 export {
