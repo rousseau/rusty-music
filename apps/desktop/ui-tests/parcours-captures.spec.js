@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pas un test : captures du Parcours (`ui/js/parcours.js`) sur la collection
 // fictive, une playlist ✦ à mi-parcours, chaque affichage et ses gestes, sur
-// le portable ; plus une démo filmée de la pochette (VIDEO=1).
+// le portable.
 //   PARCOURS=/dossier npx playwright test parcours-captures
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
@@ -22,6 +22,8 @@ const NOMS = [...new Set(PISTES.map((p) => p.artist))];
 const fx = {
   ...fixturesCollection,
   path_album: DERIVE,
+  // La traversée : trois étapes, la dernière chez l'artiste visé.
+  path: [2, 4, 0].map((k) => PISTES.find((p) => p.artist === NOMS[k])),
   prepare_graph: null,
   graph_progress: null,
   // « Autour » : des voisins, des liens et des crédits, fictifs.
@@ -80,19 +82,6 @@ async function lancerDerive(page, theme) {
   await expect(page.locator("#parcours-vue")).toBeVisible({ timeout: 15000 });
 }
 
-/// Promène la souris sur le canevas jusqu'à ce qu'elle vise quelque chose.
-async function viser(page) {
-  const b = await page.locator("#parcours-canevas").boundingBox();
-  for (let y = b.y + b.height * 0.25; y < b.y + b.height * 0.75; y += 8) {
-    for (let x = b.x + b.width * 0.25; x < b.x + b.width * 0.75; x += 8) {
-      await page.mouse.move(x, y);
-      const vise = await page.evaluate(() => document.getElementById("parcours-canevas").style.cursor);
-      if (vise === "pointer") return [x, y];
-    }
-  }
-  return null;
-}
-
 const capture = (page, nom, theme) => page.screenshot({ path: path.join(DOSSIER, `${nom}-${theme}.png`) });
 
 for (const theme of ["sombre", "clair"]) {
@@ -100,42 +89,18 @@ for (const theme of ["sombre", "clair"]) {
     test.setTimeout(240_000);
     await lancerDerive(page, theme);
 
-    // Courbe : l'arc réel, puis une forme choisie qui réordonne la suite.
-    await page.click('[data-parcours="courbe"]');
+    // Dedans : la forme du morceau en cours.
+    await page.click('[data-parcours="dedans"]');
     await page.waitForTimeout(900);
-    await capture(page, "parcours-courbe", theme);
-    await page.click('[data-forme="vague"]');
-    await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà/);
-    await page.waitForTimeout(700);
-    await capture(page, "parcours-courbe-vague", theme);
-    // Une forme dessinée à la main : une montée lente puis une chute.
-    const b = await page.locator("#parcours-canevas").boundingBox();
-    const y = (e) => b.y + 34 + (1 - e) * (b.height - 108 - 34);
-    const x0 = b.x + 22 + 44, x1 = b.x + b.width - 30;
-    await page.mouse.move(x0 + (x1 - x0) * 0.42, y(0.3));
-    await page.mouse.down();
-    for (let k = 1; k <= 24; k++) {
-      const u = 0.42 + (0.58 * k) / 24;
-      const e = u < 0.85 ? 0.3 + (0.62 * (u - 0.42)) / 0.43 : 0.92 - (0.7 * (u - 0.85)) / 0.15;
-      await page.mouse.move(x0 + (x1 - x0) * u, y(e));
-      if (k === 16) await capture(page, "parcours-courbe-dessin", theme);
-    }
-    await page.mouse.up();
-    await page.waitForTimeout(700);
-    await capture(page, "parcours-courbe-dessinee", theme);
+    await capture(page, "parcours-dedans", theme);
 
-    // Constellation : la route, les voisins ; survol, puis clic.
+    // Constellation : les voisins, puis l'un d'eux au centre.
     await page.click('[data-parcours="constellation"]');
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(1500);
     await capture(page, "parcours-constellation", theme);
-    const cible = await viser(page);
-    await page.waitForTimeout(400);
-    await capture(page, "parcours-constellation-survol", theme);
-    if (cible) {
-      await page.mouse.click(cible[0], cible[1]);
-      await page.waitForTimeout(600);
-      await capture(page, "parcours-constellation-clic", theme);
-    }
+    await page.locator(".ciel__astre:not(.ciel__astre--centre)").first().click({ force: true });
+    await page.waitForTimeout(1500);
+    await capture(page, "parcours-constellation-clic", theme);
 
     // Artistes : les cartes, une carte dépliée, le survol (▶ et ×).
     await page.click('[data-parcours="artistes"]');
@@ -151,7 +116,7 @@ for (const theme of ["sombre", "clair"]) {
     await page.waitForTimeout(500);
     await capture(page, "parcours-artistes-glisse", theme);
 
-    // Pochette : en construction, finie, puis qui se défait.
+    // Pochette : le disque, à peine gravé, à moitié, presque entier.
     await page.click('[data-parcours="pochette"]');
     const rang6 = await page.evaluate(() => 6);
     const duree = DERIVE[rang6].duration_ms;
@@ -183,7 +148,11 @@ test("parcours, autour d'un album", async ({ page }) => {
   await page.locator("#grille .album__pochette--pleine").first().waitFor();
   await page.locator("#grille .album__lecture").nth(3).click({ force: true });
   await expect(page.locator("#parcours-autour")).toBeVisible({ timeout: 15000 });
-  await expect(page.locator(".parcours-autour__section")).toHaveCount(5);
+  await expect(page.locator(".parcours-autour__section")).toHaveCount(6);
+  // Les racines : une branche par influence, les artistes de la bibliothèque cliquables.
+  await expect(page.locator(".parcours-racines__branche")).toHaveCount(5);
+  await expect(page.locator("button.parcours-racines__noeud")).toHaveCount(2);
+  await expect(page.locator(".parcours-racines__sens--bas")).toHaveText("a été influencé par");
   await page.waitForTimeout(800);
   await page.locator(".parcours-autour__album").nth(2).hover();
   await page.waitForTimeout(300);
@@ -192,31 +161,12 @@ test("parcours, autour d'un album", async ({ page }) => {
   await expect(page.locator("#parcours-message")).toContainText("passera juste après");
   await page.waitForTimeout(300);
   await capture(page, "parcours-autour-ensuite", "sombre");
-});
-
-// La démo : la pochette se peint, se défait, puis on passe au suivant, en
-// temps accéléré (une seconde ≈ six secondes de morceau).
-test("parcours, démo pochette", async ({ browser }) => {
-  test.skip(!process.env.VIDEO, "VIDEO=1 pour la démo filmée");
-  test.setTimeout(240_000);
-  const ctx = await browser.newContext({
-    viewport: { width: 1512, height: 912 },
-    recordVideo: { dir: DOSSIER, size: { width: 1512, height: 912 } },
-  });
-  const page = await ctx.newPage();
-  await lancerDerive(page, "sombre");
-  await page.click('[data-parcours="pochette"]');
-  await page.evaluate(() => { window.__TETE__ = { rang: 6, ms: 0 }; });
-  await page.waitForTimeout(800);
-  await page.evaluate((d) => {
-    const t0 = performance.now();
-    const pas = () => {
-      const ms = (performance.now() - t0) * 6;
-      window.__TETE__ = ms < d ? { rang: 6, ms } : { rang: 7, ms: ms - d };
-      if (ms < d + 60_000) requestAnimationFrame(pas);
-    };
-    requestAnimationFrame(pas);
-  }, DERIVE[6].duration_ms);
-  await page.waitForTimeout(Math.round((DERIVE[6].duration_ms + 50_000) / 6));
-  await ctx.close();
+  // La traversée : un artiste nommé, son chemin passe après le morceau en cours.
+  await page.locator(".parcours-traversee__champ").fill(NOMS[0]);
+  await page.locator(".parcours-traversee__champ").press("Enter");
+  await expect(page.locator("#parcours-message")).toContainText(`vers ${NOMS[0]}`);
+  await expect(page.locator(".parcours-traversee__fil .parcours-autour__artiste").last()).toHaveText(NOMS[0]);
+  await page.locator(".parcours-traversee").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await capture(page, "parcours-autour-traversee", "sombre");
 });

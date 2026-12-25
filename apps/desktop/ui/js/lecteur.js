@@ -33,6 +33,7 @@ import {
   majBalade,
 } from "./balade.js";
 import { lecture, transport } from "./etat-lecture.js";
+import { spectreEnMatiere } from "./matieres.js";
 import { ouvrirMenuPlaylist } from "./playlists.js";
 import { suivrePouls } from "./pouls.js";
 
@@ -833,9 +834,45 @@ function poserImage(ctx, img, w, h) {
 }
 let teteCourante = 0;
 
+// La matière de la vue « Dedans » quand elle est ouverte (`matieres.js`), et le
+// spectrogramme affiché composé dans cette matière : { source, matiere, joue,
+// attente }.
+let matiere = null;
+let enMatiere = null;
+let largeurBarre = 160; // celle de la barre, en points, au dernier morceau
+
+/// Met la barre de lecture dans la matière `m`, ou lui rend ses couleurs
+/// (`null`). Sans effet si rien ne change : appelée à chaque image.
+function accorderTransport(m) {
+  if (m === matiere) return;
+  matiere = m;
+  enMatiere = null;
+  if (!m) {
+    waveCnv.width = largeurBarre;
+    waveCnv.height = HAUT_SPECTRE;
+  }
+  peindreTransport(teteCourante);
+}
+
+/// Le transport dans sa matière, deux fois plus fin que l'ordinaire : ce qui a
+/// été joué l'a prise, le reste l'attend.
+function peindreEnMatiere() {
+  if (enMatiere?.source !== spectreCourant) {
+    waveCnv.width = largeurBarre * 2;
+    waveCnv.height = HAUT_SPECTRE * 2;
+    enMatiere = { source: spectreCourant, ...spectreEnMatiere(spectreCourant, matiere, waveCnv.width, waveCnv.height) };
+  }
+  const { width: w, height: h } = waveCnv, x = Math.round(teteCourante * w);
+  poserImage(waveCtx, enMatiere.attente, w, h);
+  if (x > 0) waveCtx.putImageData(enMatiere.joue, 0, 0, 0, 0, x, h);
+  waveCtx.fillStyle = matiere.accent;
+  waveCtx.fillRect(x - 1, 0, 2, h);
+}
+
 /// Recompose : image de fond + assombrissement de la partie écoulée + trait.
 function peindreTransport(frac) {
   teteCourante = Math.min(1, Math.max(0, frac || 0));
+  if (matiere && spectreCourant) return peindreEnMatiere();
   const w = waveCnv.width || 1;
   const h = waveCnv.height || 1;
   waveCtx.clearRect(0, 0, w, h);
@@ -894,6 +931,7 @@ async function chargerSpectreTransport(t, reessai = true) {
   if (!t) return;
 
   const largeur = Math.max(160, Math.round(wave.getBoundingClientRect().width));
+  largeurBarre = largeur;
   waveCnv.width = largeur;
   waveCnv.height = HAUT_SPECTRE;
 
@@ -1164,6 +1202,6 @@ async function battement() {
 
 export {
   basculerFile, battement, chargerSpectreTransport, demarrerLecture, dessinerFile, dureeFile,
-  estAffiche, majApercuTransport, peindreTransport, poserImage, poserLecture, sonder,
+  accorderTransport, estAffiche, majApercuTransport, peindreTransport, poserImage, poserLecture, sonder,
   spectreCourant, teteCourante,
 };

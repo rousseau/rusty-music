@@ -41,15 +41,25 @@ function duree(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** Une durée d'album ou de playlist : « 47 min », « 1 h 05 ». */
+function dureeLongue(ms) {
+  const minutes = Math.round(ms / 60000);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}` : `${minutes} min`;
+}
+
 /** L'adresse de la pochette d'un album, servie par le protocole `pochette`
  *  (`src/pochettes.rs`) : WebKit la lit, la décode et la garde en cache
  *  lui-même, sans passer par le fil de l'interface. */
-const pochette = (id) => (id ? `pochette://localhost/${encodeURIComponent(id)}` : null);
+const pochette = (id, petite) => (id
+  ? `pochette://localhost/${petite ? 'petite/' : ''}${encodeURIComponent(id)}`
+  : null);
 
 /** Pose la pochette `id` sur `img` ; un album sans pochette garde le fond
- *  de l'image vide, sans icône d'image cassée. */
-function poserPochette(img, id) {
-  const url = pochette(id);
+ *  de l'image vide, sans icône d'image cassée. `petite` : la vignette
+ *  (grilles, rangées, listes), bien plus légère à décoder que la pochette
+ *  entière, gardée pour l'en-tête d'un album et le lecteur déplié. */
+function poserPochette(img, id, petite) {
+  const url = pochette(id, petite);
   if (!url) { img.removeAttribute('src'); return; }
   img.onerror = () => { img.onerror = null; img.removeAttribute('src'); };
   img.src = url;
@@ -61,7 +71,7 @@ const visibles = new IntersectionObserver((entrees) => {
   for (const e of entrees) {
     if (!e.isIntersecting) continue;
     visibles.unobserve(e.target);
-    poserPochette(e.target, e.target.dataset.album);
+    poserPochette(e.target, e.target.dataset.album, true);
   }
 }, { rootMargin: '600px 0px' });
 
@@ -100,17 +110,46 @@ function retour(action) {
   $('retour').onclick = action || null;
 }
 
-/** Dans le catalogue, le morceau vient du Mac avant de jouer : on le dit. */
+/** Dans le catalogue, le morceau vient de l'ordinateur avant de jouer : on le
+ *  dit. Rend `true` si la demande a abouti. */
 async function attendreMac(promesse) {
-  const minuterie = etat.distante ? setTimeout(() => dire('Le morceau arrive du Mac…'), 400) : null;
+  let dit = false;
+  const minuterie = etat.distante
+    ? setTimeout(() => { dit = true; dire('Le morceau arrive de l’ordinateur…'); }, 400)
+    : null;
+  let fait = true;
   try {
     await promesse;
-    if (minuterie) { clearTimeout(minuterie); effacerPassage(); }
+    clearTimeout(minuterie);
+    if (dit) effacerPassage();
   } catch (e) {
-    if (minuterie) clearTimeout(minuterie);
+    clearTimeout(minuterie);
+    fait = false;
     dire(etat.distante ? `Morceau indisponible : ${e}` : String(e));
   }
   rafraichir();
+  return fait;
+}
+
+/** Marque `bouton` occupé tant que `action` court : le toucher se voit tout
+ *  de suite, et un second toucher n'empile pas une seconde demande. */
+function occuper(bouton, action) {
+  if (bouton.classList.contains('occupe')) return;
+  bouton.classList.add('occupe');
+  Promise.resolve().then(action).finally(() => bouton.classList.remove('occupe'));
+}
+
+/** Le contenu, vidé pour un nouvel écran, qui entre en fondu : le changement
+ *  d'écran se lit, sans retarder le toucher. */
+const sobre = window.matchMedia('(prefers-reduced-motion: reduce)');
+function nouvelEcran() {
+  deplierLecteur(false);
+  const contenu = $('contenu');
+  contenu.replaceChildren();
+  if (!sobre.matches && contenu.animate) {
+    contenu.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+  }
+  return contenu;
 }
 
 const jouer = (albumId, rang) => attendreMac(invoke('jouer', { albumId, rang }));
@@ -178,8 +217,7 @@ async function afficherValises() {
       illisibles.push(estCatalogue(nom) ? 'la bibliothèque d’un ordinateur' : `« ${nom} »`);
     }
   }
-  const contenu = $('contenu');
-  contenu.replaceChildren();
+  const contenu = nouvelEcran();
   const p = el('p', 'vide');
   if (illisibles.length) {
     p.append(`Aucune valise lisible sur l’iPhone (${illisibles.join(', ')}). `,
@@ -271,38 +309,26 @@ function afficherAlbums() {
   etat.ecran = 'albums';
   retour(null);
   montrerIndex(null);
-  const contenu = $('contenu');
-  contenu.replaceChildren();
+  const contenu = nouvelEcran();
   const tete = el('div', 'tete');
   if (etat.bibs.length) tete.append(bascule());
   contenu.append(tete);
   // Dans un conteneur à part : remplirAlbums vide ce qu'il remplit, pas l'en-tête.
   const liste = el('div');
   if (!etat.distante) {
+    // La valise se cherche aussi, dès qu'elle ne tient plus sur un écran.
+    if (etat.albums.length > 9) contenu.append(champRecherche(liste));
     contenu.append(liste);
     remplirAlbums(liste);
   } else {
     tete.append(vues());
+    contenu.append(liste);
     if (etat.vue === 'selection') {
-      contenu.append(liste);
       remplirRangees(liste);
     } else if (etat.vue === 'playlists') {
-      contenu.append(liste);
       remplirPlaylists(liste);
     } else {
-      const champ = el('input', 'recherche recherche--pleine');
-      champ.type = 'search';
-      champ.placeholder = 'Artiste, album';
-      champ.value = etat.recherche;
-      let attente = null;
-      champ.oninput = () => {
-        clearTimeout(attente);
-        attente = setTimeout(() => {
-          etat.recherche = champ.value;
-          remplirAlbums(liste);
-        }, 200);
-      };
-      contenu.append(champ, liste);
+      liste.before(champRecherche(liste));
       remplirAlbums(liste);
     }
   }
@@ -343,9 +369,36 @@ index.addEventListener('touchmove', (e) => {
 }, { passive: false });
 index.addEventListener('click', (e) => { derniereLettre = null; allerALettre(e.clientX, e.clientY); });
 
+/** Le champ de recherche au-dessus d'une grille d'albums (valise de l'iPhone
+ *  ou vue A–Z d'un ordinateur) : il filtre `liste` pendant la frappe. */
+function champRecherche(liste) {
+  const champ = el('input', 'recherche');
+  champ.type = 'search';
+  champ.placeholder = 'Artiste, album';
+  champ.enterKeyHint = 'search';
+  champ.autocapitalize = 'off';
+  champ.spellcheck = false;
+  champ.setAttribute('autocorrect', 'off');
+  champ.setAttribute('aria-label', 'Chercher un artiste ou un album');
+  // « Rechercher » du clavier le range : la grille reprend l'écran.
+  champ.onkeydown = (e) => { if (e.key === 'Enter') champ.blur(); };
+  champ.value = etat.recherche;
+  let attente = null;
+  champ.oninput = () => {
+    clearTimeout(attente);
+    attente = setTimeout(() => {
+      etat.recherche = champ.value;
+      remplirAlbums(liste);
+    }, 200);
+  };
+  return champ;
+}
+
 /** Une pochette : un toucher ouvre l'album, ▶ le lance. */
 function carteAlbum(a) {
   const carte = el('div', 'album');
+  carte.dataset.album = a.id;
+  if (lecteur.derniere && lecteur.derniere.album_id === a.id) carte.classList.add('album--en-cours');
   const image = el('div', 'album__image');
   const ouvrir = el('button', 'album__ouvrir');
   ouvrir.setAttribute('aria-label', `${a.album}, ${a.artiste}`);
@@ -354,7 +407,7 @@ function carteAlbum(a) {
   const lire = el('button', 'album__lire');
   lire.setAttribute('aria-label', `Lire ${a.album}`);
   lire.append(icone('i-lecture'));
-  lire.onclick = () => jouer(a.id, 0);
+  lire.onclick = () => occuper(lire, () => jouer(a.id, 0));
   image.append(ouvrir, lire);
   carte.append(image, el('div', 'album__nom', a.album), el('div', 'album__artiste', a.artiste));
   return carte;
@@ -444,19 +497,17 @@ async function afficherPlaylist(p) {
   etat.playlist = p;
   montrerIndex(null);
   retour(afficherAlbums);
-  const contenu = $('contenu');
-  contenu.replaceChildren();
+  const contenu = nouvelEcran();
   window.scrollTo(0, 0);
   const tete = el('div', 'entete-album');
   const textes = el('div');
-  const minutes = Math.round(p.duree_ms / 60000);
-  const longueur = minutes >= 60 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}` : `${minutes} min`;
+  const longueur = dureeLongue(p.duree_ms);
   textes.append(el('div', 'entete-album__nom', p.nom),
     el('div', 'entete-album__artiste', p.origine ? `« ${p.origine} »` : ''),
     el('div', 'entete-album__annee', `${p.pistes} morceaux · ${longueur}`));
   const lire = el('button', 'lire');
   lire.append(icone('i-lecture'), el('span', null, 'Lire'));
-  lire.onclick = () => jouerPlaylist(p.id, 0);
+  lire.onclick = () => occuper(lire, () => jouerPlaylist(p.id, 0));
   const actions = el('div', 'entete-album__actions');
   actions.append(lire);
   tete.append(mosaique(p.albums, 'entete-album__pochette'), textes, actions);
@@ -466,14 +517,15 @@ async function afficherPlaylist(p) {
   if (etat.ecran !== 'playlist' || etat.playlist !== p) return;
   pistes.forEach((t, rang) => {
     const b = el('button', 'piste');
-    b.dataset.titre = t.titre;
+    b.dataset.piste = t.id;
     const textes = el('span', 'piste__textes');
     textes.append(el('span', 'piste__titre', t.titre), el('span', 'piste__artiste', t.artiste || ''));
     b.append(imagePochette(t.album_id, 'piste__pochette', true), textes,
       el('span', 'piste__duree', duree(t.duree_ms)));
-    b.onclick = () => jouerPlaylist(p.id, rang);
+    b.onclick = () => occuper(b, () => jouerPlaylist(p.id, rang));
     contenu.append(b);
   });
+  lecteur.marquee = undefined;
   rafraichir();
 }
 
@@ -521,7 +573,9 @@ function remplirAlbums(contenu) {
     const cle = (a) => (rubrique(a) === '#' ? ' ' : rubrique(a));
     albums = albums.map((a, i) => [cle(a), i, a]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])).map((x) => x[2]);
   }
-  if (!albums.length) contenu.append(el('p', 'vide', 'Aucun album.'));
+  if (!albums.length) {
+    contenu.append(el('p', 'vide', cherche ? `Aucun album pour « ${etat.recherche.trim()} ».` : 'Aucun album.'));
+  }
   const groupes = [];
   for (const a of albums) {
     const r = rubrique(a);
@@ -558,20 +612,23 @@ async function afficherAlbum(a) {
   montrerIndex(null);
   etat.album = a;
   retour(afficherAlbums);
-  const contenu = $('contenu');
-  contenu.replaceChildren();
+  const contenu = nouvelEcran();
   window.scrollTo(0, 0);
   const tete = el('div', 'entete-album');
   const textes = el('div');
+  const total = el('div', 'entete-album__total');
   textes.append(el('div', 'entete-album__nom', a.album),
     el('div', 'entete-album__artiste', a.artiste),
-    el('div', 'entete-album__annee', a.annee ? String(a.annee) : ''));
+    el('div', 'entete-album__annee', a.annee ? String(a.annee) : ''),
+    total);
   const lire = el('button', 'lire');
   lire.append(icone('i-lecture'), el('span', null, 'Lire'));
-  lire.onclick = () => jouer(a.id, 0);
+  lire.onclick = () => occuper(lire, () => jouer(a.id, 0));
   const suite = el('button', 'lire lire--second');
   suite.append(icone('i-a-la-suite'), el('span', null, 'À la suite'));
-  suite.onclick = () => aLaSuite(a.id).then(() => {
+  // « Ajouté » seulement si l'album est bien entré dans la file.
+  suite.onclick = () => occuper(suite, async () => {
+    if (!await aLaSuite(a.id)) return;
     suite.lastChild.textContent = 'Ajouté';
     setTimeout(() => { suite.lastChild.textContent = 'À la suite'; }, 1500);
   });
@@ -587,7 +644,11 @@ async function afficherAlbum(a) {
     const depart = (depart, texte) => {
       const b = el('button', 'lire lire--second');
       b.append(icone('i-esprit'), el('span', null, texte));
-      b.onclick = () => { choix.hidden = true; esprit.classList.remove('lire--actif'); jouerEsprit(depart, a.id); };
+      b.onclick = () => {
+        choix.hidden = true;
+        esprit.classList.remove('lire--actif');
+        occuper(esprit, () => jouerEsprit(depart, a.id));
+      };
       return b;
     };
     choix.append(depart('album', 'Dans l’esprit de cet album'),
@@ -600,16 +661,31 @@ async function afficherAlbum(a) {
     contenu.append(choix);
   }
 
-  const pistes = await invoke('pistes', { albumId: a.id });
+  const pistes = await invoke('pistes', { albumId: a.id }).catch((e) => { dire(String(e)); return []; });
+  // Un autre écran a pu s'ouvrir entre-temps : ses lignes ne sont pas à nous.
+  if (etat.ecran !== 'album' || etat.album !== a) return;
+  if (pistes.length) {
+    const ms = pistes.reduce((t, p) => t + (p.duree_ms || 0), 0);
+    total.textContent = `${pistes.length} morceau${pistes.length > 1 ? 'x' : ''}${ms ? ` · ${dureeLongue(ms)}` : ''}`;
+  }
+  // Une compilation : l'artiste de chaque morceau sous son titre, quand ce
+  // n'est pas celui de l'album.
+  const autre = (p) => p.artiste && plat(p.artiste).trim() !== plat(a.artiste).trim();
   pistes.forEach((p, rang) => {
     const b = el('button', 'piste');
-    b.dataset.titre = p.titre;
-    b.append(el('span', 'piste__no', String(rang + 1)),
-      el('span', 'piste__titre', p.titre),
+    b.dataset.piste = p.id;
+    let titre = el('span', 'piste__titre', p.titre);
+    if (autre(p)) {
+      const textes = el('span', 'piste__textes');
+      textes.append(titre, el('span', 'piste__artiste', p.artiste));
+      titre = textes;
+    }
+    b.append(el('span', 'piste__no', String(rang + 1)), titre,
       el('span', 'piste__duree', duree(p.duree_ms)));
-    b.onclick = () => jouer(a.id, rang);
+    b.onclick = () => occuper(b, () => jouer(a.id, rang));
     contenu.append(b);
   });
+  lecteur.marquee = undefined;
   rafraichir();
 }
 
@@ -633,12 +709,14 @@ function ouvrirFile() {
   etat.ecran = 'file';
   montrerIndex(null);
   retour(avantFile);
+  nouvelEcran();
+  window.scrollTo(0, 0);
   afficherFile(true);
 }
 
 async function afficherFile(centrer) {
-  const f = await invoke('file_lecture');
-  if (etat.ecran !== 'file') return;
+  const f = await invoke('file_lecture').catch((e) => { dire(String(e)); return null; });
+  if (!f || etat.ecran !== 'file') return;
   lecteur.rangFile = f.rang;
   const contenu = $('contenu');
   contenu.replaceChildren(el('h2', 'regle regle--sous-retour', 'File'));
@@ -655,13 +733,17 @@ async function afficherFile(centrer) {
     const textes = el('span', 'piste__textes');
     textes.append(el('span', 'piste__titre', p.titre), el('span', 'piste__artiste', p.artiste || ''));
     b.append(textes, el('span', 'piste__duree', duree(p.duree_ms)));
-    b.onclick = () => attendreMac(invoke('sauter_a', { rang }));
+    b.onclick = () => occuper(b, () => attendreMac(invoke('sauter_a', { rang })));
     ligne.append(b);
     if (rang >= f.retirable) {
       const x = el('button', 'piste-file__retirer');
       x.setAttribute('aria-label', `Retirer ${p.titre}`);
       x.append(icone('i-retirer'));
-      x.onclick = () => invoke('retirer_de_la_file', { rang }).then(() => afficherFile(false));
+      // Refusé (la piste vient d'être confiée à la sortie) : la file se
+      // réaffiche quand même, à jour.
+      x.onclick = () => invoke('retirer_de_la_file', { rang })
+        .catch((e) => dire(String(e), true))
+        .then(() => afficherFile(false));
       ligne.append(x);
     }
     contenu.append(ligne);
@@ -676,13 +758,81 @@ const lecteur = {
   albumPochette: null, // album dont la pochette est affichée
   glisse: false,       // le doigt est sur le curseur : ne pas le bouger
   rangFile: null,      // rang en cours au dernier affichage de la file
+  marquee: undefined,  // morceau surligné dans l'écran affiché (undefined : à refaire)
+  gelPause: 0,         // jusqu'à cet instant, le bouton pause garde ce qu'on vient de toucher
+  gelCurseur: false,   // une position vient d'être demandée : le curseur l'attend
+  albumMarque: undefined, // album surligné dans les grilles (undefined : à refaire)
 };
+
+/** Aléatoire et répétition du lecteur déplié, tels que le lecteur les dit. */
+function montrerModes(alea, repetition) {
+  const a = $('alea');
+  if (a.getAttribute('aria-pressed') !== String(alea)) a.setAttribute('aria-pressed', String(alea));
+  const r = $('repetition');
+  const actif = repetition !== 'aucune';
+  if (r.getAttribute('aria-pressed') !== String(actif)) r.setAttribute('aria-pressed', String(actif));
+  changerIcone(r, repetition === 'une' ? 'i-repeter-une' : 'i-repeter');
+  const nom = { aucune: 'Répéter', toutes: 'Répéter : toute la file', une: 'Répéter : ce morceau' }[repetition] || 'Répéter';
+  if (r.getAttribute('aria-label') !== nom) r.setAttribute('aria-label', nom);
+}
+
+/** Surligne l'album qui joue dans la grille ou les rangées affichées. */
+function marquerAlbum(l) {
+  if (etat.ecran !== 'albums') return;
+  const id = l && l.album_id ? l.album_id : null;
+  if (lecteur.albumMarque === id) return;
+  lecteur.albumMarque = id;
+  for (const c of document.querySelectorAll('.album--en-cours')) c.classList.remove('album--en-cours');
+  if (id == null) return;
+  for (const c of document.querySelectorAll('.album')) {
+    if (c.dataset.album === id) c.classList.add('album--en-cours');
+  }
+}
+
+/** Écrit `texte` dans `n` s'il a changé : l'état est relu deux fois par
+ *  seconde, l'écran n'est retouché que pour ce qui bouge. */
+function ecrire(n, texte) {
+  if (n.textContent !== texte) n.textContent = texte;
+}
+
+function montrerPause(pause) {
+  for (const b of [$('pause'), $('c-pause')]) {
+    changerIcone(b, pause ? 'i-lecture' : 'i-pause');
+    b.setAttribute('aria-label', pause ? 'Lecture' : 'Pause');
+  }
+}
+
+/** Surligne le morceau en cours dans l'album ou la playlist affichés. */
+function marquerEnCours(l) {
+  if (etat.ecran !== 'album' && etat.ecran !== 'playlist') return;
+  const id = l && l.piste_id != null ? String(l.piste_id) : null;
+  if (lecteur.marquee === id) return;
+  lecteur.marquee = id;
+  for (const b of document.querySelectorAll('.piste')) {
+    b.classList.toggle('piste--en-cours', id != null && b.dataset.piste === id);
+  }
+}
 
 function afficherPochetteLecteur(albumId) {
   if (lecteur.albumPochette === albumId) return;
   lecteur.albumPochette = albumId;
-  poserPochette($('l-pochette'), albumId);
+  poserPochette($('l-pochette'), albumId, true);
 }
+
+/* Le lecteur est une barre basse (pochette, titre, pause, suivante) qui
+ * laisse l'écran aux pochettes ; un toucher sur le titre, ou un glissement
+ * vers le haut, la déplie en lecteur complet (curseur, précédente, file…).
+ * Elle se replie par sa poignée, un glissement vers le bas, ou dès qu'on
+ * change d'écran ou qu'on fait défiler. */
+function deplierLecteur(deplie) {
+  const l = $('lecteur');
+  if (l.classList.contains('lecteur--deplie') === deplie) return;
+  l.classList.toggle('lecteur--deplie', deplie);
+  document.body.classList.toggle('lecteur-deplie', deplie);
+  $('l-piste').setAttribute('aria-label', deplie ? 'Voir l’album' : 'Ouvrir le lecteur');
+  $('l-piste').setAttribute('aria-expanded', String(deplie));
+}
+const lecteurDeplie = () => $('lecteur').classList.contains('lecteur--deplie');
 
 // Une seule demande d'état à la fois : si le lecteur tarde, les sondages ne
 // s'empilent pas ; un rafraîchissement demandé entre-temps est fait après.
@@ -700,31 +850,34 @@ function rafraichir() {
 async function lireEtatLecture() {
   const l = await invoke('etat_lecture').catch(() => null);
   lecteur.derniere = l;
-  $('lecteur').hidden = !l;
+  if ($('lecteur').hidden !== !l) {
+    $('lecteur').hidden = !l;
+    document.body.classList.toggle('avec-lecteur', !!l);
+    if (!l) deplierLecteur(false);
+  }
+  marquerEnCours(l);
+  marquerAlbum(l);
   if (!l) return;
+  montrerModes(l.alea, l.repetition);
   $('esprit').hidden = !etat.distante;
   afficherPochetteLecteur(l.album_id);
-  $('l-titre').textContent = l.titre || '';
-  $('l-artiste').textContent = [l.artiste, l.album].filter(Boolean).join(' — ');
-  changerIcone($('pause'), l.pause ? 'i-lecture' : 'i-pause');
+  ecrire($('l-titre'), l.titre || '');
+  ecrire($('l-artiste'), [l.artiste, l.album].filter(Boolean).join(' — '));
+  if (Date.now() >= lecteur.gelPause) montrerPause(l.pause);
   const part = l.duree_ms ? Math.min(1, l.position_ms / l.duree_ms) : 0;
-  if (!lecteur.glisse) placerCurseur(part, l.position_ms, l.duree_ms);
+  if (!lecteur.glisse && !lecteur.gelCurseur) placerCurseur(part, l.position_ms, l.duree_ms);
 
   if (etat.ecran === 'file' && l.rang !== lecteur.rangFile) afficherFile(false);
-
-  if (etat.ecran === 'album' && etat.album && etat.album.id === l.album_id) {
-    for (const b of document.querySelectorAll('.piste')) {
-      b.classList.toggle('piste--en-cours', b.dataset.titre === l.titre);
-    }
-  }
 }
 
 function placerCurseur(part, position_ms, duree_ms) {
   const c = $('l-curseur');
   c.value = Math.round(part * 1000);
-  c.style.setProperty('--part', `${(part * 100).toFixed(2)}%`);
-  $('l-ecoule').textContent = duree(position_ms || 0);
-  $('l-reste').textContent = duree_ms ? `−${duree(Math.max(0, duree_ms - position_ms))}` : '';
+  const pourcent = `${(part * 100).toFixed(2)}%`;
+  c.style.setProperty('--part', pourcent);
+  $('l-fil').style.setProperty('--part', pourcent);
+  ecrire($('l-ecoule'), duree(position_ms || 0));
+  ecrire($('l-reste'), duree_ms ? `−${duree(Math.max(0, duree_ms - position_ms))}` : '');
 }
 
 /* ------------------------------------------------------------ passage */
@@ -867,9 +1020,9 @@ async function majMac() {
   if (mac) b.setAttribute('aria-label', `Reprendre sur ${mac}`);
 }
 
-/** Rend la lecture au Mac : il la charge en pause, l'iPhone se tait ensuite. */
-$('esprit').onclick = () => jouerEsprit('morceau', null);
+$('esprit').onclick = () => occuper($('esprit'), () => jouerEsprit('morceau', null));
 
+/** Rend la lecture au Mac : il la charge en pause, l'iPhone se tait ensuite. */
 $('vers-mac').onclick = async () => {
   const b = $('vers-mac');
   b.disabled = true;
@@ -893,17 +1046,94 @@ $('vers-mac').onclick = async () => {
   }
 };
 
-$('file').onclick = ouvrirFile;
-$('pause').onclick = () => { effacerPassage(); invoke('basculer_pause').then(rafraichir); };
-$('suivante').onclick = () => invoke('suivante').then(rafraichir);
-$('precedente').onclick = () => attendreMac(invoke('precedente'));
+// Le bouton de la file l'ouvre, et la referme si elle est déjà à l'écran.
+$('file').onclick = () => (etat.ecran === 'file' && avantFile ? avantFile() : ouvrirFile());
+// Pause : l'icône change au toucher, sans attendre la réponse du lecteur ;
+// l'état relu juste après la confirme (ou la corrige).
+const basculerPause = () => {
+  effacerPassage();
+  const l = lecteur.derniere;
+  if (l) {
+    l.pause = !l.pause;
+    montrerPause(l.pause);
+    lecteur.gelPause = Date.now() + 600;
+  }
+  invoke('basculer_pause').catch((e) => dire(String(e), true)).then(() => {
+    lecteur.gelPause = 0;
+    rafraichir();
+  });
+};
+$('pause').onclick = basculerPause;
+$('c-pause').onclick = basculerPause;
+for (const b of [$('suivante'), $('c-suivante')]) {
+  b.onclick = () => occuper(b,
+    () => invoke('suivante').catch((e) => dire(String(e), true)).then(rafraichir));
+}
+$('precedente').onclick = () => occuper($('precedente'), () => attendreMac(invoke('precedente')));
 
-// Toucher la piste en cours mène à son album.
+// Aléatoire et répétition : le bouton change au toucher, le lecteur confirme.
+$('alea').onclick = () => {
+  const b = $('alea');
+  b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+  invoke('basculer_alea').catch((e) => dire(String(e), true)).then(() => {
+    rafraichir();
+    // La file a changé d'ordre : si elle est à l'écran, elle se réaffiche.
+    if (etat.ecran === 'file') afficherFile(false);
+  });
+};
+$('repetition').onclick = () => {
+  const l = lecteur.derniere;
+  const suivante = { aucune: 'toutes', toutes: 'une', une: 'aucune' }[l ? l.repetition : 'aucune'];
+  if (l) l.repetition = suivante;
+  montrerModes(l ? l.alea : false, suivante);
+  invoke('changer_repetition').catch((e) => dire(String(e), true)).then(rafraichir);
+};
+
+/* Retour au doigt, comme dans les apps d'iOS : glisser depuis le bord gauche
+ * de l'écran fait ce que fait le bouton retour. L'écouteur de toucher sert
+ * aussi à WebKit, qui sans lui n'applique pas `:active` (l'appui visible
+ * des boutons). */
+let bord = null;
+document.addEventListener('touchstart', (e) => {
+  const t = e.touches[0];
+  bord = e.touches.length === 1 && t.clientX < 28 && !$('retour').hidden
+    ? { x: t.clientX, y: t.clientY }
+    : null;
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!bord) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - bord.x;
+  const dy = Math.abs(t.clientY - bord.y);
+  bord = null;
+  if (dx > 70 && dy < dx / 2 && !$('retour').hidden) $('retour').click();
+}, { passive: true });
+document.addEventListener('touchcancel', () => { bord = null; }, { passive: true });
+
+// Toucher la piste en cours déplie le lecteur ; déplié, mène à son album.
 $('l-piste').onclick = () => {
+  if (!lecteurDeplie()) { deplierLecteur(true); return; }
   const l = lecteur.derniere;
   const a = l && etat.albums.find((x) => x.id === l.album_id);
-  if (a) afficherAlbum(a);
+  if (a) afficherAlbum(a); else deplierLecteur(false);
 };
+$('l-replier').onclick = () => deplierLecteur(false);
+
+// Glisser sur le lecteur : vers le haut le déplie, vers le bas le replie
+// (pas depuis le curseur, qui a son propre geste).
+let prise = null;
+$('lecteur').addEventListener('touchstart', (e) => {
+  prise = e.touches.length === 1 && e.target !== $('l-curseur') ? e.touches[0].clientY : null;
+}, { passive: true });
+$('lecteur').addEventListener('touchend', (e) => {
+  if (prise == null) return;
+  const dy = e.changedTouches[0].clientY - prise;
+  prise = null;
+  if (dy < -30) deplierLecteur(true);
+  else if (dy > 30) deplierLecteur(false);
+}, { passive: true });
+// Faire défiler la page, c'est retourner au contenu : le lecteur se replie.
+window.addEventListener('scroll', () => { if (lecteurDeplie()) deplierLecteur(false); }, { passive: true });
 
 // Curseur : suit le doigt, et ne cherche dans la piste qu'au relâcher.
 const curseur = $('l-curseur');
@@ -917,7 +1147,12 @@ curseur.addEventListener('change', () => {
   const l = lecteur.derniere;
   lecteur.glisse = false;
   if (!l || !l.duree_ms) return;
-  invoke('aller_a', { positionMs: Math.round((curseur.value / 1000) * l.duree_ms) }).then(rafraichir);
+  // Le curseur reste où le doigt l'a laissé jusqu'à ce que le lecteur y
+  // soit : un état lu juste avant ne le ramène pas en arrière.
+  lecteur.gelCurseur = true;
+  invoke('aller_a', { positionMs: Math.round((curseur.value / 1000) * l.duree_ms) })
+    .catch((e) => dire(String(e), true))
+    .then(() => { lecteur.gelCurseur = false; rafraichir(); });
 });
 
 /** Les valises, et le catalogue du Mac s'il y en a un. */

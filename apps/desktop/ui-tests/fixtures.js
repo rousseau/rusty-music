@@ -678,6 +678,20 @@ const fixtures = {
   spectre_transport: { largeur: 4, hauteur: 2, pixels: [0, 50, 100, 150, 200, 250, 30, 60], pixels_ref: null, hd: false },
   // Le pouls du morceau joué (`pouls.js`) : une pulsation franche à 120 BPM.
   grille_lecture: { bpm: 120, phase_s: 0.25, nettete: 2.4 },
+  // Sa forme (`dedans.js`) : A B A C sur 40 s. La tête (12 s) est au retour de A.
+  forme_lecture: {
+    duree_s: 40,
+    passages: [
+      { debut_s: 0, fin_s: 4, famille: 0 }, { debut_s: 4, fin_s: 8, famille: 1 },
+      { debut_s: 8, fin_s: 20, famille: 0 }, { debut_s: 20, fin_s: 40, famille: 2 },
+    ],
+    accords: [
+      { debut_s: 0, fondamentale: 0, mineur: false }, { debut_s: 10, fondamentale: 9, mineur: true },
+      { debut_s: 20, fondamentale: 7, mineur: false },
+    ],
+    energie: new Array(80).fill(128),
+    notes: new Array(80 * 12).fill(60),
+  },
   pulsation: { temps: [0.5, 1.0, 1.5, 2.0], premiers_temps: [0.5], bpm: 120, metrique: 4 },
   tempo_cible: { bpm: 120, nettete: 3 },
   transcriptions_en_cache: [],

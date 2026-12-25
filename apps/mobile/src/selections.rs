@@ -55,6 +55,8 @@ struct PlaylistVue {
 
 #[derive(Serialize)]
 pub(crate) struct PistePlaylist {
+    /// Identifiant du morceau dans le catalogue, comme `EtatLecture::piste_id`.
+    id: i64,
     titre: String,
     artiste: Option<String>,
     album_id: String,
@@ -70,7 +72,7 @@ struct Trouvee {
 fn trouver(lib: &Library, chemin: &str) -> rusqlite::Result<Option<Trouvee>> {
     lib.conn
         .query_row(
-            "SELECT COALESCE(t.title, f.fichier), t.artist, f.album_id, t.duration_ms
+            "SELECT COALESCE(t.title, f.fichier), t.artist, f.album_id, t.duration_ms, t.id
                FROM tracks t JOIN valise_fichier f ON f.track_id = t.id
               WHERE t.path = ?1",
             params![chemin],
@@ -82,6 +84,7 @@ fn trouver(lib: &Library, chemin: &str) -> rusqlite::Result<Option<Trouvee>> {
                         artiste: r.get(1)?,
                         album_id: r.get(2)?,
                         duree_ms: r.get(3)?,
+                        id: r.get(4)?,
                     },
                 })
             },
