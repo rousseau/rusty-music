@@ -47,6 +47,7 @@ import { ouvrirAlbumsArtiste, poser, scrollActuel, selectionner } from "./ecoute
 import { artistesDecouvrables, chargerArtistesDecouvrir, contactMb } from "./decouvrir.js";
 import { ouvrirAlbumDePiste } from "./vues.js";
 import { demarrerLecture, dessinerFile } from "./lecteur.js";
+import { arbreInfluences } from "./racines.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
 const AFFICHAGES = ["courbe", "constellation", "artistes", "pochette", "autour"];
@@ -1096,6 +1097,8 @@ async function avancerArtiste(qui, avant) {
  *  - Influences, dans les deux sens (`influences_artiste`, Wikidata, P737
  *    « influencé par ») : MusicBrainz n'en garde pas. Le nom de la source
  *    ouvre la page Wikidata de l'artiste, pour vérifier.
+ *    En arbre autour de l'artiste (`racines.js`) : ce dont il vient en bas,
+ *    ce qu'il a nourri en haut.
  * Rien n'est inventé : une source vide se tait.
  */
 
@@ -1112,7 +1115,7 @@ const RELATIONS = {
 };
 
 /// Une section ; `ordre` la place (les réponses arrivent dans le désordre de
-/// leurs sources, l'écran les range : albums, influences, liens, artistes).
+/// leurs sources, l'écran les range : influences, albums, liens, artistes).
 function section(titre, source, ordre = 0) {
   const s = document.createElement("section");
   s.className = "parcours-autour__section";
@@ -1325,7 +1328,7 @@ async function construireAutour(m) {
   if (inf?.liste?.length) {
     await chargerArtistesDecouvrir();
     if (!encore()) return;
-    const [s, rang] = section(`Influences de ${m.artiste}`, "Wikidata", 2);
+    const [s, rang] = section(`Influences de ${m.artiste}`, "Wikidata", 0);
     const src = s.querySelector(".parcours-autour__source");
     if (inf.qid) {
       src.classList.add("parcours-autour__source--lien");
@@ -1334,28 +1337,12 @@ async function construireAutour(m) {
       src.addEventListener("click", () => ouvrirLien(`https://www.wikidata.org/wiki/${inf.qid}`));
     }
     rang.remove();
-    for (const [sens, libelle] of [["influence_par", "a été influencé par"], ["a_influence", "a influencé"]]) {
-      const liste = inf.liste.filter((i) => i.sens === sens);
-      if (!liste.length) continue;
-      const ligne = document.createElement("div");
-      ligne.className = "parcours-autour__rangee";
-      const tag = document.createElement("span");
-      tag.className = "parcours-autour__sens";
-      tag.textContent = libelle;
-      ligne.appendChild(tag);
-      // Ceux de la bibliothèque d'abord : c'est là qu'on peut aller.
-      const avec = liste.map((i) => ({ i, local: artistesDecouvrables.find((a) => i.mbid && a.mbid === i.mbid) }))
-        .sort((a, b) => Number(!!b.local) - Number(!!a.local));
-      avec.slice(0, 24).forEach(({ i, local }) =>
-        ligne.appendChild(pastilleArtiste(local?.name ?? i.nom, i.mbid, "", !!local)));
-      if (avec.length > 24) {
-        const plus = document.createElement("span");
-        plus.className = "parcours-autour__sous";
-        plus.textContent = `et ${avec.length - 24} autres`;
-        ligne.appendChild(plus);
-      }
-      s.appendChild(ligne);
-    }
+    // Ceux de la bibliothèque d'abord : c'est là qu'on peut aller.
+    const cote = (sens) => inf.liste.filter((i) => i.sens === sens)
+      .map((i) => ({ i, local: artistesDecouvrables.find((a) => i.mbid && a.mbid === i.mbid) }))
+      .sort((a, b) => Number(!!b.local) - Number(!!a.local))
+      .map(({ i, local }) => ({ el: pastilleArtiste(local?.name ?? i.nom, i.mbid, "", !!local), local: !!local }));
+    s.appendChild(arbreInfluences(m.artiste, cote("a_influence"), cote("influence_par")));
     corps.appendChild(s);
   } else if (t.artist_mbid && inf) rien.push("influences (aucune dans Wikidata)");
 

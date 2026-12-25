@@ -261,6 +261,13 @@ transport), jamais dans le son ; rien ne bat quand la pulsation n'est pas
 nette (netteté sous 1,5), et rien ne bouge avec `prefers-reduced-motion`.
 Ajouter un mouvement ailleurs demande une nouvelle décision.
 
+**Décision du 25 décembre 2026 : les racines** (`js/racines.js`). Dans
+« Autour », l'arbre des influences de l'artiste en cours pousse une fois, à
+son arrivée, puis une goutte de sève par branche va lentement de l'aîné vers
+l'héritier. C'est encore l'artiste qui joue, et le mouvement dit le sens de
+l'influence. Aucune boucle de dessin (tracés SVG, animation CSS) ; la sève
+s'arrête hors de vue ; rien ne bouge avec `prefers-reduced-motion`.
+
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé
 mécaniquement de l'autre — dans les deux sens : le contrat porte sur la
