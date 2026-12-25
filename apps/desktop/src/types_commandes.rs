@@ -193,6 +193,7 @@ fn exporter_les_types_des_commandes() {
             stem_spectre,
             spectre_transport,
             grille_lecture,
+            forme_lecture,
             stems_existants,
             stems_decompter,
             etat_transcription,

@@ -560,6 +560,33 @@ test("I2 : en Explorer, le titre du fil est le nom de l'affichage", async ({ pag
   }
 });
 
+test("La nuée : « Par famille » range les points du nuage en fleurs, et y revient", async ({ page }) => {
+  await page.click('button.mode[data-mode="explorer"]');
+  await page.click('[data-affichage="points"]');
+  const bouton = page.locator("#outil-forme");
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  const position = () => page.evaluate(async () => {
+    const { versEcran } = await import("./js/explorer/nuage.js");
+    const { carte } = await import("./js/carte.js");
+    const r = document.getElementById("carte").getBoundingClientRect();
+    return carte.points.slice(0, 3).map((p) => versEcran(p, r).map(Math.round));
+  });
+  const parSon = await position();
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#carte-aide")).toContainText("une fleur par famille");
+  await page.waitForTimeout(1400);
+  expect(await position()).not.toEqual(parSon);
+  // Le bouton n'existe que sur le nuage.
+  await page.click('[data-affichage="temps"]');
+  await expect(bouton).toBeHidden();
+  await page.click('[data-affichage="points"]');
+  await bouton.click();
+  await page.waitForTimeout(1400);
+  expect(await position()).toEqual(parSon);
+});
+
 test("I3 : l'aide de la carte dit « clic : choisir », le clic ne lit pas", async ({ page }) => {
   await page.click('button.mode[data-mode="explorer"]');
   for (const affichage of ["points", "carte"]) {
@@ -3414,6 +3441,57 @@ test("E5 : un conseil du groove suit la fin d'un passage de boucle", async ({ pa
   await expect(etat).toHaveAttribute("title", /devant le disque/);
 });
 
+test("Parcours : une ambiance par album, changée et retenue, que toutes les vues et la barre de lecture suivent", async ({ page }) => {
+  // La couleur du premier point du spectrogramme : son silence, donc son fond.
+  const barre = () => page.evaluate(() => {
+    const c = document.getElementById("wave-cnv");
+    return `${c.width} ${c.getContext("2d").getImageData(c.width - 2, 1, 1, 1).data}`;
+  });
+  await lireUnAlbum(page); // ouvre le Parcours, puis « ← »
+  await page.waitForTimeout(400);
+  const ordinaire = await barre();
+  await page.click('[data-vuelib="parcours"]');
+  const choix = page.locator("#parcours-ambiance"), vue = page.locator("#parcours-vue");
+  await expect(choix).toBeVisible();
+  const auto = await vue.getAttribute("data-matiere");
+  const retenus = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.matieres") ?? "{}")));
+  const ids = await choix.locator("option").evaluateAll((o) => o.map((x) => x.value).filter(Boolean));
+  expect(ids).toHaveLength(9);
+  // Chaque ambiance, dans « Dedans » : sans erreur de WebGL ni de dessin.
+  await page.click('[data-parcours="dedans"]');
+  for (const id of ids) {
+    await choix.selectOption(id);
+    await expect(vue).toHaveAttribute("data-matiere", id);
+    expect(await retenus()).toEqual([id]);
+    await page.waitForTimeout(150);
+  }
+  // La barre de lecture la garde dans toutes les vues, et la rend en sortant.
+  await expect.poll(barre).not.toBe(ordinaire);
+  const accordee = await barre();
+  for (const a of ["constellation", "artistes", "pochette", "autour"]) {
+    await page.click(`[data-parcours="${a}"]`);
+    await page.waitForTimeout(150);
+    expect(await barre()).toBe(accordee);
+  }
+  await choix.selectOption(""); // celle de l'application : le choix s'oublie
+  await expect(vue).toHaveAttribute("data-matiere", auto);
+  expect(await retenus()).toEqual([]);
+  await page.click('[data-vuelib="albums"]');
+  await expect.poll(barre).toBe(ordinaire);
+
+  // Du style et de l'énergie à la matière.
+  const selon = (style, vif, cle = "x") => page.evaluate(
+    async (a) => (await import("/js/matieres.js")).matiereSelon(...a), [style, vif, cle],
+  );
+  expect(await selon("Jazz modal", false)).toBe("noire");
+  expect(await selon("folk rock", true)).toBe("estampe");
+  expect(await selon("Électro douce", false)).toBe("abysses");
+  expect(await selon("Classical · Country & Folk", false)).toBe("aquarelle");
+  expect(await selon("Hip Hop · Rap", true)).toBe("riso");
+  expect(await selon("Alternative Metal · Industrial", true)).toBe("encre");
+  expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
+});
+
 test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur la file", async ({ page }) => {
   // Vide d'abord : le Parcours le dit.
   await page.click('[data-vuelib="parcours"]');
@@ -3432,28 +3510,39 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect(page.locator('[data-parcours="autour"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#parcours-autour")).toBeVisible();
   await expect(page.locator(".parcours-autour__tete h2")).toHaveText(PISTES[0].album);
-  for (const a of ["courbe", "constellation", "artistes", "pochette", "autour"]) {
+  for (const a of ["dedans", "constellation", "artistes", "pochette", "autour"]) {
     await page.click(`[data-parcours="${a}"]`);
     await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
     await page.waitForTimeout(150);
   }
-  // Constellation : la molette zoome, glisser déplace, double-clic recadre.
+  // Constellation : un voisin cliqué passe au centre ; le chemin va dans la file.
   await page.click('[data-parcours="constellation"]');
-  // Le canevas revient à l'image suivante.
-  await expect(page.locator("#parcours-canevas")).toBeVisible();
-  const cadre = await page.locator("#parcours-canevas").boundingBox();
-  await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
-  await page.mouse.wheel(0, -300);
-  await page.mouse.down();
-  await page.mouse.move(cadre.x + cadre.width / 2 + 60, cadre.y + cadre.height / 2 + 30);
-  await page.mouse.up();
-  await page.mouse.dblclick(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
-  await page.waitForTimeout(150);
+  await expect(page.locator("#parcours-ciel")).toBeVisible(); // à l'image suivante
+  await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
+  const voisin = page.locator(".ciel__astre:not(.ciel__astre--centre)");
+  await expect(page.locator("#ciel-ensuite")).toBeHidden();
+  await voisin.first().press("Enter"); // au clavier : à la souris, il flotte
+  await expect(page.locator("#ciel-retour")).toBeVisible();
+  const detour = (await appels(page, "set_queue")).length;
+  await page.click("#ciel-ensuite");
+  await expect.poll(async () => (await appels(page, "set_queue")).length).toBe(detour + 1);
+  await page.click("#ciel-retour");
+  await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
+  // Pochette : un clic sur le disque va à cet instant, à côté ne fait rien.
+  await page.click('[data-parcours="pochette"]');
+  await expect(page.locator("#disque-canevas")).toBeVisible();
+  await expect(page.locator("#disque-titre")).toHaveText(PISTES[0].album);
+  await page.waitForTimeout(200);
+  const nSauts = async () => (await appels(page, "seek")).length, avantDisque = await nSauts();
+  const toile = await page.locator("#disque-canevas").boundingBox();
+  await page.mouse.click(toile.x + 12, toile.y + toile.height - 12);
+  expect(await nSauts()).toBe(avantDisque);
+  await page.mouse.click(toile.x + toile.width * 0.5, toile.y + toile.height * 0.72);
+  await expect.poll(nSauts).toBe(avantDisque + 1);
 
   // Artistes : des cartes, et ▶ lit.
   await page.click('[data-parcours="artistes"]');
   await expect(page.locator("#parcours-artistes")).toBeVisible();
-  await expect(page.locator("#parcours-canevas")).toBeHidden();
   await expect(page.locator(".parcours-artiste").first()).toBeVisible();
   await page.locator(".parcours-artiste__deplier").first().click();
   const morceaux = page.locator(".parcours-artiste__morceaux li");
@@ -3464,25 +3553,25 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect.poll(async () => (await appels(page, "set_queue")).length).toBeGreaterThan(avant);
   await expect(page.locator("#parcours-message")).toBeVisible();
 
-  // Courbe : une forme réordonne la suite (deplacer_file) ; un clic sur un
-  // point lit le morceau.
-  await page.click('[data-parcours="courbe"]');
-  await expect(page.locator("#parcours-outils")).toBeVisible();
-  await page.click('[data-forme="retombee"]');
-  // (deux morceaux ici, l'un retiré : rien à réordonner ; voir parcours-captures)
-  await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
-  await page.waitForTimeout(150);
-  await expect(page.locator("#parcours-canevas")).toBeVisible();
-  const boite = await page.locator("#parcours-canevas").boundingBox();
-  const sauts = (await appels(page, "jump_to")).length;
-  await page.mouse.click(boite.x + boite.width * 0.6, boite.y + boite.height / 2);
-  await expect.poll(async () => (await appels(page, "jump_to")).length).toBeGreaterThan(sauts);
-  // Un glisser dessine une forme (une montée) et réordonne.
-  const gauche = boite.x + boite.width * 0.3, droite = boite.x + boite.width * 0.95;
-  await page.mouse.move(gauche, boite.y + boite.height - 130);
-  await page.mouse.down();
-  for (let k = 1; k <= 10; k++) await page.mouse.move(gauche + ((droite - gauche) * k) / 10, boite.y + boite.height - 130 - k * 25);
-  await page.mouse.up();
-  await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
+  // Dedans : la phrase du passage en cours, et des gestes qui déplacent la
+  // tête (la position de la fixture ne bouge pas : 12 s, au retour de A).
+  await page.click('[data-parcours="dedans"]');
+  await expect(page.locator("#parcours-dedans")).toBeVisible();
+  const titre = page.locator("#dedans-titre");
+  const revient = /revient|repasse|déjà là|Encore|même/; // selon la matière
+  await expect(titre).toHaveText(revient);
+  await expect(page.locator("#dedans-ligne")).toContainText("Déjà entendu à 0:00");
+  const sauts = async () => (await appels(page, "seek")).map((a) => a.positionMs);
+  await page.click("#dedans-comparer");
+  await expect.poll(async () => (await sauts()).at(-1)).toBe(0);
+  await expect(titre).toHaveText("La première fois");
+  await page.click("#dedans-comparer"); // « Arrêter »
+  await expect(titre).toHaveText(revient);
+  // Un clic dans le jardin va au début du passage visé (ici B).
+  const avantClic = (await sauts()).length;
+  const jardin = await page.locator("#dedans-jardin").boundingBox();
+  await page.mouse.click(jardin.x + jardin.width * 0.15, jardin.y + jardin.height - 50);
+  await expect.poll(async () => (await sauts()).length).toBeGreaterThan(avantClic);
+  expect((await sauts()).at(-1)).toBe(4_000);
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });

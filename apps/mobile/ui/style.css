@@ -2,6 +2,8 @@
    gabarit en une colonne, matières translucides à la manière d'iOS.
    Cibles tactiles d'au moins 44 pt. */
 :root {
+  /* Sombre seulement : le clavier, la recherche et le défilement d'iOS suivent. */
+  color-scheme: dark;
   --bg:      #14120E;
   --panel:   #1B1813;
   --panel2:  #221E17;
@@ -10,17 +12,22 @@
   --mut:     #9A9284;
   --accent:  #C07C4A;
   --verre:   rgba(34, 30, 23, .74);
-  --serif:   Newsreader, "New York", Georgia, "Times New Roman", serif;
+  --serif:   Newsreader, ui-serif, "New York", Georgia, "Times New Roman", serif;
   --mono:    "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans:    -apple-system, system-ui, "IBM Plex Sans", sans-serif;
 
   --gouttiere: 16px;
   --cible: 44px;
-  --hauteur-lecteur: 196px;
+  /* Le lecteur replié (barre basse) ; déplié, il passe par-dessus le contenu. */
+  --hauteur-lecteur: 72px;
+  --hauteur-lecteur-deplie: 212px;
   --rayon: 14px;
 }
 
 * { box-sizing: border-box; }
+/* `hidden` l'emporte toujours : sans cela un `display` posé par une classe
+   (boutons du lecteur, panneau « dans l'esprit de ») laissait l'élément à l'écran. */
+[hidden] { display: none !important; }
 html, body { margin: 0; min-height: 100%; }
 body {
   background: var(--bg);
@@ -29,10 +36,18 @@ body {
   -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
   -webkit-font-smoothing: antialiased;
 }
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+/* `manipulation` : pas d'attente d'un second toucher (zoom) avant le clic. */
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
 button:active { opacity: .6; }
+button:disabled { opacity: .4; }
+/* Une demande court (le morceau s'ouvre, arrive de l'ordinateur) : le bouton
+   touché bat doucement, et ne prend pas un second toucher. */
+.occupe { pointer-events: none; animation: pouls .9s ease-in-out infinite; }
+@keyframes pouls { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .occupe { animation: none; opacity: .6; } }
 
 .icone { width: 22px; height: 22px; fill: currentColor; display: block; }
 .icone--grande { width: 32px; height: 32px; }
@@ -42,6 +57,7 @@ button:active { opacity: .6; }
   display: grid; place-items: center; border-radius: 50%;
 }
 .bouton-icone--principal { width: 72px; height: 72px; }
+.bouton-icone--moyen { width: var(--cible); height: 48px; }
 .bouton-icone--petit { width: var(--cible); height: var(--cible); color: var(--mut); }
 
 /* Verre dépoli, commun au retour et au lecteur : deux éléments fixes. Pas
@@ -60,31 +76,23 @@ button:active { opacity: .6; }
   display: grid; place-items: center; color: var(--txt);
   border: .5px solid rgba(237, 232, 220, .12);
 }
-.retour[hidden] { display: none; }
 
+/* La place du lecteur n'est réservée en bas que s'il est là. */
 .contenu {
   padding: calc(env(safe-area-inset-top) + 12px) var(--gouttiere)
-           calc(var(--hauteur-lecteur) + env(safe-area-inset-bottom) + 24px);
+           calc(env(safe-area-inset-bottom) + 24px);
 }
+body.avec-lecteur .contenu { padding-bottom: calc(var(--hauteur-lecteur) + env(safe-area-inset-bottom) + 24px); }
 .vide { color: var(--mut); line-height: 1.5; margin-top: 24px; }
-.vide code { font-family: var(--mono); font-size: 13px; color: var(--txt); }
 
-/* Liste des valises (seulement s'il y en a plusieurs). */
-.valise {
-  display: flex; justify-content: space-between; align-items: center; width: 100%;
-  min-height: 56px; padding: 14px 16px; margin-bottom: 10px;
-  background: var(--panel2); border-radius: var(--rayon); text-align: left; font-size: 17px;
-}
-.valise__meta { font-size: 14px; color: var(--mut); }
-
-/* Grille d'albums */
+/* Titres d'écran */
 .regle { font-family: var(--serif); font-size: 24px; font-weight: 600; margin: 22px 0 12px; }
 .regle:first-child { margin-top: 6px; }
 /* Titre d'un écran qui a le bouton retour : à sa droite, sur sa ligne. */
 .regle--sous-retour.regle:first-child { margin: 6px 0 12px 52px; line-height: var(--cible); }
-/* Recherche du catalogue : à droite du bouton retour, sur sa ligne. */
+/* Recherche du catalogue (vue A–Z), sur toute la largeur. */
 .recherche {
-  display: block; width: calc(100% - 52px); margin: 6px 0 4px 52px; height: var(--cible);
+  display: block; width: 100%; margin: 12px 0 0; height: var(--cible);
   padding: 0 14px; border-radius: var(--rayon); border: .5px solid var(--line);
   background: var(--panel2); color: var(--txt); font: inherit; font-size: 17px;
   -webkit-appearance: none; appearance: none;
@@ -109,7 +117,6 @@ button:active { opacity: .6; }
   border-bottom: 2px solid transparent; margin-bottom: -.5px;
 }
 .vues__choix--actif { color: var(--txt); border-bottom-color: var(--accent); }
-.recherche--pleine { width: 100%; margin: 12px 0 0; }
 /* Rubrique de la grille : une lettre, ou une règle de valise. */
 .rubrique { font-size: 15px; font-weight: 700; color: var(--accent); margin: 18px 0 8px; }
 /* Vue « Sélection » : des rangées qui défilent au doigt. */
@@ -138,10 +145,10 @@ button:active { opacity: .6; }
 .album__image { position: relative; }
 .album__ouvrir { display: block; width: 100%; text-align: left; }
 .album__pochette, .entete-album__pochette {
-  width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--panel2);
+  width: 100%; aspect-ratio: 1; background: var(--panel2);
   object-fit: cover; display: block;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
 }
+.album__pochette { border-radius: 8px; box-shadow: 0 2px 6px rgba(0, 0, 0, .3); }
 .album__lire {
   background: rgba(27, 24, 19, .82);
   position: absolute; right: 8px; bottom: 8px;
@@ -152,7 +159,6 @@ button:active { opacity: .6; }
 .album__lire .icone { width: 20px; height: 20px; margin-left: 2px; }
 .grille .album__lire, .rangee__defile .album__lire { right: 5px; bottom: 5px; width: 32px; height: 32px; }
 .grille .album__lire .icone, .rangee__defile .album__lire .icone { width: 15px; height: 15px; }
-.album__pochette { border-radius: 8px; box-shadow: 0 2px 6px rgba(0, 0, 0, .3); }
 .album__nom { font-size: 13px; font-weight: 500; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .album__artiste { font-size: 12px; color: var(--mut); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -203,17 +209,37 @@ button:active { opacity: .6; }
   display: grid; place-items: center; color: var(--mut);
 }
 
-/* Lecteur : carte en verre au bas de l'écran, toujours complète. */
+/* Lecteur : carte en verre au bas de l'écran. Repliée, une barre (pochette,
+   titre, pause, suivante, l'avancement en filet) ; dépliée, le lecteur
+   complet. `.lecteur__deplie` : ce qui n'existe que déplié ;
+   `.lecteur__replie` : que replié. */
 .lecteur {
-  position: fixed; z-index: 3;
+  position: fixed; z-index: 3; overflow: hidden;
   left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 4px);
-  padding: 12px 16px 6px;
-  border-radius: 24px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 18px;
   border: .5px solid rgba(237, 232, 220, .1);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
 }
-.lecteur[hidden] { display: none; }
-.lecteur__haut { display: flex; align-items: center; gap: 8px; }
+.lecteur:not(.lecteur--deplie) .lecteur__deplie,
+.lecteur:not(.lecteur--deplie) .lecteur__replier,
+.lecteur--deplie .lecteur__replie,
+.lecteur--deplie .lecteur__fil { display: none; }
+.lecteur--deplie {
+  padding: 0 16px 6px; border-radius: 24px;
+  animation: monte .18s ease-out;
+}
+@media (prefers-reduced-motion: reduce) { .lecteur--deplie { animation: none; } }
+/* L'avancement de la piste, en filet au bord haut de la barre. */
+.lecteur__fil {
+  position: absolute; left: 0; top: 0; height: 2px; width: var(--part, 0%);
+  background: var(--accent);
+}
+/* La poignée du lecteur déplié : un toucher (ou glisser vers le bas) le replie. */
+.lecteur__replier { display: grid; place-items: center; width: 100%; height: 22px; }
+.lecteur__replier span { width: 36px; height: 4px; border-radius: 2px; background: rgba(237, 232, 220, .28); }
+.lecteur__haut { display: flex; align-items: center; gap: 4px; }
+.lecteur--deplie .lecteur__haut { gap: 8px; }
 .lecteur__piste { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; text-align: left; }
 .lecteur__pochette { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--panel2); flex: none; }
 .lecteur__textes { min-width: 0; display: flex; flex-direction: column; }
@@ -233,10 +259,21 @@ button:active { opacity: .6; }
   -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px;
   border-radius: 50%; background: var(--txt);
 }
+/* Message (morceau qui arrive, passage reçu, erreur) : une carte flottante
+   au-dessus du lecteur, visible où que soit le défilement ; un toucher l'efface. */
 .passage {
-  margin: 0; padding: calc(env(safe-area-inset-top) + 10px) 20px 10px;
-  font-size: 14px; color: var(--mut); background: var(--panel);
+  position: fixed; z-index: 4; margin: 0;
+  left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 12px);
+  padding: 12px 16px; border-radius: var(--rayon);
+  font-size: 14px; line-height: 1.35; color: var(--txt);
+  background: var(--panel2); border: .5px solid rgba(237, 232, 220, .14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+  animation: monte .18s ease-out;
 }
+body.avec-lecteur .passage { bottom: calc(var(--hauteur-lecteur) + env(safe-area-inset-bottom) + 8px); }
+body.avec-lecteur.lecteur-deplie .passage { bottom: calc(var(--hauteur-lecteur-deplie) + env(safe-area-inset-bottom) + 8px); }
+@keyframes monte { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .passage { animation: none; } }
 
 .lecteur__temps {
   display: flex; justify-content: space-between; margin-top: -2px;
@@ -248,11 +285,11 @@ button:active { opacity: .6; }
 .index {
   position: fixed; z-index: 2; right: 0; width: 26px;
   top: calc(env(safe-area-inset-top) + 64px);
-  bottom: calc(var(--hauteur-lecteur) + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(env(safe-area-inset-bottom) + 8px);
   display: flex; flex-direction: column; justify-content: space-evenly; align-items: center;
   touch-action: none; -webkit-user-select: none; user-select: none;
 }
-.index[hidden] { display: none; }
 .index__lettre { font-size: 11px; font-weight: 600; color: var(--accent); line-height: 1; padding: 0 6px; }
 /* Place pour l'index : la grille ne passe pas dessous. */
 body.avec-index .contenu { padding-right: calc(var(--gouttiere) + 14px); }
+body.avec-lecteur .index { bottom: calc(var(--hauteur-lecteur) + env(safe-area-inset-bottom) + 8px); }

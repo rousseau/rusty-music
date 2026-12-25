@@ -105,6 +105,14 @@ audio, avec le même `player` que le bureau.
   suivante) ; un toucher sur la piste en cours mène à son album. Icônes
   SVG ; icône de l'app : un vinyle dont l'étiquette est l'avatar GitHub
   (`apps/mobile/icons/icon.png`, déclinée dans `gen/apple/Assets.xcassets`) ;
+- interface (25 déc.) : le lecteur n'est plus toujours complet. C'est une
+  barre basse (pochette, titre, pause, suivante, l'avancement en filet) qui
+  laisse l'écran aux pochettes ; un toucher sur le titre, ou glisser vers le
+  haut, la déplie en lecteur complet (curseur, précédente, file, ✦, « Sur le
+  Mac ») ; elle se replie par sa poignée, en glissant vers le bas, ou dès
+  qu'on change d'écran ou qu'on fait défiler. La valise de l'iPhone a sa
+  recherche (artiste, album), comme la vue A–Z d'un ordinateur. Les grilles
+  demandent la vignette de 300 px (`pochette://localhost/petite/<id>`) ;
 - **reste** : les mesures (batterie, gapless).
 
 **Installer sur l'iPhone** (compte Apple gratuit, « Personal Team ») :
@@ -265,6 +273,9 @@ Une valise est un **dossier** autonome, versionné et lisible sans le Mac :
                      l'ont produite, budget, liste des albums
   base.sqlite        base réduite (schéma ci-dessous)
   pochettes/<id>.jpg 600 px, une par album
+  vignettes/<id>.jpg 300 px, pour les grilles (25 déc. ; absente d'une
+                     valise plus ancienne et du catalogue : le téléphone
+                     prend alors la pochette)
   audio/<album-id>/NN - Titre.<ext>
 ```
 

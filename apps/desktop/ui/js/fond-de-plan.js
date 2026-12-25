@@ -120,6 +120,8 @@ function majRailExplorer() {
   const chemin = (MODES_CHEMIN[carte.affichage] || MODES_CHEMIN.points).length > 0;
   const calques = carte.affichage === "carte";
   $("outil-chemin").hidden = !chemin;
+  // La forme « par famille » est celle du nuage seulement.
+  $("outil-forme").hidden = carte.affichage !== "points";
   $("outil-calques").hidden = !calques;
   if (!chemin) ouvrirPanneauCarte("outil-chemin", false);
   if (!calques) ouvrirPanneauCarte("outil-calques", false);
@@ -327,6 +329,9 @@ function aideCourante() {
   // dernier affichage à en avoir eu un ; inutile d'y toucher ici.
   if (modeAnneau()) return "clic sur un voisin : nouvel album focal · glisser pour déplacer, molette pour zoomer";
   const [, court] = AIDE_CHEMIN[carte.chemin];
+  if (carte.affichage === "points" && carte.forme === "famille") {
+    return "une fleur par famille · molette : zoom · glisser : déplacer · clic : choisir";
+  }
   return modeTemps()
     ? `molette : zoom · glisser : déplacer · ${court}`
     : `molette : zoom · glisser : déplacer · clic : choisir · ${court} · alt+glisser : lasso`;

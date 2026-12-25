@@ -1308,3 +1308,84 @@ pub(crate) fn grille_lecture(path: String) -> Result<Option<GrilleLecture>, Stri
     grilles.push((path, grille));
     Ok(grille)
 }
+
+/// Un passage du morceau : deux passages de même `famille` se ressemblent.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct PassageLecture {
+    pub(crate) debut_s: f32,
+    pub(crate) fin_s: f32,
+    pub(crate) famille: u32,
+}
+
+/// Un accord estimé, tenu jusqu'au suivant. `fondamentale` : 0 = do.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct AccordLecture {
+    pub(crate) debut_s: f32,
+    pub(crate) fondamentale: u8,
+    pub(crate) mineur: bool,
+}
+
+/// La forme du morceau joué, pour la vue « Dedans » du Parcours
+/// (`ui/js/dedans.js`). Voir `rusty_music_analysis::forme`.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct FormeLecture {
+    pub(crate) duree_s: f32,
+    pub(crate) passages: Vec<PassageLecture>,
+    pub(crate) accords: Vec<AccordLecture>,
+    /// Toutes les demi-secondes, 0..255.
+    pub(crate) energie: Vec<u8>,
+    /// Les douze notes toutes les demi-secondes, à la suite, 0..255.
+    pub(crate) notes: Vec<u8>,
+}
+
+/// La forme d'un morceau, calculée quand la vue « Dedans » la demande et gardée
+/// pour la session, comme [`grille_lecture`] et pour les mêmes raisons (`null`
+/// pour un morceau trop court, trop long ou muet).
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn forme_lecture(path: String) -> Result<Option<FormeLecture>, String> {
+    use rusty_music_analysis::{decode, forme};
+    static FORMES: Mutex<Vec<(String, Option<FormeLecture>)>> = Mutex::new(Vec::new());
+
+    if let Some((_, f)) = verrou(&FORMES).iter().find(|(p, _)| *p == path) {
+        return Ok(f.clone());
+    }
+    let chemin = PathBuf::from(&path);
+    let octets = |v: Vec<f32>| v.into_iter().map(|x| (x * 255.0).round() as u8).collect();
+    let forme = rusty_music_core::panique::sans_panique(|| {
+        let mono = decode::mono_complet(&chemin).map_err(echec)?;
+        Ok::<_, String>(forme::forme(&mono))
+    })??
+    .map(|f| FormeLecture {
+        duree_s: f.duree_s,
+        passages: f
+            .passages
+            .into_iter()
+            .map(|p| PassageLecture {
+                debut_s: p.debut_s,
+                fin_s: p.fin_s,
+                famille: p.famille as u32,
+            })
+            .collect(),
+        accords: f
+            .accords
+            .into_iter()
+            .map(|a| AccordLecture {
+                debut_s: a.debut_s,
+                fondamentale: a.fondamentale,
+                mineur: a.mineur,
+            })
+            .collect(),
+        energie: octets(f.energie),
+        notes: octets(f.notes),
+    });
+    let mut formes = verrou(&FORMES);
+    if formes.len() >= GRILLES_GARDEES {
+        formes.remove(0);
+    }
+    formes.push((path, forme.clone()));
+    Ok(forme)
+}
