@@ -560,6 +560,33 @@ test("I2 : en Explorer, le titre du fil est le nom de l'affichage", async ({ pag
   }
 });
 
+test("La nuée : « Par famille » range les points du nuage en fleurs, et y revient", async ({ page }) => {
+  await page.click('button.mode[data-mode="explorer"]');
+  await page.click('[data-affichage="points"]');
+  const bouton = page.locator("#outil-forme");
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  const position = () => page.evaluate(async () => {
+    const { versEcran } = await import("./js/explorer/nuage.js");
+    const { carte } = await import("./js/carte.js");
+    const r = document.getElementById("carte").getBoundingClientRect();
+    return carte.points.slice(0, 3).map((p) => versEcran(p, r).map(Math.round));
+  });
+  const parSon = await position();
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#carte-aide")).toContainText("une fleur par famille");
+  await page.waitForTimeout(1400);
+  expect(await position()).not.toEqual(parSon);
+  // Le bouton n'existe que sur le nuage.
+  await page.click('[data-affichage="temps"]');
+  await expect(bouton).toBeHidden();
+  await page.click('[data-affichage="points"]');
+  await bouton.click();
+  await page.waitForTimeout(1400);
+  expect(await position()).toEqual(parSon);
+});
+
 test("I3 : l'aide de la carte dit « clic : choisir », le clic ne lit pas", async ({ page }) => {
   await page.click('button.mode[data-mode="explorer"]');
   for (const affichage of ["points", "carte"]) {

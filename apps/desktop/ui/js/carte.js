@@ -40,6 +40,9 @@ const carte = {
   // plus bas, qui porte ses propres coordonnées — temps × famille empilée,
   // rien à voir avec l'embedding ou le lon/lat d'ici).
   affichage: "points", // points (nuage t-SNE) | carte (tuiles) | temps (streamgraph)
+  // La nuée (25 déc. 2026) : la forme du nuage. `son` : l'embedding t-SNE ;
+  // `famille` : une fleur par famille, les mêmes points (`explorer/nuage.js`).
+  forme: "son",
   familles: null, // [[rang, nom, effectif]], chargé une fois
   bornes: {}, // min et max de chaque variable continue, pour la rampe
   filtre: "", // texte du filtre ; les exclus s'estompent, jamais ne disparaissent

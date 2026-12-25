@@ -1569,7 +1569,7 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
 .carte__aura { padding-left: 8px; }
 .carte__outil[hidden], .carte__aura[hidden] { display: none; }
 .carte__outil:hover, .carte__aura:hover { border-color: var(--accent); }
-.carte__outil[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.carte__outil[aria-expanded="true"], .carte__outil[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .carte__outils .zoom { margin-top: 0; width: 168px; background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 /* Le panneau d'un outil : la largeur du rail, défilant s'il est long. */
 .carte__panneau {
