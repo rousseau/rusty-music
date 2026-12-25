@@ -117,6 +117,10 @@ function majBarreTri() {
   // « Année » et « Ajoutés » n'ont de sens que pour les albums.
   document.querySelector('[data-tri="annee"]').hidden = vue.quoi === "artistes";
   document.querySelector('[data-tri="ajoutes"]').hidden = vue.quoi === "artistes";
+  const herbier = document.getElementById("herbier");
+  herbier.hidden = vue.quoi !== "artistes";
+  herbier.setAttribute("aria-pressed", String(ecoute.herbier));
+  herbier.classList.toggle("tri__opt--actif", ecoute.herbier);
   document.querySelectorAll("[data-tri]").forEach((b) => {
     const actif = b.dataset.tri === triCourant();
     b.classList.toggle("tri__opt--actif", actif);

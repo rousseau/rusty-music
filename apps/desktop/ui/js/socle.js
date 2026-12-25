@@ -187,6 +187,9 @@ const ecoute = {
   // Ordre de la grille d'artistes : `alpha` (celui du moteur) ou `alea` — pas
   // d'année, un artiste n'en a pas. Mémorisé à part de `ecoute.triAlbums`.
   triArtistes: "alpha",
+  // La grille d'artistes en herbier (`js/herbier.js`) : une fleur par artiste
+  // au lieu de la mosaïque de pochettes. Retenu par appareil.
+  herbier: localStorage.getItem("rusty-music.herbier") === "1",
   famillesParAlbum: null, // Map "nom\nartiste" → cluster dominant
   // Le filtre du rail (`#q`), plié (`plier`) : ce qui n'y répond pas s'estompe
   // dans la grille ou la liste affichée, rien n'est retiré (Règle 2). Vide =

@@ -261,6 +261,11 @@ transport), jamais dans le son ; rien ne bat quand la pulsation n'est pas
 nette (netteté sous 1,5), et rien ne bouge avec `prefers-reduced-motion`.
 Ajouter un mouvement ailleurs demande une nouvelle décision.
 
+**Décision du 25 décembre 2026 : l'herbier** (`js/herbier.js`). La grille
+d'artistes d'Écouter peut montrer une fleur par artiste (un pétale par album)
+au lieu de la mosaïque de pochettes. Image fixe : seule l'éclosion bouge, une
+fois, quand la tuile arrive, et pas du tout avec `prefers-reduced-motion`.
+
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé
 mécaniquement de l'autre — dans les deux sens : le contrat porte sur la

@@ -16,6 +16,7 @@ import {
 } from "./lecteur.js";
 import { tracerRouteSurCarte } from "./explorer/chemins.js";
 import { ouvrirParcours } from "./parcours.js";
+import { fleurArtiste } from "./herbier.js";
 import {
   cleAlbum, estRetenu, lignesCourantes,
 } from "./ecouter-familles.js";
@@ -426,7 +427,8 @@ function dessinerGrille() {
   // Les cases d'albums montrent la date d'ajout sous « Ajoutés » et l'année
   // sinon : changer d'un affichage à l'autre doit les refaire, pas les déplacer.
   const ajoutes = vue.quoi === "albums" && ecoute.triAlbums === "ajoutes";
-  const affichageCartes = `${vue.quoi}${ajoutes ? ":ajoutes" : ""}`;
+  const herbier = vue.quoi === "artistes" && ecoute.herbier;
+  const affichageCartes = `${vue.quoi}${ajoutes ? ":ajoutes" : ""}${herbier ? ":herbier" : ""}`;
   if (affichageCartes !== grilleCartesQuoi) {
     // Vider la Map ne suffit pas : les nœuds restent dans `grilleFenetre`, et
     // les cartes de l'ancienne vue s'affichent devant les nouvelles (Artistes
@@ -683,6 +685,29 @@ function teinteNom(nom) {
   return h;
 }
 
+// L'herbier (`js/herbier.js`) : tous les albums, demandés une fois puis rangés
+// par nom d'artiste. Gardés pour la session, comme les mosaïques.
+let albumsParArtiste = null;
+
+function albumsHerbier(item) {
+  albumsParArtiste ??= invoke("albums", { artist: null, mbid: null })
+    .then((tous) => {
+      const table = new Map();
+      for (const a of tous) {
+        const cle = (a.artist || "").toLowerCase();
+        if (!table.has(cle)) table.set(cle, []);
+        table.get(cle).push(a);
+      }
+      return table;
+    })
+    .catch((err) => {
+      remonter(err, "albums");
+      albumsParArtiste = null;
+      return new Map();
+    });
+  return albumsParArtiste.then((table) => table.get((item.name || "").toLowerCase()) ?? []);
+}
+
 function carteArtiste(item) {
   const el = document.createElement("div");
   el.className = "album album--artiste";
@@ -696,6 +721,13 @@ function carteArtiste(item) {
   el.addEventListener("click", () => activer(item));
 
   const mos = el.querySelector(".mosaique");
+  if (ecoute.herbier) {
+    mos.classList.add("mosaique--herbier");
+    albumsHerbier(item).then((albums) => {
+      if (mos.isConnected) mos.replaceChildren(fleurArtiste(albums, teinteNom(item.name)));
+    });
+    return el;
+  }
   cheminsArtiste(item).then((chemins) => {
     if (!mos.isConnected) return;
     if (chemins.length === 0) {

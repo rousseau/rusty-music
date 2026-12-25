@@ -3486,3 +3486,22 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect(page.locator("#parcours-message")).toContainText(/réordonnée|déjà|trop peu/);
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
+
+test("L'herbier : la grille d'artistes en fleurs, un pétale par album, et retour aux mosaïques", async ({ page }) => {
+  await page.click('[data-vuelib="artistes"]');
+  const bouton = page.locator("#herbier");
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  // « Les Essais » a deux albums dans la collection fictive : deux pétales.
+  const essais = page.locator(".album--artiste", { hasText: "Les Essais" });
+  await expect(essais.locator(".herbier__petale")).toHaveCount(2);
+  await expect(essais.locator(".herbier__petale title").first()).toHaveText(/Premier banc · 1999/);
+  // Le choix est retenu, et le bouton ne se montre que pour les artistes.
+  expect(await page.evaluate(() => localStorage.getItem("rusty-music.herbier"))).toBe("1");
+  await bouton.click();
+  await expect(page.locator(".herbier")).toHaveCount(0);
+  await versAlbums(page);
+  await expect(bouton).toBeHidden();
+});

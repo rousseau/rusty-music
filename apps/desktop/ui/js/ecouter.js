@@ -436,6 +436,14 @@ document.querySelectorAll("[data-tri]").forEach((b) =>
   b.addEventListener("click", () => choisirTriAlbums(b.dataset.tri)),
 );
 
+// L'herbier : la grille d'artistes en fleurs, ou en mosaïques de pochettes.
+document.getElementById("herbier").addEventListener("click", () => {
+  ecoute.herbier = !ecoute.herbier;
+  localStorage.setItem("rusty-music.herbier", ecoute.herbier ? "1" : "0");
+  majBarreTri();
+  rafraichirGrille();
+});
+
 /// Change l'ordre de la grille d'albums. Un clic sur « Aléatoire » rebrasse à
 /// chaque fois, même s'il est déjà actif ; un clic sur A–Z, Année ou Ajoutés
 /// déjà actif inverse son sens. Le repère alphabétique n'a de sens que pour

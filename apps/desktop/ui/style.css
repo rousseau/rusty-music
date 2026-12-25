@@ -1458,6 +1458,20 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
   color: hsl(var(--teinte, 220) var(--initiales-encre));
   font-size: var(--t-decor); font-weight: 600; letter-spacing: 1px;
 }
+/* L'herbier (`js/herbier.js`) : la fleur de l'artiste à la place de la mosaïque. */
+.tri__opt--herbier { margin-left: 10px; }
+.mosaique--herbier { background: var(--panel); }
+.herbier { position: absolute; inset: 6%; width: 88%; height: 88%; overflow: visible; }
+.herbier__tige { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-linecap: round; }
+.herbier__coeur { fill: var(--bg); stroke: var(--mut); stroke-width: .8; }
+.herbier__petale {
+  fill-opacity: .82; stroke: var(--panel); stroke-width: .5;
+  animation: herbier-eclot .5s ease-out both;
+  animation-delay: calc(var(--rang, 0) * 18ms);
+}
+.herbier__petale:hover { fill-opacity: 1; }
+@keyframes herbier-eclot { from { scale: .2; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .herbier__petale { animation: none; } }
 
 /* ---------- carte (mode Explorer) ---------- */
 .carte { flex: 1; position: relative; min-height: 0; }
