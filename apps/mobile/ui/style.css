@@ -18,7 +18,9 @@
 
   --gouttiere: 16px;
   --cible: 44px;
-  --hauteur-lecteur: 196px;
+  /* Le lecteur replié (barre basse) ; déplié, il passe par-dessus le contenu. */
+  --hauteur-lecteur: 72px;
+  --hauteur-lecteur-deplie: 212px;
   --rayon: 14px;
 }
 
@@ -55,6 +57,7 @@ button:disabled { opacity: .4; }
   display: grid; place-items: center; border-radius: 50%;
 }
 .bouton-icone--principal { width: 72px; height: 72px; }
+.bouton-icone--moyen { width: var(--cible); height: 48px; }
 .bouton-icone--petit { width: var(--cible); height: var(--cible); color: var(--mut); }
 
 /* Verre dépoli, commun au retour et au lecteur : deux éléments fixes. Pas
@@ -206,16 +209,37 @@ body.avec-lecteur .contenu { padding-bottom: calc(var(--hauteur-lecteur) + env(s
   display: grid; place-items: center; color: var(--mut);
 }
 
-/* Lecteur : carte en verre au bas de l'écran, toujours complète. */
+/* Lecteur : carte en verre au bas de l'écran. Repliée, une barre (pochette,
+   titre, pause, suivante, l'avancement en filet) ; dépliée, le lecteur
+   complet. `.lecteur__deplie` : ce qui n'existe que déplié ;
+   `.lecteur__replie` : que replié. */
 .lecteur {
-  position: fixed; z-index: 3;
+  position: fixed; z-index: 3; overflow: hidden;
   left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 4px);
-  padding: 12px 16px 6px;
-  border-radius: 24px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 18px;
   border: .5px solid rgba(237, 232, 220, .1);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
 }
-.lecteur__haut { display: flex; align-items: center; gap: 8px; }
+.lecteur:not(.lecteur--deplie) .lecteur__deplie,
+.lecteur:not(.lecteur--deplie) .lecteur__replier,
+.lecteur--deplie .lecteur__replie,
+.lecteur--deplie .lecteur__fil { display: none; }
+.lecteur--deplie {
+  padding: 0 16px 6px; border-radius: 24px;
+  animation: monte .18s ease-out;
+}
+@media (prefers-reduced-motion: reduce) { .lecteur--deplie { animation: none; } }
+/* L'avancement de la piste, en filet au bord haut de la barre. */
+.lecteur__fil {
+  position: absolute; left: 0; top: 0; height: 2px; width: var(--part, 0%);
+  background: var(--accent);
+}
+/* La poignée du lecteur déplié : un toucher (ou glisser vers le bas) le replie. */
+.lecteur__replier { display: grid; place-items: center; width: 100%; height: 22px; }
+.lecteur__replier span { width: 36px; height: 4px; border-radius: 2px; background: rgba(237, 232, 220, .28); }
+.lecteur__haut { display: flex; align-items: center; gap: 4px; }
+.lecteur--deplie .lecteur__haut { gap: 8px; }
 .lecteur__piste { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; text-align: left; }
 .lecteur__pochette { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--panel2); flex: none; }
 .lecteur__textes { min-width: 0; display: flex; flex-direction: column; }
@@ -247,6 +271,7 @@ body.avec-lecteur .contenu { padding-bottom: calc(var(--hauteur-lecteur) + env(s
   animation: monte .18s ease-out;
 }
 body.avec-lecteur .passage { bottom: calc(var(--hauteur-lecteur) + env(safe-area-inset-bottom) + 8px); }
+body.avec-lecteur.lecteur-deplie .passage { bottom: calc(var(--hauteur-lecteur-deplie) + env(safe-area-inset-bottom) + 8px); }
 @keyframes monte { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .passage { animation: none; } }
 

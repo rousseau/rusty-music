@@ -44,12 +44,16 @@ function duree(ms) {
 /** L'adresse de la pochette d'un album, servie par le protocole `pochette`
  *  (`src/pochettes.rs`) : WebKit la lit, la décode et la garde en cache
  *  lui-même, sans passer par le fil de l'interface. */
-const pochette = (id) => (id ? `pochette://localhost/${encodeURIComponent(id)}` : null);
+const pochette = (id, petite) => (id
+  ? `pochette://localhost/${petite ? 'petite/' : ''}${encodeURIComponent(id)}`
+  : null);
 
 /** Pose la pochette `id` sur `img` ; un album sans pochette garde le fond
- *  de l'image vide, sans icône d'image cassée. */
-function poserPochette(img, id) {
-  const url = pochette(id);
+ *  de l'image vide, sans icône d'image cassée. `petite` : la vignette
+ *  (grilles, rangées, listes), bien plus légère à décoder que la pochette
+ *  entière, gardée pour l'en-tête d'un album et le lecteur déplié. */
+function poserPochette(img, id, petite) {
+  const url = pochette(id, petite);
   if (!url) { img.removeAttribute('src'); return; }
   img.onerror = () => { img.onerror = null; img.removeAttribute('src'); };
   img.src = url;
@@ -61,7 +65,7 @@ const visibles = new IntersectionObserver((entrees) => {
   for (const e of entrees) {
     if (!e.isIntersecting) continue;
     visibles.unobserve(e.target);
-    poserPochette(e.target, e.target.dataset.album);
+    poserPochette(e.target, e.target.dataset.album, true);
   }
 }, { rootMargin: '600px 0px' });
 
@@ -133,6 +137,7 @@ function occuper(bouton, action) {
  *  d'écran se lit, sans retarder le toucher. */
 const sobre = window.matchMedia('(prefers-reduced-motion: reduce)');
 function nouvelEcran() {
+  deplierLecteur(false);
   const contenu = $('contenu');
   contenu.replaceChildren();
   if (!sobre.matches && contenu.animate) {
@@ -305,37 +310,19 @@ function afficherAlbums() {
   // Dans un conteneur à part : remplirAlbums vide ce qu'il remplit, pas l'en-tête.
   const liste = el('div');
   if (!etat.distante) {
+    // La valise se cherche aussi, dès qu'elle ne tient plus sur un écran.
+    if (etat.albums.length > 9) contenu.append(champRecherche(liste));
     contenu.append(liste);
     remplirAlbums(liste);
   } else {
     tete.append(vues());
+    contenu.append(liste);
     if (etat.vue === 'selection') {
-      contenu.append(liste);
       remplirRangees(liste);
     } else if (etat.vue === 'playlists') {
-      contenu.append(liste);
       remplirPlaylists(liste);
     } else {
-      const champ = el('input', 'recherche');
-      champ.type = 'search';
-      champ.placeholder = 'Artiste, album';
-      champ.enterKeyHint = 'search';
-      champ.autocapitalize = 'off';
-      champ.spellcheck = false;
-      champ.setAttribute('autocorrect', 'off');
-      champ.setAttribute('aria-label', 'Chercher un artiste ou un album');
-      // « Rechercher » du clavier le range : la grille reprend l'écran.
-      champ.onkeydown = (e) => { if (e.key === 'Enter') champ.blur(); };
-      champ.value = etat.recherche;
-      let attente = null;
-      champ.oninput = () => {
-        clearTimeout(attente);
-        attente = setTimeout(() => {
-          etat.recherche = champ.value;
-          remplirAlbums(liste);
-        }, 200);
-      };
-      contenu.append(champ, liste);
+      liste.before(champRecherche(liste));
       remplirAlbums(liste);
     }
   }
@@ -375,6 +362,31 @@ index.addEventListener('touchmove', (e) => {
   allerALettre(e.touches[0].clientX, e.touches[0].clientY);
 }, { passive: false });
 index.addEventListener('click', (e) => { derniereLettre = null; allerALettre(e.clientX, e.clientY); });
+
+/** Le champ de recherche au-dessus d'une grille d'albums (valise de l'iPhone
+ *  ou vue A–Z d'un ordinateur) : il filtre `liste` pendant la frappe. */
+function champRecherche(liste) {
+  const champ = el('input', 'recherche');
+  champ.type = 'search';
+  champ.placeholder = 'Artiste, album';
+  champ.enterKeyHint = 'search';
+  champ.autocapitalize = 'off';
+  champ.spellcheck = false;
+  champ.setAttribute('autocorrect', 'off');
+  champ.setAttribute('aria-label', 'Chercher un artiste ou un album');
+  // « Rechercher » du clavier le range : la grille reprend l'écran.
+  champ.onkeydown = (e) => { if (e.key === 'Enter') champ.blur(); };
+  champ.value = etat.recherche;
+  let attente = null;
+  champ.oninput = () => {
+    clearTimeout(attente);
+    attente = setTimeout(() => {
+      etat.recherche = champ.value;
+      remplirAlbums(liste);
+    }, 200);
+  };
+  return champ;
+}
 
 /** Une pochette : un toucher ouvre l'album, ▶ le lance. */
 function carteAlbum(a) {
@@ -554,7 +566,9 @@ function remplirAlbums(contenu) {
     const cle = (a) => (rubrique(a) === '#' ? ' ' : rubrique(a));
     albums = albums.map((a, i) => [cle(a), i, a]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])).map((x) => x[2]);
   }
-  if (!albums.length) contenu.append(el('p', 'vide', 'Aucun album.'));
+  if (!albums.length) {
+    contenu.append(el('p', 'vide', cherche ? `Aucun album pour « ${etat.recherche.trim()} ».` : 'Aucun album.'));
+  }
   const groupes = [];
   for (const a of albums) {
     const r = rubrique(a);
@@ -734,8 +748,10 @@ function ecrire(n, texte) {
 }
 
 function montrerPause(pause) {
-  changerIcone($('pause'), pause ? 'i-lecture' : 'i-pause');
-  $('pause').setAttribute('aria-label', pause ? 'Lecture' : 'Pause');
+  for (const b of [$('pause'), $('c-pause')]) {
+    changerIcone(b, pause ? 'i-lecture' : 'i-pause');
+    b.setAttribute('aria-label', pause ? 'Lecture' : 'Pause');
+  }
 }
 
 /** Surligne le morceau en cours dans l'album ou la playlist affichés. */
@@ -752,8 +768,23 @@ function marquerEnCours(l) {
 function afficherPochetteLecteur(albumId) {
   if (lecteur.albumPochette === albumId) return;
   lecteur.albumPochette = albumId;
-  poserPochette($('l-pochette'), albumId);
+  poserPochette($('l-pochette'), albumId, true);
 }
+
+/* Le lecteur est une barre basse (pochette, titre, pause, suivante) qui
+ * laisse l'écran aux pochettes ; un toucher sur le titre, ou un glissement
+ * vers le haut, la déplie en lecteur complet (curseur, précédente, file…).
+ * Elle se replie par sa poignée, un glissement vers le bas, ou dès qu'on
+ * change d'écran ou qu'on fait défiler. */
+function deplierLecteur(deplie) {
+  const l = $('lecteur');
+  if (l.classList.contains('lecteur--deplie') === deplie) return;
+  l.classList.toggle('lecteur--deplie', deplie);
+  document.body.classList.toggle('lecteur-deplie', deplie);
+  $('l-piste').setAttribute('aria-label', deplie ? 'Voir l’album' : 'Ouvrir le lecteur');
+  $('l-piste').setAttribute('aria-expanded', String(deplie));
+}
+const lecteurDeplie = () => $('lecteur').classList.contains('lecteur--deplie');
 
 // Une seule demande d'état à la fois : si le lecteur tarde, les sondages ne
 // s'empilent pas ; un rafraîchissement demandé entre-temps est fait après.
@@ -774,6 +805,7 @@ async function lireEtatLecture() {
   if ($('lecteur').hidden !== !l) {
     $('lecteur').hidden = !l;
     document.body.classList.toggle('avec-lecteur', !!l);
+    if (!l) deplierLecteur(false);
   }
   marquerEnCours(l);
   if (!l) return;
@@ -791,7 +823,9 @@ async function lireEtatLecture() {
 function placerCurseur(part, position_ms, duree_ms) {
   const c = $('l-curseur');
   c.value = Math.round(part * 1000);
-  c.style.setProperty('--part', `${(part * 100).toFixed(2)}%`);
+  const pourcent = `${(part * 100).toFixed(2)}%`;
+  c.style.setProperty('--part', pourcent);
+  $('l-fil').style.setProperty('--part', pourcent);
   ecrire($('l-ecoule'), duree(position_ms || 0));
   ecrire($('l-reste'), duree_ms ? `−${duree(Math.max(0, duree_ms - position_ms))}` : '');
 }
@@ -966,7 +1000,7 @@ $('vers-mac').onclick = async () => {
 $('file').onclick = () => (etat.ecran === 'file' && avantFile ? avantFile() : ouvrirFile());
 // Pause : l'icône change au toucher, sans attendre la réponse du lecteur ;
 // l'état relu juste après la confirme (ou la corrige).
-$('pause').onclick = () => {
+const basculerPause = () => {
   effacerPassage();
   const l = lecteur.derniere;
   if (l) {
@@ -979,8 +1013,12 @@ $('pause').onclick = () => {
     rafraichir();
   });
 };
-$('suivante').onclick = () => occuper($('suivante'),
-  () => invoke('suivante').catch((e) => dire(String(e), true)).then(rafraichir));
+$('pause').onclick = basculerPause;
+$('c-pause').onclick = basculerPause;
+for (const b of [$('suivante'), $('c-suivante')]) {
+  b.onclick = () => occuper(b,
+    () => invoke('suivante').catch((e) => dire(String(e), true)).then(rafraichir));
+}
 $('precedente').onclick = () => occuper($('precedente'), () => attendreMac(invoke('precedente')));
 
 /* Retour au doigt, comme dans les apps d'iOS : glisser depuis le bord gauche
@@ -1004,12 +1042,30 @@ document.addEventListener('touchend', (e) => {
 }, { passive: true });
 document.addEventListener('touchcancel', () => { bord = null; }, { passive: true });
 
-// Toucher la piste en cours mène à son album.
+// Toucher la piste en cours déplie le lecteur ; déplié, mène à son album.
 $('l-piste').onclick = () => {
+  if (!lecteurDeplie()) { deplierLecteur(true); return; }
   const l = lecteur.derniere;
   const a = l && etat.albums.find((x) => x.id === l.album_id);
-  if (a) afficherAlbum(a);
+  if (a) afficherAlbum(a); else deplierLecteur(false);
 };
+$('l-replier').onclick = () => deplierLecteur(false);
+
+// Glisser sur le lecteur : vers le haut le déplie, vers le bas le replie
+// (pas depuis le curseur, qui a son propre geste).
+let prise = null;
+$('lecteur').addEventListener('touchstart', (e) => {
+  prise = e.touches.length === 1 && e.target !== $('l-curseur') ? e.touches[0].clientY : null;
+}, { passive: true });
+$('lecteur').addEventListener('touchend', (e) => {
+  if (prise == null) return;
+  const dy = e.changedTouches[0].clientY - prise;
+  prise = null;
+  if (dy < -30) deplierLecteur(true);
+  else if (dy > 30) deplierLecteur(false);
+}, { passive: true });
+// Faire défiler la page, c'est retourner au contenu : le lecteur se replie.
+window.addEventListener('scroll', () => { if (lecteurDeplie()) deplierLecteur(false); }, { passive: true });
 
 // Curseur : suit le doigt, et ne cherche dans la piste qu'au relâcher.
 const curseur = $('l-curseur');
