@@ -292,7 +292,8 @@ en loin (45 s à 2 min 30) un petit personnage d'un seul trait s'y lève pour
 quelques secondes, puis redevient le trait. C'est l'exception à « seul le
 morceau qui joue bouge » : il n'existe que lorsque rien ne joue, et s'efface
 dès qu'un morceau est chargé. Aucune boucle au repos, rien fenêtre cachée,
-rien avec `prefers-reduced-motion` (le trait reste plat).
+rien avec `prefers-reduced-motion` (le trait reste plat). Second lieu, même
+règle : l'écran « séparer » de Pratiquer et Créer, où l'on attend un démixage.
 
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé

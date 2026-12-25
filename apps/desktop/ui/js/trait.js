@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Le trait : un petit personnage dessiné d'un seul trait continu, qui habite la
-// barre de lecture quand rien ne joue. La bande du spectre est vide ; il n'y a
+// barre de lecture quand rien ne joue, et l'attente d'un démixage. La bande du spectre est vide ; il n'y a
 // qu'un trait. De loin en loin le trait se soulève : c'est lui. Il s'étire,
 // marche, danse ou trébuche sur une note, puis redevient le trait.
 //
@@ -10,10 +10,6 @@
 // jamais fenêtre cachée, jamais sous `prefers-reduced-motion` (le trait reste
 // plat), jamais quand un morceau est chargé. Un double-clic sur la bande vide
 // le réveille.
-
-const ATTENTE_MIN_S = 45;
-const ATTENTE_MAX_S = 150;
-const PREMIERE_S = 6;
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const borne = (t) => Math.max(0, Math.min(1, t));
@@ -132,6 +128,32 @@ const SCENES = {
     }, U), note(xn, n, U)] };
   } },
 };
+// Deux scènes de plus (25 déc., soir) : il tend l'oreille, il s'assoit.
+SCENES.ecouter = { duree: 11, dessin(t, L, U) {
+  const h = rebond(entre(t, 0.2, 1.4)) * (1 - doux(entre(t, 9.6, 10.8)));
+  const am = doux(entre(t, 1.6, 3.2)) * (1 - doux(entre(t, 8.4, 9.4)));
+  const o = doux(entre(t, 2.6, 3.6)) * (1 - doux(entre(t, 8.6, 9.4)));
+  const bat = Math.abs(Math.sin(t * Math.PI * 1.7)) ** 3 * doux(entre(t, 4.4, 5)) * (1 - doux(entre(t, 8.2, 8.8)));
+  const x = L * 0.4;
+  return {
+    formes: [bonhomme({
+      x, h, penche: 0.16 * o, tete: 0.25 * o + 0.22 * bat, bras: lerp(0.2, 2.2, o), coude: lerp(0.3, 1.9, o),
+      plie: 0.12 * bat, pas: 0.5,
+    }, U)],
+    onde: { ou: x + lerp(L * 0.6, U * 6, doux(entre(t, 1.4, 4))), ampleur: am, large: U * 4.5 },
+  };
+} };
+SCENES.asseoir = { duree: 12, dessin(t, L, U) {
+  const h = rebond(entre(t, 0.2, 1.4)) * (1 - doux(entre(t, 10.6, 11.8)));
+  const assis = doux(entre(t, 2, 3)) * (1 - doux(entre(t, 9.4, 10.4)));
+  const reve = doux(entre(t, 4, 5)) * (1 - doux(entre(t, 8.6, 9.2)));
+  const balance = Math.sin(t * 2.2) * reve;
+  return { formes: [bonhomme({
+    x: L * 0.5, h, plie: 0.95 * assis, pas: lerp(0.4, 1.35 + 0.18 * balance, assis),
+    penche: -0.1 * assis + 0.05 * balance, tete: -0.35 * reve + 0.12 * balance,
+    bras: lerp(0.2, 0.9, assis), coude: lerp(0.3, 0.5, assis),
+  }, U)] };
+} };
 const NOMS = Object.keys(SCENES);
 
 /// Trace le trait d'un bord à l'autre, en passant par les formes.
@@ -163,88 +185,108 @@ function tracer(ctx, L, sol, U, t, { formes = [], onde = null } = {}, couleur) {
   ctx.stroke();
 }
 
-/* ------------------------------------------------- dans la barre de lecture */
+/* ---------------------------------------------------------- un lieu du trait */
 
-let hote = null;
-let canevas = null;
-let ctx = null;
-let auRepos = false;
-let minuteur = 0;
-let image = 0;
-let scene = null; // { nom, debut }
-let rang = 0;
 const reduit = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function peindre() {
-  const L = hote.clientWidth;
-  const H = hote.clientHeight;
-  const d = devicePixelRatio || 1;
-  if (canevas.width !== Math.round(L * d) || canevas.height !== Math.round(H * d)) {
-    canevas.width = Math.round(L * d);
-    canevas.height = Math.round(H * d);
-  }
-  ctx.setTransform(d, 0, 0, d, 0, 0);
-  ctx.clearRect(0, 0, L, H);
-  const U = (H - 7) / 3.9;
-  const couleur = getComputedStyle(hote).getPropertyValue("--mut").trim() || "#888";
-  let t = 0;
-  let quoi = {};
-  if (scene) {
-    t = (performance.now() - scene.debut) / 1000;
-    if (t >= SCENES[scene.nom].duree) {
-      scene = null;
-      delete canevas.dataset.scene;
-      attendre();
-    } else {
-      quoi = SCENES[scene.nom].dessin(t, L, U);
+/// Installe le trait dans `hote` (un canevas y est ajouté, sans capter les
+/// clics). `attente` : [min, max] en secondes entre deux scènes ; `premiere` :
+/// délai de la toute première. Rend `reposer(oui)` : le trait n'existe que
+/// tant que le lieu est « au repos ».
+function creerTrait(hote, { attente = [45, 150], premiere = 6, reveil = true } = {}) {
+  const canevas = document.createElement("canvas");
+  canevas.className = "trait";
+  canevas.setAttribute("aria-hidden", "true");
+  canevas.hidden = true;
+  hote.appendChild(canevas);
+  const ctx = canevas.getContext("2d");
+  let auRepos = false;
+  let minuteur = 0;
+  let image = 0;
+  let scene = null; // { nom, debut }
+  let rang = 0;
+
+  function peindre() {
+    const L = canevas.clientWidth;
+    const H = canevas.clientHeight;
+    if (!L || !H) return;
+    const d = devicePixelRatio || 1;
+    if (canevas.width !== Math.round(L * d) || canevas.height !== Math.round(H * d)) {
+      canevas.width = Math.round(L * d);
+      canevas.height = Math.round(H * d);
     }
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.clearRect(0, 0, L, H);
+    const U = Math.min(26, (H - 7) / 3.9);
+    const couleur = getComputedStyle(hote).getPropertyValue("--mut").trim() || "#888";
+    let t = 0;
+    let quoi = {};
+    if (scene) {
+      t = (performance.now() - scene.debut) / 1000;
+      if (t >= SCENES[scene.nom].duree) {
+        scene = null;
+        delete canevas.dataset.scene;
+        attendre();
+      } else {
+        quoi = SCENES[scene.nom].dessin(t, L, U);
+      }
+    }
+    tracer(ctx, L, H - 5.5, U, t, quoi, couleur);
+    if (scene) image = requestAnimationFrame(peindre);
   }
-  tracer(ctx, L, H - 5.5, U, t, quoi, couleur);
-  if (scene) image = requestAnimationFrame(peindre);
-}
 
-function jouer(nom) {
-  if (!auRepos || scene || reduit() || document.hidden) return;
-  clearTimeout(minuteur);
-  scene = { nom, debut: performance.now() };
-  canevas.dataset.scene = nom;
-  peindre();
-}
-
-function attendre(premiere = false) {
-  clearTimeout(minuteur);
-  if (!auRepos || reduit()) return;
-  const s = premiere ? PREMIERE_S : lerp(ATTENTE_MIN_S, ATTENTE_MAX_S, Math.random());
-  // La première fois il se lève ; ensuite les scènes tournent, sans hasard qui
-  // ferait revenir deux fois la même de suite.
-  minuteur = setTimeout(() => jouer(NOMS[rang++ % NOMS.length]), s * 1000);
-}
-
-/// À appeler à chaque relevé du lecteur : `repos` vrai quand rien n'est chargé
-/// dans le transport. Monte le canevas au premier appel.
-function suivreTrait(repos) {
-  if (!hote) {
-    hote = document.getElementById("wave");
-    canevas = document.createElement("canvas");
-    canevas.className = "wave__trait";
-    canevas.setAttribute("aria-hidden", "true");
-    hote.appendChild(canevas);
-    ctx = canevas.getContext("2d");
-    hote.addEventListener("dblclick", () => jouer(NOMS[rang++ % NOMS.length]));
-    new ResizeObserver(() => { if (auRepos && !scene) peindre(); }).observe(hote);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && auRepos && !scene) attendre(); });
-  }
-  if (repos === auRepos) return;
-  auRepos = repos;
-  canevas.hidden = !repos;
-  cancelAnimationFrame(image);
-  clearTimeout(minuteur);
-  scene = null;
-  delete canevas.dataset.scene;
-  if (repos) {
+  function jouer() {
+    // Lieu caché (largeur nulle), fenêtre cachée ou mouvement réduit : pas de scène.
+    if (!auRepos || scene || reduit() || document.hidden || !canevas.clientWidth) return attendre();
+    clearTimeout(minuteur);
+    const nom = NOMS[rang++ % NOMS.length];
+    scene = { nom, debut: performance.now() };
+    canevas.dataset.scene = nom;
     peindre();
-    attendre(true);
   }
+
+  function attendre(tout_debut = false) {
+    clearTimeout(minuteur);
+    if (!auRepos || reduit()) return;
+    const s = tout_debut ? premiere : lerp(attente[0], attente[1], Math.random());
+    // Les scènes tournent dans l'ordre : jamais deux fois la même de suite.
+    minuteur = setTimeout(jouer, s * 1000);
+  }
+
+  if (reveil) hote.addEventListener("dblclick", () => { if (!scene) jouer(); });
+  new ResizeObserver(() => { if (auRepos && !scene) peindre(); }).observe(hote);
+
+  return function reposer(oui) {
+    if (oui === auRepos) return;
+    auRepos = oui;
+    canevas.hidden = !oui;
+    cancelAnimationFrame(image);
+    clearTimeout(minuteur);
+    scene = null;
+    delete canevas.dataset.scene;
+    if (oui) {
+      peindre();
+      attendre(true);
+    }
+  };
 }
 
-export { SCENES, bonhomme, suivreTrait };
+/* ------------------------------------------------------------------ ses lieux */
+
+let transportAuTrait = null;
+/// La barre de lecture. À appeler à chaque relevé du lecteur : `repos` vrai
+/// quand rien n'est chargé dans le transport.
+function suivreTrait(repos) {
+  transportAuTrait ??= creerTrait(document.getElementById("wave"));
+  transportAuTrait(repos);
+}
+
+let separerAuTrait = null;
+/// L'attente d'un démixage (Pratiquer, Créer, état « séparer ») : il tient
+/// compagnie sous la carte, plus grand et plus souvent.
+function suivreTraitSeparer(visible) {
+  separerAuTrait ??= creerTrait(document.getElementById("editer-separer"), { attente: [14, 40], premiere: 3 });
+  separerAuTrait(visible);
+}
+
+export { SCENES, bonhomme, creerTrait, suivreTrait, suivreTraitSeparer };

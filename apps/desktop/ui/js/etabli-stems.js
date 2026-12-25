@@ -2,6 +2,7 @@ import "./etabli-reglages.js"; // l'ordre d'exécution : voir main.js
 import {
   $, ecoute, enStems, fileAttente, invoke, journal, remonter, signalerErreur, txt, vue, vueEnGrille,
 } from "./socle.js";
+import { suivreTraitSeparer } from "./trait.js";
 import { majUsage, oublierPartitions } from "./pratiquer.js";
 import { lecture, poserStemsCharges } from "./etat-lecture.js";
 import { dessiner, dessinerGrille } from "./vues.js";
@@ -97,6 +98,7 @@ function majEtatEditer() {
   const choisir = etat === 1;
 
   demander("editer-separer", etat === 2);
+  suivreTraitSeparer(etat === 2);
   demander("editer-etabli", etat === 3);
   if (etat !== 3) edition.demixDeplie = false;
   majResumeDemix(etat === 3);

@@ -2159,7 +2159,11 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
   image-rendering: pixelated;
 }
 /* Le trait (`js/trait.js`) : la bande vide du spectre, quand rien ne joue. */
-.wave__trait { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.trait { pointer-events: none; }
+.wave > .trait { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Sous la carte de séparation : il tient compagnie pendant le démixage. */
+.editer-separer { position: relative; }
+.editer-separer > .trait { position: absolute; left: 0; bottom: 22%; width: 100%; height: 112px; }
 
 .tc { font-family: var(--mono); font-size: var(--t-legende); color: var(--mut); }
 .tc-bloc { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }

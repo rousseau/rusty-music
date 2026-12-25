@@ -3694,12 +3694,12 @@ test("La toile : la grille d'artistes en réseau d'influences, demandé à Wikid
 });
 
 test("Le trait : la bande du spectre vide a son personnage, qu'un morceau lancé efface", async ({ page }) => {
-  const trait = page.locator(".wave__trait");
+  const trait = page.locator("#wave .trait");
   await expect(trait).toBeVisible();
   // Au repos, pas de scène ; un double-clic sur la bande le réveille.
   await expect(trait).not.toHaveAttribute("data-scene", /.+/);
   await page.locator("#wave").dblclick();
-  await expect(trait).toHaveAttribute("data-scene", /^(lever|marcher|danser|trebucher)$/);
+  await expect(trait).toHaveAttribute("data-scene", /^(lever|marcher|danser|trebucher|ecouter|asseoir)$/);
   // Le trait est bien dessiné : des pixels au-dessus du sol, là où il se tient.
   await page.waitForTimeout(2500);
   const encre = await trait.evaluate((c) => {
@@ -3712,5 +3712,18 @@ test("Le trait : la bande du spectre vide a son personnage, qu'un morceau lancé
   // Un album lancé : le spectre reprend la bande, il s'efface.
   await page.locator("#grille .album__lecture").first().click({ force: true });
   await expect(page.locator("#np-titre")).toHaveText(PISTES[0].title);
+  await expect(trait).toBeHidden();
+});
+
+test("Le trait : il tient compagnie sur l'écran « séparer », et s'efface à l'établi", async ({ page }) => {
+  // Un morceau sans stems : Pratiquer s'arrête à « séparer ».
+  await page.evaluate(() => { window.__FIXTURES__.stems_existants = []; });
+  await page.locator("#grille .album__lecture").first().click({ force: true });
+  await page.click('button.mode[data-mode="pratiquer"]');
+  await expect(page.locator("#editer-separer")).toBeVisible();
+  const trait = page.locator("#editer-separer .trait");
+  await expect(trait).toBeVisible();
+  // Retour au choix du morceau : plus de trait.
+  await page.click('button.mode[data-mode="ecoute"]');
   await expect(trait).toBeHidden();
 });
