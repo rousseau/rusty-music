@@ -3441,41 +3441,48 @@ test("E5 : un conseil du groove suit la fin d'un passage de boucle", async ({ pa
   await expect(etat).toHaveAttribute("title", /devant le disque/);
 });
 
-test("Dedans : un décor par album, changé et retenu d'un clic", async ({ page }) => {
-  const image = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>').toString("base64");
-  // Une image manque (« serre ») : le décor attendu est remplacé par un présent.
-  await ouvrir(page, { ...fixtures, decors: ["lavis", "givre", "papier"], decor: image }, donnees);
-  await versAlbums(page);
+test("Dedans : une matière par album, changée et retenue d'un clic, et la barre de lecture la suit", async ({ page }) => {
   await lireUnAlbum(page);
   await page.click('[data-vuelib="parcours"]');
+  await page.click('[data-parcours="constellation"]');
+  // La couleur du premier point du spectrogramme : son silence, donc son fond.
+  const barre = () => page.evaluate(() => {
+    const c = document.getElementById("wave-cnv");
+    return `${c.width} ${c.getContext("2d").getImageData(c.width - 2, 1, 1, 1).data}`;
+  });
+  await page.waitForTimeout(400);
+  const ordinaire = await barre();
   await page.click('[data-parcours="dedans"]');
-  const bouton = page.locator("#dedans-decor");
-  await expect(bouton).toContainText("image IA");
-  const premier = await bouton.textContent();
-  await bouton.click();
-  await expect(bouton).not.toHaveText(premier);
-  const choix = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.decors"))));
-  expect(await choix()).toHaveLength(1);
-  // Le tour complet ramène au premier décor.
-  for (let i = 0; i < 2; i++) {
+  const bouton = page.locator("#dedans-matiere");
+  await expect(bouton).toBeVisible();
+  await expect.poll(barre).not.toBe(ordinaire);
+  const premiere = await bouton.textContent();
+  // Le tour complet passe par les cinq matières, sans erreur de WebGL.
+  const vues = new Set();
+  for (let i = 0; i < 5; i++) {
     const avant = await bouton.textContent();
+    vues.add(avant);
     await bouton.click();
     await expect(bouton).not.toHaveText(avant);
+    await page.waitForTimeout(150);
+    const choix = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.matieres"))));
+    expect(choix).toHaveLength(i < 4 ? 1 : 0); // revenir à la première l'oublie
   }
-  await expect(bouton).toHaveText(premier);
+  expect(vues.size).toBe(5);
+  await expect(bouton).toHaveText(premiere);
+  await page.click('[data-parcours="constellation"]');
+  await expect.poll(barre).toBe(ordinaire);
 
-  // Du style et de l'énergie au décor.
+  // Du style et de l'énergie à la matière.
   const selon = (style, vif, cle = "x") => page.evaluate(
-    async (a) => (await import("/js/decors.js")).decorSelon(...a), [style, vif, cle],
+    async (a) => (await import("/js/matieres.js")).matiereSelon(...a), [style, vif, cle],
   );
-  expect(await selon("Jazz modal", false)).toBe("serre");
-  expect(await selon("folk rock", true)).toBe("papier");
-  expect(await selon("Électro douce", false)).toBe("abysses");
-  expect(await selon("classical", false)).toBe("givre");
-  expect(await selon("classic rock", true)).toBe("lavis");
-  expect(await selon("Alternative Metal · Industrial", true)).toBe("exoplanete");
-  expect(await selon("Reggae · Dub", false)).toBe("abysses");
-  expect(await selon("Afrobeat · Latin", true)).toBe("papier");
+  expect(await selon("Jazz modal", false)).toBe("noire");
+  expect(await selon("folk rock", true)).toBe("cyanotype");
+  expect(await selon("Électro douce", false)).toBe("cyanotype");
+  expect(await selon("Classical · Country & Folk", false)).toBe("aquarelle");
+  expect(await selon("Hip Hop · Rap", true)).toBe("riso");
+  expect(await selon("Alternative Metal · Industrial", true)).toBe("noire");
   expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
 });
 
@@ -3535,14 +3542,15 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect(page.locator("#parcours-dedans")).toBeVisible();
   await expect(page.locator("#parcours-canevas")).toBeHidden();
   const titre = page.locator("#dedans-titre");
-  await expect(titre).toHaveText("La même fleur revient");
-  await expect(page.locator("#dedans-ligne")).toHaveText("Déjà entendue à 0:00.");
+  const revient = /revient|déjà là|Encore/; // selon la matière
+  await expect(titre).toHaveText(revient);
+  await expect(page.locator("#dedans-ligne")).toContainText("Déjà entendu à 0:00");
   const sauts = async () => (await appels(page, "seek")).map((a) => a.positionMs);
   await page.click("#dedans-comparer");
   await expect.poll(async () => (await sauts()).at(-1)).toBe(0);
   await expect(titre).toHaveText("La première fois");
   await page.click("#dedans-comparer"); // « Arrêter »
-  await expect(titre).toHaveText("La même fleur revient");
+  await expect(titre).toHaveText(revient);
   // Un clic dans le jardin va au début du passage visé (ici B).
   const avantClic = (await sauts()).length;
   const jardin = await page.locator("#dedans-jardin").boundingBox();
