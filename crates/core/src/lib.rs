@@ -27,6 +27,7 @@ pub mod session;
 pub mod tags;
 pub mod telechargement;
 pub mod texte;
+pub mod versions;
 pub mod volume;
 pub mod watch;
 

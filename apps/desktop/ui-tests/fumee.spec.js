@@ -3534,6 +3534,51 @@ test("Parcours : une ambiance par album, changée et retenue, que toutes les vue
   expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
 });
 
+test("Autour : les autres versions du morceau, que MusicBrainz confirme ou écarte", async ({ page }) => {
+  const version = (id, artist, title, natures, plus = {}) => ({
+    piste: { ...PISTES[1], id, path: `/m/v${id}.mp3`, artist, title, album: `Album ${id}` },
+    natures, meme_artiste: artist === PISTES[0].artist, confirmee: false, enregistrement: `r${id}`, ...plus,
+  });
+  const live = version(901, PISTES[0].artist, `${PISTES[0].title} (Live)`, ["live"]);
+  const autre = version(902, PISTES[0].artist, PISTES[0].title, []);
+  const reprise = version(903, "Unetelle", PISTES[0].title, []);
+  const homonyme = version(904, "Tiers", PISTES[0].title, []);
+  const fx = {
+    ...fixtures,
+    autres_versions: [live, autre, reprise, homonyme],
+    versions_confirmees: [live, autre, { ...reprise, confirmee: true }],
+  };
+  erreurs = await ouvrir(page, fx, donnees);
+  await versAlbums(page);
+  await page.locator("#grille .album__lecture").first().click({ force: true });
+  const cartes = page.locator(".parcours-version");
+  const natures = page.locator(".parcours-version__nature");
+  // Sans adresse de contact, rien ne part : le titre seul les rapproche.
+  await expect(cartes).toHaveCount(4);
+  await expect(natures).toHaveText(["live", "autre enregistrement", "même titre", "même titre"]);
+  await expect(page.locator(".parcours-traversee")).toBeVisible(); // la fin d'Autour
+  expect(await appels(page, "versions_confirmees")).toEqual([]);
+
+  // Un clic sélectionne, sans rien lire ; ＋ la fait passer juste après.
+  const lectures = (await appels(page, "play")).length;
+  await cartes.first().click();
+  await expect(page.locator("#insp-titre")).toHaveText(live.piste.title);
+  expect((await appels(page, "play")).length).toBe(lectures);
+  await cartes.nth(2).locator(".parcours-autour__ensuite").click();
+  await expect(page.locator("#parcours-message")).toContainText("Unetelle");
+  expect((await appels(page, "set_queue")).at(-1).paths[1]).toBe(reprise.piste.path);
+
+  // Avec une adresse, MusicBrainz confirme la reprise et écarte l'homonyme.
+  await page.click("#retour");
+  await page.evaluate((cle) => localStorage.setItem(cle, "moi@exemple.org"), "mb-contact");
+  await page.locator("#grille .album__lecture").nth(1).click({ force: true });
+  await expect(cartes).toHaveCount(3);
+  await expect(natures).toHaveText(["live", "autre enregistrement", "reprise"]);
+  await page.click(".parcours-versions__tout");
+  await expect(page.locator("#parcours-message")).toContainText("3 versions");
+  expect((await appels(page, "set_queue")).at(-1).paths.slice(1, 4)).toEqual([live, autre, reprise].map((v) => v.piste.path));
+});
+
 test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur la file", async ({ page }) => {
   // Vide d'abord : le Parcours le dit.
   await page.click('[data-vuelib="parcours"]');

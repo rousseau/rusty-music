@@ -71,6 +71,11 @@ const PAR_PAGE: usize = 100;
 /// heures, une requête par seconde.
 const MAX_PAGES: usize = 6;
 
+/// Plafond de pages pour les enregistrements d'une œuvre : un standard de jazz
+/// en a des milliers. Au-delà, il manque des versions au titre différent ; les
+/// morceaux de même titre, eux, sont interrogés un par un.
+const MAX_PAGES_OEUVRE: usize = 3;
+
 /// Client MusicBrainz, cadencé.
 ///
 /// Un seul suffit pour tout le processus : c'est lui qui porte l'horloge du
@@ -193,6 +198,39 @@ impl Client {
             .unwrap_or_default())
     }
 
+    /// Les œuvres (*works*) que joue un enregistrement : ce qui relie une
+    /// chanson à ses reprises. Vide si MusicBrainz n'en a pas noté.
+    pub fn oeuvres_enregistrement(&self, mbid: &str) -> Result<Vec<String>> {
+        let url = format!("https://musicbrainz.org/ws/2/recording/{mbid}?inc=work-rels&fmt=json");
+        Ok(self.json(&url)?.map(|v| oeuvres_de(&v)).unwrap_or_default())
+    }
+
+    /// Les enregistrements d'une œuvre, dans la limite de
+    /// [`MAX_PAGES_OEUVRE`] pages.
+    pub fn enregistrements_oeuvre(&self, oeuvre: &str) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for page in 0..MAX_PAGES_OEUVRE {
+            let url = format!(
+                "https://musicbrainz.org/ws/2/recording?work={oeuvre}\
+                 &limit={PAR_PAGE}&offset={}&fmt=json",
+                page * PAR_PAGE
+            );
+            let Some(v) = self.json(&url)? else { break };
+            let recus = v["recordings"].as_array().map_or(0, Vec::len);
+            ids.extend(
+                v["recordings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r["id"].as_str().map(str::to_string)),
+            );
+            if recus < PAR_PAGE {
+                break;
+            }
+        }
+        Ok(ids)
+    }
+
     /// L'identifiant Discogs de l'édition (release) `mbid`, retrouvé par la
     /// relation d'URL que MusicBrainz porte vers Discogs — **jamais une
     /// recherche par nom**. `None` aussi bien pour une édition sans relation
@@ -243,6 +281,22 @@ impl Client {
             .json(&url)?
             .and_then(|v| crate::editions::edition_detaillee(&v)))
     }
+}
+
+/// Les œuvres d'une réponse `work-rels`, chacune une fois.
+fn oeuvres_de(v: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for r in v["relations"].as_array().into_iter().flatten() {
+        if r["target-type"].as_str() != Some("work") {
+            continue;
+        }
+        if let Some(id) = r["work"]["id"].as_str() {
+            if !ids.iter().any(|x| x == id) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    ids
 }
 
 /// Extrait l'URL Discogs d'une réponse `url-rels`, si elle en porte une.
@@ -405,6 +459,22 @@ mod tests {
             assert!(!s.is_empty(), "titre vidé par la normalisation");
             s
         });
+    }
+
+    #[test]
+    fn les_oeuvres_sortent_des_relations_une_fois_chacune() {
+        let v: Value = serde_json::from_str(
+            r#"{"id":"r","relations":[
+                {"target-type":"work","type":"performance","attributes":["cover"],
+                 "work":{"id":"w1","title":"A"}},
+                {"target-type":"work","type":"performance","attributes":[],
+                 "work":{"id":"w1","title":"A"}},
+                {"target-type":"artist","type":"producer","artist":{"id":"a"}},
+                {"target-type":"work","type":"performance","work":{"id":"w2","title":"B"}}]}"#,
+        )
+        .expect("JSON de test");
+        assert_eq!(oeuvres_de(&v), ["w1", "w2"]);
+        assert!(oeuvres_de(&serde_json::json!({"id": "r"})).is_empty());
     }
 
     #[test]

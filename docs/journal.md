@@ -8193,3 +8193,29 @@ vieilli. Pas encore essayé sur la vraie bibliothèque.
 Laissés de côté : le type `File` du lecteur, les trois normalisations de titre
 (elles ne visent pas la même chose), le découpage de `parcours.js`, `echec`
 défini dans chaque app. Aucune migration.
+
+## Autour : les autres versions d'une chanson — 25 déc. 2026
+
+« Autour » montre en tête les autres versions du morceau en cours présentes
+dans la bibliothèque : live, session, acoustique, remix, démo, version courte
+ou longue, et la même chanson chez un autre artiste.
+
+- **Titres** (`core::versions`) : un titre se découpe en une chanson et des
+  mentions de version, entre parenthèses ou après « - ». Les mots qui sont
+  aussi des mots de chansons (« Live Your Life », « Take Me Home ») ne comptent
+  comme mention que bien entourés ; « Intro », « Allegro » ou « Track 3 » ne
+  rapprochent rien. Un album enregistré en public rend ses morceaux « live ».
+- **Doublons** : un remaster, un best of ou une copie portent le même
+  enregistrement, donc n'apparaissent pas (identifiant MusicBrainz, sinon
+  durée à 3 s près, sinon empreinte sonore). Deux concerts de même durée
+  restent deux versions, sauf même disque ou même son.
+- **Reprises** : même titre n'est pas même chanson. Si une adresse de contact
+  est posée, `versions_confirmees` compare les œuvres (*works*) MusicBrainz :
+  « reprise » si c'est la même, carte retirée si c'en est une autre, « même
+  titre » sinon. Les reprises d'un autre titre arrivent par la même voie. Seuls
+  des identifiants d'enregistrement partent ; réponses en mémoire, rien en base.
+
+Limites : les règles de titres sont éprouvées sur des exemples, pas encore sur
+la vraie bibliothèque ; MusicBrainz n'a pas pu être interrogé pendant le
+développement (format repris de sa documentation). Un enregistrement sans
+identifiant ou sans œuvre notée reste « même titre ».
