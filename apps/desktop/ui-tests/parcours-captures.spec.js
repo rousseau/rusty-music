@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pas un test : captures du Parcours (`ui/js/parcours.js`) sur la collection
 // fictive, une playlist ✦ à mi-parcours, chaque affichage et ses gestes, sur
-// le portable ; plus une démo filmée de la pochette (VIDEO=1).
+// le portable.
 //   PARCOURS=/dossier npx playwright test parcours-captures
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
@@ -80,19 +80,6 @@ async function lancerDerive(page, theme) {
   await expect(page.locator("#parcours-vue")).toBeVisible({ timeout: 15000 });
 }
 
-/// Promène la souris sur le canevas jusqu'à ce qu'elle vise quelque chose.
-async function viser(page) {
-  const b = await page.locator("#parcours-canevas").boundingBox();
-  for (let y = b.y + b.height * 0.25; y < b.y + b.height * 0.75; y += 8) {
-    for (let x = b.x + b.width * 0.25; x < b.x + b.width * 0.75; x += 8) {
-      await page.mouse.move(x, y);
-      const vise = await page.evaluate(() => document.getElementById("parcours-canevas").style.cursor);
-      if (vise === "pointer") return [x, y];
-    }
-  }
-  return null;
-}
-
 const capture = (page, nom, theme) => page.screenshot({ path: path.join(DOSSIER, `${nom}-${theme}.png`) });
 
 for (const theme of ["sombre", "clair"]) {
@@ -105,18 +92,13 @@ for (const theme of ["sombre", "clair"]) {
     await page.waitForTimeout(900);
     await capture(page, "parcours-dedans", theme);
 
-    // Constellation : la route, les voisins ; survol, puis clic.
+    // Constellation : les voisins, puis l'un d'eux au centre.
     await page.click('[data-parcours="constellation"]');
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(1500);
     await capture(page, "parcours-constellation", theme);
-    const cible = await viser(page);
-    await page.waitForTimeout(400);
-    await capture(page, "parcours-constellation-survol", theme);
-    if (cible) {
-      await page.mouse.click(cible[0], cible[1]);
-      await page.waitForTimeout(600);
-      await capture(page, "parcours-constellation-clic", theme);
-    }
+    await page.locator(".ciel__astre:not(.ciel__astre--centre)").first().click({ force: true });
+    await page.waitForTimeout(1500);
+    await capture(page, "parcours-constellation-clic", theme);
 
     // Artistes : les cartes, une carte dépliée, le survol (▶ et ×).
     await page.click('[data-parcours="artistes"]');
@@ -132,7 +114,7 @@ for (const theme of ["sombre", "clair"]) {
     await page.waitForTimeout(500);
     await capture(page, "parcours-artistes-glisse", theme);
 
-    // Pochette : en construction, finie, puis qui se défait.
+    // Pochette : le disque, à peine gravé, à moitié, presque entier.
     await page.click('[data-parcours="pochette"]');
     const rang6 = await page.evaluate(() => 6);
     const duree = DERIVE[rang6].duration_ms;
@@ -173,31 +155,4 @@ test("parcours, autour d'un album", async ({ page }) => {
   await expect(page.locator("#parcours-message")).toContainText("passera juste après");
   await page.waitForTimeout(300);
   await capture(page, "parcours-autour-ensuite", "sombre");
-});
-
-// La démo : la pochette se peint, se défait, puis on passe au suivant, en
-// temps accéléré (une seconde ≈ six secondes de morceau).
-test("parcours, démo pochette", async ({ browser }) => {
-  test.skip(!process.env.VIDEO, "VIDEO=1 pour la démo filmée");
-  test.setTimeout(240_000);
-  const ctx = await browser.newContext({
-    viewport: { width: 1512, height: 912 },
-    recordVideo: { dir: DOSSIER, size: { width: 1512, height: 912 } },
-  });
-  const page = await ctx.newPage();
-  await lancerDerive(page, "sombre");
-  await page.click('[data-parcours="pochette"]');
-  await page.evaluate(() => { window.__TETE__ = { rang: 6, ms: 0 }; });
-  await page.waitForTimeout(800);
-  await page.evaluate((d) => {
-    const t0 = performance.now();
-    const pas = () => {
-      const ms = (performance.now() - t0) * 6;
-      window.__TETE__ = ms < d ? { rang: 6, ms } : { rang: 7, ms: ms - d };
-      if (ms < d + 60_000) requestAnimationFrame(pas);
-    };
-    requestAnimationFrame(pas);
-  }, DERIVE[6].duration_ms);
-  await page.waitForTimeout(Math.round((DERIVE[6].duration_ms + 50_000) / 6));
-  await ctx.close();
 });

@@ -3414,36 +3414,42 @@ test("E5 : un conseil du groove suit la fin d'un passage de boucle", async ({ pa
   await expect(etat).toHaveAttribute("title", /devant le disque/);
 });
 
-test("Dedans : une matière par album, changée et retenue d'un clic, et la barre de lecture la suit", async ({ page }) => {
-  await lireUnAlbum(page);
-  await page.click('[data-vuelib="parcours"]');
-  await page.click('[data-parcours="constellation"]');
+test("Parcours : une ambiance par album, changée et retenue, que toutes les vues et la barre de lecture suivent", async ({ page }) => {
   // La couleur du premier point du spectrogramme : son silence, donc son fond.
   const barre = () => page.evaluate(() => {
     const c = document.getElementById("wave-cnv");
     return `${c.width} ${c.getContext("2d").getImageData(c.width - 2, 1, 1, 1).data}`;
   });
+  await lireUnAlbum(page); // ouvre le Parcours, puis « ← »
   await page.waitForTimeout(400);
   const ordinaire = await barre();
+  await page.click('[data-vuelib="parcours"]');
+  const choix = page.locator("#parcours-ambiance"), vue = page.locator("#parcours-vue");
+  await expect(choix).toBeVisible();
+  const auto = await vue.getAttribute("data-matiere");
+  const retenus = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.matieres") ?? "{}")));
+  const ids = await choix.locator("option").evaluateAll((o) => o.map((x) => x.value).filter(Boolean));
+  expect(ids).toHaveLength(9);
+  // Chaque ambiance, dans « Dedans » : sans erreur de WebGL ni de dessin.
   await page.click('[data-parcours="dedans"]');
-  const bouton = page.locator("#dedans-matiere");
-  await expect(bouton).toBeVisible();
-  await expect.poll(barre).not.toBe(ordinaire);
-  const premiere = await bouton.textContent();
-  // Le tour complet passe par les cinq matières, sans erreur de WebGL.
-  const vues = new Set();
-  for (let i = 0; i < 5; i++) {
-    const avant = await bouton.textContent();
-    vues.add(avant);
-    await bouton.click();
-    await expect(bouton).not.toHaveText(avant);
+  for (const id of ids) {
+    await choix.selectOption(id);
+    await expect(vue).toHaveAttribute("data-matiere", id);
+    expect(await retenus()).toEqual([id]);
     await page.waitForTimeout(150);
-    const choix = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.matieres"))));
-    expect(choix).toHaveLength(i < 4 ? 1 : 0); // revenir à la première l'oublie
   }
-  expect(vues.size).toBe(5);
-  await expect(bouton).toHaveText(premiere);
-  await page.click('[data-parcours="constellation"]');
+  // La barre de lecture la garde dans toutes les vues, et la rend en sortant.
+  await expect.poll(barre).not.toBe(ordinaire);
+  const accordee = await barre();
+  for (const a of ["constellation", "artistes", "pochette", "autour"]) {
+    await page.click(`[data-parcours="${a}"]`);
+    await page.waitForTimeout(150);
+    expect(await barre()).toBe(accordee);
+  }
+  await choix.selectOption(""); // celle de l'application : le choix s'oublie
+  await expect(vue).toHaveAttribute("data-matiere", auto);
+  expect(await retenus()).toEqual([]);
+  await page.click('[data-vuelib="albums"]');
   await expect.poll(barre).toBe(ordinaire);
 
   // Du style et de l'énergie à la matière.
@@ -3451,11 +3457,11 @@ test("Dedans : une matière par album, changée et retenue d'un clic, et la barr
     async (a) => (await import("/js/matieres.js")).matiereSelon(...a), [style, vif, cle],
   );
   expect(await selon("Jazz modal", false)).toBe("noire");
-  expect(await selon("folk rock", true)).toBe("cyanotype");
-  expect(await selon("Électro douce", false)).toBe("cyanotype");
+  expect(await selon("folk rock", true)).toBe("estampe");
+  expect(await selon("Électro douce", false)).toBe("abysses");
   expect(await selon("Classical · Country & Folk", false)).toBe("aquarelle");
   expect(await selon("Hip Hop · Rap", true)).toBe("riso");
-  expect(await selon("Alternative Metal · Industrial", true)).toBe("noire");
+  expect(await selon("Alternative Metal · Industrial", true)).toBe("encre");
   expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
 });
 
@@ -3482,23 +3488,32 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
     await expect(page.locator(`[data-parcours="${a}"]`)).toHaveAttribute("aria-pressed", "true");
     await page.waitForTimeout(150);
   }
-  // Constellation : la molette zoome, glisser déplace, double-clic recadre.
+  // Constellation : un voisin cliqué passe au centre ; le chemin va dans la file.
   await page.click('[data-parcours="constellation"]');
-  // Le canevas revient à l'image suivante.
-  await expect(page.locator("#parcours-canevas")).toBeVisible();
-  const cadre = await page.locator("#parcours-canevas").boundingBox();
-  await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
-  await page.mouse.wheel(0, -300);
-  await page.mouse.down();
-  await page.mouse.move(cadre.x + cadre.width / 2 + 60, cadre.y + cadre.height / 2 + 30);
-  await page.mouse.up();
-  await page.mouse.dblclick(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
-  await page.waitForTimeout(150);
+  await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
+  const voisin = page.locator(".ciel__astre:not(.ciel__astre--centre)");
+  await expect(page.locator("#ciel-ensuite")).toBeHidden();
+  await voisin.first().click({ force: true }); // il flotte
+  await expect(page.locator("#ciel-retour")).toBeVisible();
+  const detour = (await appels(page, "set_queue")).length;
+  await page.click("#ciel-ensuite");
+  await expect.poll(async () => (await appels(page, "set_queue")).length).toBe(detour + 1);
+  await page.click("#ciel-retour");
+  await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
+  // Pochette : un clic sur le disque va à cet instant, à côté ne fait rien.
+  await page.click('[data-parcours="pochette"]');
+  await expect(page.locator("#disque-titre")).toHaveText(PISTES[0].album);
+  await page.waitForTimeout(200);
+  const nSauts = async () => (await appels(page, "seek")).length, avantDisque = await nSauts();
+  const toile = await page.locator("#disque-canevas").boundingBox();
+  await page.mouse.click(toile.x + 12, toile.y + toile.height - 12);
+  expect(await nSauts()).toBe(avantDisque);
+  await page.mouse.click(toile.x + toile.width * 0.5, toile.y + toile.height * 0.72);
+  await expect.poll(nSauts).toBe(avantDisque + 1);
 
   // Artistes : des cartes, et ▶ lit.
   await page.click('[data-parcours="artistes"]');
   await expect(page.locator("#parcours-artistes")).toBeVisible();
-  await expect(page.locator("#parcours-canevas")).toBeHidden();
   await expect(page.locator(".parcours-artiste").first()).toBeVisible();
   await page.locator(".parcours-artiste__deplier").first().click();
   const morceaux = page.locator(".parcours-artiste__morceaux li");
@@ -3513,9 +3528,8 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   // tête (la position de la fixture ne bouge pas : 12 s, au retour de A).
   await page.click('[data-parcours="dedans"]');
   await expect(page.locator("#parcours-dedans")).toBeVisible();
-  await expect(page.locator("#parcours-canevas")).toBeHidden();
   const titre = page.locator("#dedans-titre");
-  const revient = /revient|déjà là|Encore/; // selon la matière
+  const revient = /revient|repasse|déjà là|Encore|même/; // selon la matière
   await expect(titre).toHaveText(revient);
   await expect(page.locator("#dedans-ligne")).toContainText("Déjà entendu à 0:00");
   const sauts = async () => (await appels(page, "seek")).map((a) => a.positionMs);
