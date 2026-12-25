@@ -157,29 +157,7 @@ pub(crate) fn pistes_de(etat: &State<Etat>, route: &[i64]) -> Result<Vec<TrackRo
     Ok(pistes)
 }
 
-/// Mélange en place, tirage non-déterministe (graine tirée de l'horloge à
-/// chaque appel) — même principe que le xorshift64* de `crates/player`,
-/// dupliqué ici faute d'être exporté, pour rester sans dépendance nouvelle.
-pub(crate) fn melanger_non_deterministe<T>(tranche: &mut [T]) {
-    let graine = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9E3779B97F4A7C15)
-        | 1;
-    let mut etat = graine;
-    let mut suivant = || {
-        etat ^= etat << 13;
-        etat ^= etat >> 7;
-        etat ^= etat << 17;
-        etat
-    };
-    for i in (1..tranche.len()).rev() {
-        let j = (suivant() % (i as u64 + 1)) as usize;
-        tranche.swap(i, j);
-    }
-}
-
-/// Construit le graphe des voisins si le nombre d'empreintes a changé.
+/// Construit le graphe des voisins si les empreintes ont changé.
 ///
 /// Le balayage est complet — une dizaine de secondes sur la bibliothèque
 /// entière. Tout se fait donc verrou relâché : ni la base ni le cache des
@@ -190,8 +168,9 @@ pub(crate) fn construire_graphe(
     vecteurs: &[Empreinte],
 ) -> Result<Arc<Graphe>, String> {
     let n = vecteurs.len();
+    let signature = signature(vecteurs);
     // Touche aussi sur un coup au but : sans ça, un `graphe` très sollicité
-    // mais jamais reconstruit (la taille ne bouge plus) semblerait inactif à
+    // mais jamais reconstruit semblerait inactif à
     // `liberer_si_inactif` après `SEUIL_EVICTION_POIDS`, alors qu'il sert en
     // continu — voir sa documentation.
     let en_cache = |etat: &State<Etat>| -> Option<Arc<Graphe>> {
@@ -199,7 +178,7 @@ pub(crate) fn construire_graphe(
         let g = c
             .valeur
             .as_ref()
-            .filter(|(taille, _)| *taille == n)
+            .filter(|(s, _)| *s == signature)
             .map(|(_, g)| Arc::clone(g));
         if g.is_some() {
             c.touche = Some(Instant::now());
@@ -230,7 +209,7 @@ pub(crate) fn construire_graphe(
     etat.graphe_total.store(0, Ordering::Relaxed);
     tracing::info!(n, ms = debut.elapsed().as_millis(), "graphe des voisins");
     *verrou(&etat.graphe) = Cache {
-        valeur: Some((n, Arc::clone(&neuf))),
+        valeur: Some((signature, Arc::clone(&neuf))),
         touche: Some(Instant::now()),
     };
     Ok(neuf)
@@ -369,11 +348,15 @@ pub(crate) fn recompute_map(
     etat: State<Etat>,
 ) -> Result<RapportCarte, String> {
     use rusty_music_analysis::passe::Projection;
-    let lib = verrou(&etat.lib);
+    // Un calcul à la fois : deux projections simultanées s'écraseraient.
+    static EN_COURS: Mutex<()> = Mutex::new(());
+    let _seul = verrou(&EN_COURS);
+    // Sur sa propre connexion, comme l'analyse : sous le verrou de `etat.lib`,
+    // tout ce qui lit la base (dont le lancement d'un morceau, qui demande son
+    // gain) attendait la fin du calcul.
+    let lib = Library::open(&etat.db).map_err(echec)?;
     let r = rusty_music_analysis::passe::projeter_tout(&lib, None, Projection::Reprise)
         .map_err(|e| e.to_string())?;
-    // Le fil du plan relit la base sous ce même verrou.
-    drop(lib);
     suivre_projection(&app, r.projection);
     Ok(RapportCarte {
         empreintes: r.empreintes,
@@ -416,7 +399,8 @@ pub(crate) struct DoublonProbable {
 pub(crate) fn probable_duplicates(etat: State<Etat>) -> Result<Vec<DoublonProbable>, String> {
     let vecteurs = charger_vecteurs(&etat)?;
     let graphe = construire_graphe(&etat, &vecteurs)?;
-    let lib = verrou(&etat.lib);
+    // Des centaines de lectures : hors du verrou partagé.
+    let lib = Library::open(&etat.db).map_err(echec)?;
 
     let mut vus: HashSet<(i64, i64)> = HashSet::new();
     let mut paires = Vec::new();
@@ -471,7 +455,8 @@ pub(crate) struct PointIsole {
 pub(crate) fn isolated_points(etat: State<Etat>) -> Result<Vec<PointIsole>, String> {
     let vecteurs = charger_vecteurs(&etat)?;
     let graphe = construire_graphe(&etat, &vecteurs)?;
-    let lib = verrou(&etat.lib);
+    // Des centaines de lectures : hors du verrou partagé.
+    let lib = Library::open(&etat.db).map_err(echec)?;
 
     let mut proches = graphe.plus_proches();
     if proches.is_empty() {
@@ -1077,7 +1062,7 @@ pub(crate) fn shuffle_artist(
         }
         pistes
     };
-    melanger_non_deterministe(&mut pistes);
+    rusty_music_core::alea::Alea::horloge().melanger(&mut pistes);
     Ok(pistes)
 }
 

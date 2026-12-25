@@ -7,10 +7,12 @@
 //! directement.
 
 pub mod accueil;
+pub mod alea;
 pub mod db;
 pub mod decode;
 pub mod density;
 pub mod error;
+pub mod fichier;
 pub mod http;
 pub mod lieux;
 pub mod loudness;
@@ -30,6 +32,12 @@ pub mod watch;
 
 pub use db::Library;
 pub use error::{Error, Result};
+/// Prend un verrou même empoisonné : une panique dans un fil ne doit pas
+/// condamner tout ce qui partage l'état avec lui.
+pub fn verrou<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub use tags::{Cover, CoverSource, TrackMeta};
 
 /// Extensions traitées comme des fichiers musicaux.

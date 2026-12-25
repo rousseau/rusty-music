@@ -77,17 +77,7 @@ pub struct TrackRow {
 /// Hachage stable d'un couple artiste/album. Doit rendre la même valeur d'une
 /// exécution à l'autre : c'est lui qui départage les arrivées d'une même année.
 pub fn hacher(artiste: &str, album: &str) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for octet in artiste
-        .as_bytes()
-        .iter()
-        .chain(b"\x1f")
-        .chain(album.as_bytes())
-    {
-        h ^= *octet as u64;
-        h = h.wrapping_mul(0x1000_0000_01b3);
-    }
-    h
+    empreinte_fnv(artiste.bytes().chain([0x1f]).chain(album.bytes()))
 }
 
 /// Colonnes projetées pour un [`TrackRow`], partagées par toutes les requêtes
@@ -137,6 +127,38 @@ pub(crate) fn track_from_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
         year: r.get(6)?,
         duration_ms: r.get(7)?,
         artist_mbid: r.get(8)?,
+    })
+}
+
+/// Paramètres par requête : SQLite s'arrête à 32 766 (`SQLITE_MAX_VARIABLE_NUMBER`),
+/// et une bibliothèque entière peut en compter davantage.
+pub(crate) const PAQUET: usize = 500;
+
+/// Exécute une requête `… IN (…)` par paquets de [`PAQUET`] identifiants et
+/// rassemble les lignes. `sql` reçoit la liste des emplacements (`?,?,…`), et
+/// ses paramètres sont exactement les éléments du paquet.
+pub(crate) fn lire_par_paquets<P: rusqlite::ToSql, T>(
+    conn: &Connection,
+    elements: &[P],
+    sql: impl Fn(&str) -> String,
+    mut ligne: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut lues = Vec::with_capacity(elements.len());
+    for paquet in elements.chunks(PAQUET) {
+        let places = vec!["?"; paquet.len()].join(",");
+        let mut stmt = conn.prepare(&sql(&places))?;
+        for r in stmt.query_map(rusqlite::params_from_iter(paquet), &mut ligne)? {
+            lues.push(r?);
+        }
+    }
+    Ok(lues)
+}
+
+/// Hachage FNV-1a 64 bits : court, sans dépendance, et stable d'une exécution
+/// à l'autre — il nomme des fichiers de cache et départage des arrivées.
+pub fn empreinte_fnv<O: std::borrow::Borrow<u8>>(octets: impl IntoIterator<Item = O>) -> u64 {
+    octets.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, o| {
+        (h ^ u64::from(*o.borrow())).wrapping_mul(0x1000_0000_01b3)
     })
 }
 

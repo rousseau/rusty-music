@@ -169,11 +169,7 @@ fn paroles_du_morceau(
             }
         }
     };
-    if let Ok(o) = serde_json::to_vec(&p) {
-        if let Err(e) = std::fs::write(&cache, o) {
-            tracing::warn!("paroles : cache non écrit ({}) : {e}", cache.display());
-        }
-    }
+    ecrire_cache(&cache, &p);
     Some(p)
 }
 
@@ -519,6 +515,26 @@ pub(crate) fn transcrire(
     corriger_vue(&etat, id, vue)
 }
 
+/// Les mesures d'une partition : les notes (ou les coups) posées sur la
+/// pulsation du morceau, à la façon de l'instrument.
+fn mesurer(
+    instrument: &str,
+    notes: &[rusty_music_transcription::Note],
+    coups: &[rusty_music_transcription::batterie::Coup],
+    pulsation: &rusty_music_editor::pulsation::Pulsation,
+) -> Result<serde_json::Value, String> {
+    use rusty_music_transcription::{piano, quantification as q};
+    let (temps, premiers) = (&pulsation.temps, &pulsation.premiers_temps);
+    let metrique = pulsation.metrique().unwrap_or(4);
+    match instrument {
+        "guitar" => serde_json::to_value(q::quantifier_accords(notes, temps, premiers, metrique)),
+        "piano" => serde_json::to_value(piano::quantifier(notes, temps, premiers, metrique)),
+        "drums" => serde_json::to_value(q::quantifier_coups(coups, temps, premiers, metrique)),
+        _ => serde_json::to_value(q::quantifier(notes, temps, premiers, metrique)),
+    }
+    .map_err(echec)
+}
+
 /// La transcription telle que le modèle l'a donnée (le cache), sans les
 /// corrections.
 fn transcrire_brut(
@@ -528,9 +544,6 @@ fn transcrire_brut(
     qualite: Option<bool>,
     basses: Option<tablature::Basses>,
 ) -> Result<VueTranscription, String> {
-    use rusty_music_transcription::{
-        basic_pitch, batterie, guitare, monophonie, muscriptor, piano, porte, quantification,
-    };
     let basses = basses.unwrap_or_default();
     if !["bass", "drums", "guitar", "piano", "vocals"].contains(&instrument.as_str()) {
         return Err(format!(
@@ -553,236 +566,188 @@ fn transcrire_brut(
     } else {
         format!("transcription-{instrument}.json")
     });
-    if let Some(mut t) = std::fs::read(&cache)
-        .ok()
-        .and_then(|o| serde_json::from_slice::<VueTranscription>(&o).ok())
-        .filter(a_jour)
-    {
-        let doigtes_a_jour = match instrument.as_str() {
-            "bass" => t.doigtes == VERSION_DOIGTES && t.basses == basses && t.choix == choix,
-            // Le doigté de la guitare suit les accords de l'ensemble : reposé
-            // quand ils changent (une partie de plus), sans retranscrire.
-            "guitar" => {
-                ensemble_calcule(etat, id, Some(&t.notes))
-                    .ok()
-                    .flatten()
-                    .map(|e| e.signature)
-                    .unwrap_or_default()
-                    == t.accords_guides
-            }
-            _ => true,
-        };
-        if doigtes_a_jour && t.grille == VERSION_MESURES {
-            return Ok(t);
-        }
-        // Seuls le doigté ou la grille des mesures ont changé : les notes en
-        // cache sont reposées et requantifiées, sans retranscrire.
-        let pulsation = pulsation_de(
+    let pulsation = || {
+        pulsation_de(
             etat,
             &source,
             &dossier.join(rusty_music_editor::pulsation::FICHIER_CACHE),
             rusty_music_editor::pulsation::Modele::Complet,
-        )?;
-        let metrique = pulsation.metrique().unwrap_or(4);
-        t.mesures = if instrument == "guitar" {
-            if !doigtes_a_jour {
-                (t.formes, t.accords_guides) = doigter_guitare(etat, id, &mut t.notes);
-            }
-            let mesures = quantification::quantifier_accords(
-                &t.notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            serde_json::to_value(&mesures).map_err(echec)?
-        } else if instrument == "piano" {
-            let mesures = piano::quantifier(
-                &t.notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            serde_json::to_value(&mesures).map_err(echec)?
-        } else if instrument == "vocals" {
-            let mesures = quantification::quantifier(
-                &t.notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            serde_json::to_value(&mesures).map_err(echec)?
-        } else if instrument == "bass" {
-            if !doigtes_a_jour {
-                // Un cache d'avant le champ : ses hauteurs ont été ramenées
-                // sur l'accordage du disque, qui les contenait toutes.
-                if t.hauteurs.len() != t.notes.len() {
-                    t.hauteurs = t.notes.iter().map(|n| n.hauteur).collect();
-                }
-                for (n, &h) in t.notes.iter_mut().zip(&t.hauteurs) {
-                    n.hauteur = h;
-                }
-                let accordage = doigter(&mut t.notes, basses, choix, &pulsation.premiers_temps);
-                t.accordage = accordage.cordes;
-                t.doigtes = VERSION_DOIGTES;
-                t.basses = basses;
-                t.choix = choix;
-            }
-            let mesures = quantification::quantifier(
-                &t.notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            serde_json::to_value(&mesures).map_err(echec)?
-        } else {
-            let mesures = quantification::quantifier_coups(
-                &t.coups,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            serde_json::to_value(&mesures).map_err(echec)?
-        };
-        t.grille = VERSION_MESURES;
-        if let Ok(o) = serde_json::to_vec(&t) {
-            if let Err(e) = std::fs::write(&cache, o) {
-                tracing::warn!(
-                    "transcription : cache non écrit ({}) : {e}",
-                    cache.display()
-                );
-            }
+        )
+    };
+    if let Some(t) = std::fs::read(&cache)
+        .ok()
+        .and_then(|o| serde_json::from_slice::<VueTranscription>(&o).ok())
+        .filter(a_jour)
+    {
+        let doigtes_a_jour = doigtes_a_jour(etat, id, &t, basses, choix);
+        if doigtes_a_jour && t.grille == VERSION_MESURES {
+            return Ok(t);
         }
-        tracing::info!(
-            notes = t.notes.len(),
-            coups = t.coups.len(),
-            "partition reposée sur la grille"
-        );
+        let t = reposer(etat, id, t, doigtes_a_jour, basses, choix, &pulsation()?)?;
+        ecrire_cache(&cache, &t);
         return Ok(t);
     }
     let (_, stem) = stems_du_dossier(&dossier)
         .into_iter()
         .find(|(n, _)| *n == instrument)
         .ok_or_else(|| format!("pas de stem « {instrument} » séparé pour ce morceau"))?;
-    let pulsation = pulsation_de(
-        etat,
-        &source,
-        &dossier.join(rusty_music_editor::pulsation::FICHIER_CACHE),
-        rusty_music_editor::pulsation::Modele::Complet,
-    )?;
+    let pulsation = pulsation()?;
 
     let debut = std::time::Instant::now();
-    let s = rusty_music_editor::decode::stereo(&stem).map_err(echec)?;
-    if instrument == "drums" {
-        let (carac, trames, bandes) = batterie::caracteristiques(&s.gauche, &s.droite);
-        drop(s);
-        let activations = {
-            let mut garde = verrou(&etat.batteur);
-            if garde.is_none() {
-                *garde = Some(batterie::Batteur::charger_installe().map_err(echec)?);
-            }
-            garde
-                .as_mut()
-                .expect("chargé juste au-dessus")
-                .activations(&carac, trames, bandes)
-                .map_err(echec)?
-        };
-        let coups = batterie::coups(&activations, trames);
-        let mesures = quantification::quantifier_coups(
-            &coups,
-            &pulsation.temps,
-            &pulsation.premiers_temps,
-            pulsation.metrique().unwrap_or(4),
-        );
-        tracing::info!(
-            ms = debut.elapsed().as_millis() as u64,
-            coups = coups.len(),
-            mesures = mesures.len(),
-            "transcription batterie"
-        );
-        let vue = VueTranscription {
-            version: VERSION_TRANSCRIPTION,
-            instrument,
-            modele: "adtof-frame-rnn".into(),
-            notes: Vec::new(),
-            coups,
-            mesures: serde_json::to_value(&mesures).map_err(echec)?,
-            accordage: Vec::new(),
-            choix: None,
-            doigtes: 0,
-            basses: tablature::Basses::default(),
-            hauteurs: Vec::new(),
-            grille: VERSION_MESURES,
-            identites: Vec::new(),
-            sans_effet: 0,
-            paroles: Vec::new(),
-            source_paroles: None,
-            formes: Vec::new(),
-            accords_guides: String::new(),
-        };
-        if let Ok(o) = serde_json::to_vec(&vue) {
-            if let Err(e) = std::fs::write(&cache, o) {
-                tracing::warn!(
-                    "transcription : cache non écrit ({}) : {e}",
-                    cache.display()
-                );
-            }
+    let audio = rusty_music_editor::decode::stereo(&stem).map_err(echec)?;
+    let mut vue = VueTranscription {
+        version: VERSION_TRANSCRIPTION,
+        modele: match instrument.as_str() {
+            "drums" => "adtof-frame-rnn",
+            "vocals" => MODELE_VOIX,
+            _ if qualite => "muscriptor-medium",
+            _ => "basic-pitch",
         }
-        return Ok(vue);
+        .into(),
+        instrument,
+        notes: Vec::new(),
+        coups: Vec::new(),
+        mesures: serde_json::Value::Null,
+        accordage: Vec::new(),
+        choix: None,
+        doigtes: 0,
+        basses: tablature::Basses::default(),
+        hauteurs: Vec::new(),
+        grille: VERSION_MESURES,
+        identites: Vec::new(),
+        sans_effet: 0,
+        paroles: Vec::new(),
+        source_paroles: None,
+        formes: Vec::new(),
+        accords_guides: String::new(),
+    };
+    if vue.instrument == "drums" {
+        vue.coups = coups_du_stem(etat, audio)?;
+    } else {
+        let mono: Vec<f32> = audio
+            .gauche
+            .iter()
+            .zip(&audio.droite)
+            .map(|(g, d)| 0.5 * (g + d))
+            .collect();
+        drop(audio);
+        let brutes = notes_du_modele(etat, id, &vue.instrument, qualite, &mono)?;
+        poser_notes(etat, id, &mut vue, brutes, &mono, basses, choix, &pulsation);
     }
-    let mono: Vec<f32> = s
-        .gauche
-        .iter()
-        .zip(&s.droite)
-        .map(|(g, d)| 0.5 * (g + d))
-        .collect();
-    drop(s);
-    let brutes = if instrument == "vocals" {
-        rusty_music_transcription::voix::notes(&mono, rusty_music_editor::SR).map_err(echec)?
-    } else if qualite {
-        let poids = muscriptor::poids().ok_or_else(|| {
-            "poids de MuScriptor absents : accepter leurs conditions sur huggingface.co/MuScriptor/muscriptor-medium, \
-             puis les télécharger depuis le choix « Qualité »"
-                .to_string()
-        })?;
-        {
-            let mut t = verrou(&etat.transcription);
-            (t.en_cours, t.id, t.faits, t.total) = (true, id, 0, 0);
+    vue.mesures = mesurer(&vue.instrument, &vue.notes, &vue.coups, &pulsation)?;
+    tracing::info!(
+        ms = debut.elapsed().as_millis() as u64,
+        instrument = %vue.instrument,
+        notes = vue.notes.len(),
+        coups = vue.coups.len(),
+        mesures = vue
+            .mesures
+            .as_array()
+            .or_else(|| vue.mesures["droite"].as_array())
+            .map_or(0, Vec::len),
+        "transcription"
+    );
+    ecrire_cache(&cache, &vue);
+    Ok(vue)
+}
+
+/// Le doigté d'un cache vaut-il encore, pour ces réglages ?
+fn doigtes_a_jour(
+    etat: &State<Etat>,
+    id: i64,
+    t: &VueTranscription,
+    basses: tablature::Basses,
+    choix: Option<tablature::Accord>,
+) -> bool {
+    match t.instrument.as_str() {
+        "bass" => t.doigtes == VERSION_DOIGTES && t.basses == basses && t.choix == choix,
+        // Le doigté de la guitare suit les accords de l'ensemble : reposé
+        // quand ils changent (une partie de plus), sans retranscrire.
+        "guitar" => {
+            ensemble_calcule(etat, id, Some(&t.notes))
+                .ok()
+                .flatten()
+                .map(|e| e.signature)
+                .unwrap_or_default()
+                == t.accords_guides
         }
-        // Le bilan n'arrive qu'à la fin (une minute) : sans cette ligne, une
-        // transcription interrompue ne laissait aucune trace au journal.
-        tracing::info!(id, instrument = %instrument, "MuScriptor : transcription lancée");
-        let issue = (|| -> Result<Vec<rusty_music_transcription::Note>, String> {
-            let mut garde = verrou(&etat.muscriptor);
-            if garde.valeur.is_none() {
-                garde.valeur = Some(
-                    muscriptor::Muscriptor::charger(&poids, &muscriptor::appareil())
-                        .map_err(echec)?,
-                );
-            }
-            let m = garde.valeur.as_ref().expect("chargé juste au-dessus");
-            let (notes, bilan) = m
-                .transcrire(
-                    &mono,
-                    rusty_music_editor::SR,
-                    match instrument.as_str() {
-                        "guitar" => muscriptor::GUITARES,
-                        "piano" => muscriptor::PIANOS,
-                        "vocals" => muscriptor::VOIX,
-                        _ => muscriptor::BASSES,
-                    },
-                    muscriptor::LOT,
-                    |faits, total| {
-                        let mut t = verrou(&etat.transcription);
-                        (t.faits, t.total) = (faits, total);
-                    },
-                )
-                .map_err(echec)?;
-            garde.touche = Some(Instant::now());
-            tracing::info!(segments = bilan.segments, jetons = bilan.jetons, boucles = ?bilan.boucles, "MuScriptor");
-            Ok(notes)
-        })();
-        verrou(&etat.transcription).en_cours = false;
-        issue?
+        _ => true,
+    }
+}
+
+/// Seuls le doigté ou la grille des mesures ont changé : les notes en cache
+/// sont reposées et requantifiées, sans retranscrire.
+fn reposer(
+    etat: &State<Etat>,
+    id: i64,
+    mut t: VueTranscription,
+    doigtes_a_jour: bool,
+    basses: tablature::Basses,
+    choix: Option<tablature::Accord>,
+    pulsation: &rusty_music_editor::pulsation::Pulsation,
+) -> Result<VueTranscription, String> {
+    if !doigtes_a_jour && t.instrument == "guitar" {
+        (t.formes, t.accords_guides) = doigter_guitare(etat, id, &mut t.notes);
+    } else if !doigtes_a_jour && t.instrument == "bass" {
+        // Un cache d'avant le champ : ses hauteurs ont été ramenées sur
+        // l'accordage du disque, qui les contenait toutes.
+        if t.hauteurs.len() != t.notes.len() {
+            t.hauteurs = t.notes.iter().map(|n| n.hauteur).collect();
+        }
+        for (n, &h) in t.notes.iter_mut().zip(&t.hauteurs) {
+            n.hauteur = h;
+        }
+        let accordage = doigter(&mut t.notes, basses, choix, &pulsation.premiers_temps);
+        t.accordage = accordage.cordes;
+        t.doigtes = VERSION_DOIGTES;
+        t.basses = basses;
+        t.choix = choix;
+    }
+    t.mesures = mesurer(&t.instrument, &t.notes, &t.coups, pulsation)?;
+    t.grille = VERSION_MESURES;
+    tracing::info!(
+        notes = t.notes.len(),
+        coups = t.coups.len(),
+        "partition reposée sur la grille"
+    );
+    Ok(t)
+}
+
+/// Les coups de batterie du stem (ADTOF).
+fn coups_du_stem(
+    etat: &State<Etat>,
+    audio: rusty_music_editor::Stereo,
+) -> Result<Vec<rusty_music_transcription::batterie::Coup>, String> {
+    use rusty_music_transcription::batterie;
+    let (carac, trames, bandes) = batterie::caracteristiques(&audio.gauche, &audio.droite);
+    drop(audio);
+    let mut garde = verrou(&etat.batteur);
+    if garde.is_none() {
+        *garde = Some(batterie::Batteur::charger_installe().map_err(echec)?);
+    }
+    let activations = garde
+        .as_mut()
+        .expect("chargé juste au-dessus")
+        .activations(&carac, trames, bandes)
+        .map_err(echec)?;
+    drop(garde);
+    Ok(batterie::coups(&activations, trames))
+}
+
+/// Les notes que le modèle entend dans le stem, avant tout choix : pYIN pour
+/// la voix, sinon MuScriptor (`qualite`) ou Basic Pitch.
+fn notes_du_modele(
+    etat: &State<Etat>,
+    id: i64,
+    instrument: &str,
+    qualite: bool,
+    mono: &[f32],
+) -> Result<Vec<rusty_music_transcription::Note>, String> {
+    use rusty_music_transcription::{basic_pitch, porte, voix};
+    let brutes = if instrument == "vocals" {
+        voix::notes(mono, rusty_music_editor::SR).map_err(echec)?
+    } else if qualite {
+        notes_muscriptor(etat, id, instrument, mono)?
     } else {
         basic_pitch::POIDS.telecharger(|_, _| {}).map_err(echec)?;
         let mut garde = verrou(&etat.transcripteur);
@@ -792,122 +757,122 @@ fn transcrire_brut(
         let activations = garde
             .as_mut()
             .expect("chargé juste au-dessus")
-            .activations(&mono, rusty_music_editor::SR)
+            .activations(mono, rusty_music_editor::SR)
             .map_err(echec)?;
-        let reglages = match instrument.as_str() {
+        drop(garde);
+        let reglages = match instrument {
             "guitar" => basic_pitch::Reglages::guitare(),
             "piano" => basic_pitch::Reglages::piano(),
-            "vocals" => basic_pitch::Reglages::voix(),
             _ => basic_pitch::Reglages::basse(),
         };
         basic_pitch::notes(&activations, &reglages)
     };
     // La porte retire ce que le stem ne joue pas vraiment (fuites d'autres
     // instruments, 60 dB sous la basse) avant de choisir les notes.
-    let brutes = porte::filtrer(brutes, &mono, rusty_music_editor::SR, porte::SEUIL_DB);
-    let metrique = pulsation.metrique().unwrap_or(4);
-    let est_basse = instrument == "bass";
-    let modele = if instrument == "vocals" {
-        MODELE_VOIX
-    } else if qualite {
-        "muscriptor-medium"
-    } else {
-        "basic-pitch"
-    };
-    let mut formes = Vec::new();
-    let mut accords_guides = String::new();
-    let (notes, hauteurs, accordage, mesures) = match instrument.as_str() {
-        "guitar" => {
-            let accordage = guitare::STANDARD;
-            let mut notes = guitare::preparer(brutes, &accordage);
-            (formes, accords_guides) = doigter_guitare(etat, id, &mut notes);
-            let hauteurs = notes.iter().map(|n| n.hauteur).collect();
-            let mesures = quantification::quantifier_accords(
-                &notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
+    Ok(porte::filtrer(
+        brutes,
+        mono,
+        rusty_music_editor::SR,
+        porte::SEUIL_DB,
+    ))
+}
+
+/// MuScriptor sur le stem : une minute environ, avancement dans
+/// `etat.transcription`.
+fn notes_muscriptor(
+    etat: &State<Etat>,
+    id: i64,
+    instrument: &str,
+    mono: &[f32],
+) -> Result<Vec<rusty_music_transcription::Note>, String> {
+    use rusty_music_transcription::muscriptor;
+    let poids = muscriptor::poids().ok_or_else(|| {
+        "poids de MuScriptor absents : accepter leurs conditions sur huggingface.co/MuScriptor/muscriptor-medium, \
+         puis les télécharger depuis le choix « Qualité »"
+            .to_string()
+    })?;
+    {
+        let mut t = verrou(&etat.transcription);
+        (t.en_cours, t.id, t.faits, t.total) = (true, id, 0, 0);
+    }
+    // Le bilan n'arrive qu'à la fin (une minute) : sans cette ligne, une
+    // transcription interrompue ne laissait aucune trace au journal.
+    tracing::info!(id, instrument, "MuScriptor : transcription lancée");
+    let issue = (|| {
+        let mut garde = verrou(&etat.muscriptor);
+        if garde.valeur.is_none() {
+            garde.valeur = Some(
+                muscriptor::Muscriptor::charger(&poids, &muscriptor::appareil()).map_err(echec)?,
             );
-            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
-            (notes, hauteurs, accordage.to_vec(), mesures)
+        }
+        let m = garde.valeur.as_ref().expect("chargé juste au-dessus");
+        let (notes, bilan) = m
+            .transcrire(
+                mono,
+                rusty_music_editor::SR,
+                match instrument {
+                    "guitar" => muscriptor::GUITARES,
+                    "piano" => muscriptor::PIANOS,
+                    _ => muscriptor::BASSES,
+                },
+                muscriptor::LOT,
+                |faits, total| {
+                    let mut t = verrou(&etat.transcription);
+                    (t.faits, t.total) = (faits, total);
+                },
+            )
+            .map_err(echec)?;
+        garde.touche = Some(Instant::now());
+        tracing::info!(segments = bilan.segments, jetons = bilan.jetons, boucles = ?bilan.boucles, "MuScriptor");
+        Ok(notes)
+    })();
+    verrou(&etat.transcription).en_cours = false;
+    issue
+}
+
+/// Des notes du modèle à celles de l'instrument : une à la fois ou en accords,
+/// recalées, doigtées.
+#[allow(clippy::too_many_arguments)]
+fn poser_notes(
+    etat: &State<Etat>,
+    id: i64,
+    vue: &mut VueTranscription,
+    brutes: Vec<rusty_music_transcription::Note>,
+    mono: &[f32],
+    basses: tablature::Basses,
+    choix: Option<tablature::Accord>,
+    pulsation: &rusty_music_editor::pulsation::Pulsation,
+) {
+    use rusty_music_transcription::{guitare, monophonie, piano};
+    let hauteurs = |notes: &[rusty_music_transcription::Note]| -> Vec<u8> {
+        notes.iter().map(|n| n.hauteur).collect()
+    };
+    (vue.doigtes, vue.basses) = (VERSION_DOIGTES, basses);
+    match vue.instrument.as_str() {
+        "guitar" => {
+            vue.notes = guitare::preparer(brutes, &guitare::STANDARD);
+            (vue.formes, vue.accords_guides) = doigter_guitare(etat, id, &mut vue.notes);
+            vue.hauteurs = hauteurs(&vue.notes);
+            vue.accordage = guitare::STANDARD.to_vec();
         }
         "piano" => {
-            let notes = piano::preparer(brutes);
-            let hauteurs = notes.iter().map(|n| n.hauteur).collect();
-            let mesures = piano::quantifier(
-                &notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
-            (notes, hauteurs, Vec::new(), mesures)
+            vue.notes = piano::preparer(brutes);
+            vue.hauteurs = hauteurs(&vue.notes);
         }
         "vocals" => {
-            let notes = monophonie::monophonique(brutes);
-            let hauteurs = notes.iter().map(|n| n.hauteur).collect();
-            let mesures = quantification::quantifier(
-                &notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
-            (notes, hauteurs, Vec::new(), mesures)
+            vue.notes = monophonie::monophonique(brutes);
+            vue.hauteurs = hauteurs(&vue.notes);
         }
         _ => {
-            let mut notes = monophonie::monophonique(brutes);
-            recaler_sur_stem(&mut notes, &mono);
-            let hauteurs = notes.iter().map(|n| n.hauteur).collect();
-            let accordage = doigter(&mut notes, basses, choix, &pulsation.premiers_temps);
-            let mesures = quantification::quantifier(
-                &notes,
-                &pulsation.temps,
-                &pulsation.premiers_temps,
-                metrique,
-            );
-            let mesures = serde_json::to_value(&mesures).map_err(echec)?;
-            (notes, hauteurs, accordage.cordes, mesures)
-        }
-    };
-    tracing::info!(
-        ms = debut.elapsed().as_millis() as u64,
-        notes = notes.len(),
-        mesures = mesures
-            .as_array()
-            .or_else(|| mesures["droite"].as_array())
-            .map_or(0, Vec::len),
-        "transcription"
-    );
-    let vue = VueTranscription {
-        version: VERSION_TRANSCRIPTION,
-        instrument,
-        modele: modele.into(),
-        notes,
-        coups: Vec::new(),
-        mesures,
-        accordage,
-        choix: choix.filter(|_| est_basse),
-        doigtes: VERSION_DOIGTES,
-        basses,
-        hauteurs,
-        grille: VERSION_MESURES,
-        identites: Vec::new(),
-        sans_effet: 0,
-        paroles: Vec::new(),
-        source_paroles: None,
-        formes,
-        accords_guides,
-    };
-    if let Ok(o) = serde_json::to_vec(&vue) {
-        if let Err(e) = std::fs::write(&cache, o) {
-            tracing::warn!(
-                "transcription : cache non écrit ({}) : {e}",
-                cache.display()
-            );
+            vue.notes = monophonie::monophonique(brutes);
+            recaler_sur_stem(&mut vue.notes, mono);
+            // Avant le doigté, qui peut ramener une note sur l'accordage.
+            vue.hauteurs = hauteurs(&vue.notes);
+            vue.accordage =
+                doigter(&mut vue.notes, basses, choix, &pulsation.premiers_temps).cordes;
+            vue.choix = choix;
         }
     }
-    Ok(vue)
 }
 
 /// Recale les attaques de la transcription sur celles du stem de basse

@@ -119,33 +119,90 @@ pub(crate) fn superres_disponible(etat: State<Etat>, path: String) -> Result<boo
 /// morceau en cours en tâche de fond, comme le bouton « E ».
 #[tauri::command(async)]
 #[cfg_attr(test, specta::specta)]
-pub(crate) fn set_lecture_hd(
-    app: tauri::AppHandle,
-    etat: State<Etat>,
-    actif: bool,
-) -> Result<(), String> {
+pub(crate) fn set_lecture_hd(app: tauri::AppHandle, actif: bool) -> Result<(), String> {
     rusty_music_superres::set_lecture_hd(actif);
-    let courant = verrou(&etat.player)
-        .current()
-        .map(std::path::Path::to_path_buf);
-    let Some(chemin) = courant else {
-        return Ok(());
-    };
+    rouvrir_courant(app);
+    Ok(())
+}
+
+/// Une demande à la fois, la dernière : ce que [`rouvrir_courant`] fait tourner
+/// dans son fil.
+///
+/// Chaque clic lançait son propre décodage du morceau entier. Dix bascules
+/// rapides en faisaient dix de front, et c'est le dernier **fini** qui
+/// s'imposait, pas le dernier demandé.
+#[derive(Default)]
+pub(crate) struct DerniereDemande(Mutex<Demande>);
+
+#[derive(Default)]
+struct Demande {
+    en_attente: bool,
+    au_travail: bool,
+}
+
+impl DerniereDemande {
+    /// Note une demande. Vrai si personne ne travaille : à l'appelant de
+    /// lancer le fil qui les servira.
+    fn deposer(&self) -> bool {
+        let mut d = verrou(&self.0);
+        d.en_attente = true;
+        !std::mem::replace(&mut d.au_travail, true)
+    }
+
+    /// Prend la demande en attente ; faux, et le fil doit s'arrêter, s'il n'y en
+    /// a plus.
+    fn prendre(&self) -> bool {
+        let mut d = verrou(&self.0);
+        let prise = std::mem::take(&mut d.en_attente);
+        d.au_travail = prise;
+        prise
+    }
+
+    /// Une demande plus récente attend : le travail en cours est périmé.
+    fn depassee(&self) -> bool {
+        verrou(&self.0).en_attente
+    }
+}
+
+/// Rouvre le morceau en cours à sa position, avec les réglages du moment
+/// (« E », version HD, normalisation). En tâche de fond : le son continue
+/// pendant le décodage, puis on bascule sans coupure. Le préchargement se
+/// reconstruit tout seul au sondage suivant.
+pub(crate) fn rouvrir_courant(app: tauri::AppHandle) {
+    if !app.state::<Etat>().reouverture.deposer() {
+        return;
+    }
     std::thread::spawn(move || {
         let etat = app.state::<Etat>();
-        let gain = gain_pour(&etat, &chemin);
-        let ouvert = rusty_music_superres::resoudre(&etat.hd, &chemin);
-        match rusty_music_player::ouvrir(&ouvert, gain) {
-            Ok(source) => {
-                let mut player = verrou(&etat.player);
-                if let Err(e) = player.remplacer_courant(&chemin, source) {
-                    tracing::warn!(error = %e, "bascule HD impossible");
-                }
+        while etat.reouverture.prendre() {
+            // Une panique du décodeur ne doit pas laisser la place prise.
+            if let Err(e) = rusty_music_core::panique::sans_panique(|| rouvrir(&etat)) {
+                tracing::warn!(erreur = %e, "réouverture du morceau en cours : panique");
             }
-            Err(e) => tracing::warn!(error = %e, "réouverture HD impossible"),
         }
     });
-    Ok(())
+}
+
+fn rouvrir(etat: &Etat) {
+    let Some(chemin) = verrou(&etat.player).current().map(Path::to_path_buf) else {
+        return;
+    };
+    // Hors du verrou `player` : `ouvrir` lit le disque et décode.
+    let gain = gain_pour(etat, &chemin);
+    let ouvert = rusty_music_superres::resoudre(&etat.hd, &chemin);
+    let source = match rusty_music_player::ouvrir(&ouvert, gain) {
+        Ok(source) => source,
+        Err(e) => {
+            tracing::warn!(error = %e, "réouverture du morceau en cours impossible");
+            return;
+        }
+    };
+    if etat.reouverture.depassee() {
+        return;
+    }
+    if let Err(e) = verrou(&etat.player).remplacer_courant(&chemin, source) {
+        tracing::warn!(error = %e, "bascule du morceau en cours impossible");
+    }
 }
 
 /// Taille du cache HD et nombre de morceaux régénérés.
@@ -399,7 +456,6 @@ pub(crate) fn set_volume(etat: State<Etat>, volume: f32) -> Result<(), String> {
 #[cfg_attr(test, specta::specta)]
 pub(crate) fn set_amelioration(
     app: tauri::AppHandle,
-    etat: State<Etat>,
     actif: bool,
     intensite: Option<f32>,
 ) -> Result<(), String> {
@@ -408,33 +464,7 @@ pub(crate) fn set_amelioration(
     if let Some(i) = intensite {
         ame.set_intensite(i);
     }
-
-    let courant = verrou(&etat.player)
-        .current()
-        .map(std::path::Path::to_path_buf);
-    let Some(chemin) = courant else {
-        return Ok(());
-    };
-
-    std::thread::spawn(move || {
-        let etat = app.state::<Etat>();
-        // Hors du verrou `player` : `ouvrir` lit le drapeau global qu'on vient
-        // de poser et applique (ou non) l'amélioration. Le chemin est résolu
-        // vers le cache HD s'il y a lieu, comme dans le préchargement.
-        let gain = gain_pour(&etat, &chemin);
-        let ouvert = rusty_music_superres::resoudre(&etat.hd, &chemin);
-        let source = match rusty_music_player::ouvrir(&ouvert, gain) {
-            Ok(source) => source,
-            Err(e) => {
-                tracing::warn!(error = %e, "réouverture pour amélioration impossible");
-                return;
-            }
-        };
-        let mut player = verrou(&etat.player);
-        if let Err(e) = player.remplacer_courant(&chemin, source) {
-            tracing::warn!(error = %e, "bascule d'amélioration impossible");
-        }
-    });
+    rouvrir_courant(app);
     Ok(())
 }
 
@@ -549,40 +579,11 @@ pub(crate) fn precharger_suivante(etat: &Etat) -> Result<(), String> {
     let Ok(_seul) = etat.precharge.try_lock() else {
         return Ok(());
     };
-    let a_charger = {
-        let mut player = verrou(&etat.player);
-        let epoque = player.epoque();
-        player.a_precharger().map(|(rang, piste)| {
-            // Chemin de bibliothèque (avant résolution HD), pour le gain de
-            // normalisation — voir `gain_pour` et `Player::completer`.
-            let original = player
-                .queue()
-                .get(rang)
-                .cloned()
-                .unwrap_or_else(|| piste.clone());
-            (epoque, rang, piste, original)
-        })
+    let Some(p) = verrou(&etat.player).preparer_suivante() else {
+        return Ok(());
     };
-    if let Some((epoque, rang, piste, original)) = a_charger {
-        let gain = gain_pour(etat, &original);
-        match rusty_music_player::ouvrir(&piste, gain) {
-            // Refusée si la sortie a été vidée pendant l'ouverture (⏮, saut,
-            // nouvelle liste) : cette piste est celle de l'ancienne file.
-            Ok(source) => {
-                verrou(&etat.player).charger_precharge_si(epoque, rang, source);
-            }
-            Err(e) => {
-                // Une piste illisible ne doit pas interrompre le suivi : la
-                // lecture passera simplement à la suivante — et le transport
-                // le dit (`EtatLecture::ignorees`).
-                tracing::warn!(error = %e, "préparation de la piste suivante impossible");
-                let mut player = verrou(&etat.player);
-                if player.epoque() == epoque {
-                    player.signaler_echec(rang, &e.to_string());
-                }
-            }
-        }
-    }
+    let ouverte = p.ouvrir(gain_pour(etat, &p.piste));
+    verrou(&etat.player).poser_suivante(&p, ouverte);
     Ok(())
 }
 
@@ -1389,4 +1390,25 @@ pub(crate) fn forme_lecture(path: String) -> Result<Option<FormeLecture>, String
     }
     formes.push((path, forme.clone()));
     Ok(forme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dix clics pendant un décodage : un seul fil, et une seule reprise après.
+    #[test]
+    fn seule_la_derniere_demande_est_servie() {
+        let d = DerniereDemande::default();
+        assert!(d.deposer(), "le premier lance le fil");
+        assert!(d.prendre());
+        for _ in 0..10 {
+            assert!(!d.deposer(), "le fil tourne déjà");
+        }
+        assert!(d.depassee(), "ce qu'il décode est périmé");
+        assert!(d.prendre());
+        assert!(!d.depassee());
+        assert!(!d.prendre(), "plus rien : il s'arrête");
+        assert!(d.deposer(), "et le suivant en relance un");
+    }
 }

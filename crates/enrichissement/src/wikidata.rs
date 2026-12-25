@@ -94,16 +94,12 @@ impl Client {
         } else {
             contact.trim().to_string()
         };
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .user_agent(format!(
-                "rusty-music/{} ( {contact} )",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build()
-            .into();
         Self {
-            http: ClientCadence::new(agent, CADENCE),
+            http: ClientCadence::presente(
+                &format!("( {contact} )"),
+                Duration::from_secs(20),
+                CADENCE,
+            ),
         }
     }
 

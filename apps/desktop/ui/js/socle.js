@@ -126,10 +126,18 @@ async function pochette(path) {
     return connue.promesse;
   }
 
-  const entree = { promesse: invoke("cover", { path }).catch(() => null), poids: 0 };
+  const entree = { promesse: null, poids: 0 };
+  // Une erreur (disque réveillé trop lentement, base occupée) n'est pas une
+  // absence de pochette : on ne la garde pas, la prochaine demande réessaie.
+  entree.promesse = invoke("cover", { path }).catch(() => {
+    if (pochettes.get(path) === entree) pochettes.delete(path);
+    return null;
+  });
   pochettes.set(path, entree);
 
   entree.promesse.then((img) => {
+    // Oubliée entre-temps (échec, `viderPochettes`) : son poids ne compte pas.
+    if (pochettes.get(path) !== entree) return;
     entree.poids = img ? img.length : 0;
     pochettesPoids += entree.poids;
     // Évince les plus anciennes jusqu'à repasser sous le plafond.

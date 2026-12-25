@@ -35,6 +35,20 @@ pub enum Error {
     #[error("source distante injoignable : {0}")]
     Reseau(String),
 
+    /// Aucune réponse du tout (pas de réseau, nom introuvable, délai dépassé) :
+    /// distinct de [`Error::Reseau`], où la source a pu répondre une erreur
+    /// propre à une seule demande. Voir `crate::http::Panne`.
+    #[error("source distante injoignable : {0}")]
+    HorsLigne(String),
+
+    /// Une passe d'enrichissement arrêtée par trop d'échecs de suite
+    /// (`crate::http::Panne`). Ce qui était fait reste acquis.
+    #[error(
+        "{} ({suite} échecs de suite). Ce qui est fait est gardé, relancer reprendra le reste",
+        if *.hors_ligne { "pas de réponse, réseau coupé ?" } else { "la source refuse toutes les demandes" }
+    )]
+    PasseInterrompue { suite: u32, hors_ligne: bool },
+
     /// La source répond, mais refuse l'accès (401/403) : jeton absent ou
     /// invalide, conditions d'usage non acceptées.
     #[error("{0}")]

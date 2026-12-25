@@ -16,6 +16,7 @@
 use crate::musicbrainz::{normaliser_titre, Client};
 use rusty_music_core::db::{AlbumRange, Library};
 use rusty_music_core::error::Result;
+use rusty_music_core::http::Panne;
 
 /// Ce qu'une passe a produit.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,7 @@ pub fn enrichir(
     let mut bilan = Bilan::default();
     let a_faire = lib.mb_artistes_en_attente("artist", limite)?;
 
+    let mut panne = Panne::default();
     for cle in a_faire {
         // Un identifiant sur mille en porte plusieurs, séparés par des barres
         // — une piste « X feat. Y ». On interroge le premier, mais on range
@@ -67,9 +69,11 @@ pub fn enrichir(
                 tracing::warn!(artiste = %cle, erreur = %e, "artiste non interrogé");
                 bilan.echecs += 1;
                 avancer(&bilan);
+                panne.echec(&e)?;
                 continue;
             }
         };
+        panne.succes();
         let paires: Vec<(String, i64)> = genres.iter().map(|g| (g.nom.clone(), g.votes)).collect();
         if !paires.is_empty() {
             bilan.avec_genre += 1;
@@ -102,6 +106,7 @@ pub fn enrichir(
                 tracing::warn!(artiste = %cle, erreur = %e, "albums non parcourus");
                 bilan.echecs += 1;
                 avancer(&bilan);
+                panne.echec(&e)?;
                 continue;
             }
         }

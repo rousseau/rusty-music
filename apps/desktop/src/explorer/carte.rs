@@ -362,8 +362,8 @@ fn engendrer(
         } else {
             format!("style-{}.json", palette.id)
         };
-        std::fs::write(
-            dossier_style.join(nom),
+        rusty_music_core::fichier::ecrire(
+            &dossier_style.join(nom),
             serde_json::to_vec_pretty(&style).map_err(echec)?,
         )
         .map_err(echec)?;
@@ -380,7 +380,7 @@ fn engendrer(
     if src.est_ville_reelle() {
         let positions: std::collections::HashMap<i64, [f32; 2]> =
             src.morceaux.iter().map(|m| (m.id, [m.x, m.y])).collect();
-        std::fs::write(
+        rusty_music_core::fichier::ecrire(
             &chemin_positions,
             serde_json::to_vec(&positions).map_err(echec)?,
         )

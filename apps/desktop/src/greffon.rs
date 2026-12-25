@@ -447,9 +447,7 @@ pub(crate) fn groove_de(etat: &Etat, chemin: &str) -> Option<GrooveVu> {
         swing: g.swing,
         metrique: p.metrique(),
     };
-    if let Ok(json) = serde_json::to_string(&vu) {
-        let _ = std::fs::write(dossier.join(FICHIER_GROOVE), json);
-    }
+    ecrire_cache(&dossier.join(FICHIER_GROOVE), &vu);
     Some(vu)
 }
 

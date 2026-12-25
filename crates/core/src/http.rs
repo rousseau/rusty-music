@@ -70,6 +70,19 @@ impl ClientCadence {
         }
     }
 
+    /// Un client qui se présente comme `rusty-music/<version> <precision>` —
+    /// `precision` vide, ou entre parenthèses : une adresse, celle du projet ou
+    /// le contact que la source réclame. `delai` borne chaque requête entière.
+    pub fn presente(precision: &str, delai: Duration, cadence: Duration) -> Self {
+        let nom = format!("rusty-music/{} {precision}", env!("CARGO_PKG_VERSION"));
+        let agent = ureq::Agent::config_builder()
+            .user_agent(nom.trim_end())
+            .timeout_global(Some(delai))
+            .build()
+            .into();
+        Self::new(agent, cadence)
+    }
+
     /// Patiente le temps qu'il faut pour ne pas dépasser la cadence.
     ///
     /// Publique : certains appelants (le téléchargement d'image de
@@ -173,6 +186,7 @@ impl ClientCadence {
             -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<Reponse> {
         let mut derniere = String::new();
+        let mut repondu = false;
         for essai in 0..ESSAIS {
             self.cadencer();
             match appel(&self.agent) {
@@ -195,14 +209,106 @@ impl ClientCadence {
                     // ici ne peut donc faire fuiter une clé d'API, même à la
                     // dernière tentative.
                     derniere = e.to_string();
+                    repondu |= matches!(e, ureq::Error::StatusCode(_));
                     if essai + 1 < ESSAIS {
                         std::thread::sleep(Duration::from_secs(1 << essai));
                     }
                 }
             }
         }
-        Err(Error::Reseau(format!(
-            "{ctx} : {ESSAIS} tentatives sans succès — {derniere}"
-        )))
+        let message = format!("{ctx} : {ESSAIS} tentatives sans succès — {derniere}");
+        Err(if repondu {
+            Error::Reseau(message)
+        } else {
+            Error::HorsLigne(message)
+        })
+    }
+}
+
+/// Échecs de suite après lesquels une passe s'arrête : sans réponse du tout,
+/// c'est le réseau qui manque ; la source répond mais refuse tout, elle est en
+/// panne. Le second seuil est large pour qu'une poignée d'entités que la source
+/// ne sait pas servir, en tête de liste, ne bloque pas la passe à jamais.
+const SUITE_HORS_LIGNE: u32 = 5;
+const SUITE_ERREURS: u32 = 25;
+
+/// Compte les échecs **de suite** d'une passe d'enrichissement, et l'arrête
+/// quand ils ne sont plus un accident.
+///
+/// Sans lui, une passe lancée hors ligne attendait ses quatre tentatives (une
+/// dizaine de secondes) pour chacun des milliers d'artistes, puis rendait un
+/// bilan sans échec. L'arrêter ne perd rien : ce qui est fait est en base, et
+/// le reste n'est pas marqué, donc reviendra.
+#[derive(Debug, Default)]
+pub struct Panne {
+    hors_ligne: u32,
+    erreurs: u32,
+}
+
+impl Panne {
+    /// Une réponse est arrivée : la série est rompue.
+    pub fn succes(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Note un échec. `Err` quand la série est trop longue : la passe s'arrête.
+    pub fn echec(&mut self, e: &Error) -> Result<()> {
+        self.erreurs += 1;
+        if matches!(e, Error::HorsLigne(_)) {
+            self.hors_ligne += 1;
+        } else {
+            self.hors_ligne = 0;
+        }
+        if self.hors_ligne >= SUITE_HORS_LIGNE || self.erreurs >= SUITE_ERREURS {
+            return Err(Error::PasseInterrompue {
+                suite: self.erreurs,
+                hors_ligne: self.hors_ligne >= SUITE_HORS_LIGNE,
+            });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn une_passe_hors_ligne_sarrete_vite() {
+        let mut p = Panne::default();
+        let e = Error::HorsLigne("x".into());
+        for _ in 1..SUITE_HORS_LIGNE {
+            assert!(p.echec(&e).is_ok());
+        }
+        assert!(p.echec(&e).is_err());
+    }
+
+    #[test]
+    fn des_echecs_isoles_narretent_rien() {
+        let mut p = Panne::default();
+        for _ in 0..100 {
+            assert!(p.echec(&Error::HorsLigne("x".into())).is_ok());
+            assert!(p.echec(&Error::HorsLigne("x".into())).is_ok());
+            p.succes();
+        }
+    }
+
+    #[test]
+    fn une_source_qui_repond_des_erreurs_a_plus_de_marge() {
+        let mut p = Panne::default();
+        let e = Error::Reseau("500".into());
+        for _ in 1..SUITE_ERREURS {
+            assert!(p.echec(&e).is_ok());
+        }
+        assert!(p.echec(&e).is_err());
+    }
+
+    /// Un port fermé ne répond pas : l'erreur doit le dire, c'est elle qui
+    /// arrête la passe.
+    #[test]
+    fn un_port_ferme_est_hors_ligne() {
+        let client = ClientCadence::new(ureq::Agent::new_with_defaults(), Duration::ZERO);
+        let r = client.get_json("http://127.0.0.1:9/", "essai");
+        assert!(matches!(r, Err(Error::HorsLigne(_))), "{r:?}");
     }
 }

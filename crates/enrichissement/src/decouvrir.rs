@@ -28,6 +28,7 @@ use crate::listenbrainz::{self, SortieFraiche};
 use crate::musicbrainz::completer_date;
 use rusty_music_core::db::{Library, SortieARanger};
 use rusty_music_core::error::Result;
+use rusty_music_core::http::Panne;
 
 /// Types primaires MusicBrainz qu'on garde : les vraies sorties. Un
 /// « Broadcast » ou un « Other » n'est pas une nouveauté d'artiste.
@@ -179,6 +180,7 @@ pub fn actualiser(
     avancer(&bilan);
 
     // --- 2. Voisins, artiste par artiste -------------------------------------
+    let mut panne = Panne::default();
     for (mbid, nom) in &a_faire_voisins {
         let mut voisins: Vec<(String, String, f64, String)> = match lb.artistes_similaires(mbid) {
             Ok(v) => v
@@ -192,9 +194,11 @@ pub fn actualiser(
                 bilan.echecs += 1;
                 bilan.artistes += 1;
                 avancer(&bilan);
+                panne.echec(&e)?;
                 continue;
             }
         };
+        panne.succes();
 
         // Repli : le graphe de collaboration déjà en base, aucun réseau.
         if voisins.is_empty() {

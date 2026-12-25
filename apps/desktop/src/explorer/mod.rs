@@ -35,33 +35,43 @@ pub(crate) use relief::*;
 pub(crate) use traces::*;
 pub(crate) use voisinage::*;
 
-/// Charge les empreintes si leur nombre a changé depuis la dernière fois.
+/// Charge les empreintes si elles ont changé depuis la dernière fois.
 ///
 /// Elles pèsent 55 Mo sur la bibliothèque complète : on ne les relit pas à
-/// chaque requête, mais leur nombre augmente tant que l'analyse tourne.
+/// chaque requête, mais elles bougent tant que l'analyse tourne.
 pub(crate) fn charger_vecteurs(etat: &State<Etat>) -> Result<Arc<Vec<Empreinte>>, String> {
     let lib = verrou(&etat.lib);
     let mut cache = verrou(&etat.vecteurs);
-    // Compter les empreintes, pas les points de la carte : ces derniers
+    // L'état des empreintes, pas des points de la carte : ces derniers
     // excluent les morceaux pas encore projetés, et pendant une analyse les
     // deux nombres diffèrent en permanence — le cache se croirait alors
     // périmé à chaque appel, et le graphe se reconstruirait à chaque chemin.
-    let n = lib
-        .count_embeddings(rusty_music_analysis::passe::MODELE)
+    let version = lib
+        .version_empreintes(rusty_music_analysis::passe::MODELE)
         .map_err(echec)?;
-    let a_jour = cache.valeur.as_ref().is_some_and(|v| v.len() == n);
-    if !a_jour {
-        let neuf = Arc::new(
-            lib.embeddings(rusty_music_analysis::passe::MODELE)
-                .map_err(echec)?,
-        );
-        tracing::info!(n = neuf.len(), "empreintes chargées");
-        cache.valeur = Some(neuf);
-    }
     cache.touche = Some(Instant::now());
-    Ok(Arc::clone(
-        cache.valeur.as_ref().expect("vient d'être posé"),
-    ))
+    if let Some((_, v)) = cache.valeur.as_ref().filter(|(v, _)| *v == version) {
+        return Ok(Arc::clone(v));
+    }
+    let neuf = Arc::new(
+        lib.embeddings(rusty_music_analysis::passe::MODELE)
+            .map_err(echec)?,
+    );
+    tracing::info!(n = neuf.len(), "empreintes chargées");
+    cache.valeur = Some((version, Arc::clone(&neuf)));
+    Ok(neuf)
+}
+
+/// Résumé d'un jeu d'empreintes : ce qui dit si un graphe construit dessus vaut
+/// encore. Le nombre seul ne le dit pas — un morceau peut en remplacer un autre.
+/// Quelques composantes par vecteur suffisent à les distinguer ; les lire
+/// toutes coûterait 55 Mo de parcours à chaque chemin.
+pub(crate) fn signature(vecteurs: &[Empreinte]) -> u64 {
+    rusty_music_core::db::empreinte_fnv(vecteurs.iter().flat_map(|(id, v)| {
+        id.to_le_bytes()
+            .into_iter()
+            .chain(v.iter().take(4).flat_map(|x| x.to_le_bytes()))
+    }))
 }
 
 /// Centroïdes d'empreinte par album et leurs métadonnées, mis en cache
@@ -73,15 +83,12 @@ pub(crate) fn charger_centroides_albums(
     etat: &State<Etat>,
 ) -> Result<(Arc<CentroidesAlbums>, Arc<NoeudsAlbums>), String> {
     let lib = verrou(&etat.lib);
-    let n = lib
-        .count_embeddings(rusty_music_analysis::passe::MODELE)
+    let version = lib
+        .version_empreintes(rusty_music_analysis::passe::MODELE)
         .map_err(echec)?;
 
     let mut cache = verrou(&etat.album_centroides);
-    let a_jour = cache
-        .valeur
-        .as_ref()
-        .is_some_and(|(taille, _, _)| *taille == n);
+    let a_jour = cache.valeur.as_ref().is_some_and(|(v, _, _)| *v == version);
     if !a_jour {
         let debut = std::time::Instant::now();
         let centroides = Arc::new(
@@ -100,7 +107,7 @@ pub(crate) fn charger_centroides_albums(
             ms = debut.elapsed().as_millis(),
             "centroïdes d'albums"
         );
-        cache.valeur = Some((n, centroides, noeuds));
+        cache.valeur = Some((version, centroides, noeuds));
     }
     let (_, c, no) = cache.valeur.as_ref().expect("vient d'être posé");
     let (c, no) = (Arc::clone(c), Arc::clone(no));
@@ -125,10 +132,10 @@ pub(crate) fn charger_graphe_albums(
     etat: &State<Etat>,
     centroides: &Arc<Vec<(i64, Vec<f32>)>>,
 ) -> Result<Arc<Graphe>, String> {
-    let n = centroides.len();
+    let signature = signature(centroides);
     let mut cache = verrou(&etat.album_graphe);
-    if let Some((taille, g)) = cache.valeur.as_ref() {
-        if *taille == n {
+    if let Some((s, g)) = cache.valeur.as_ref() {
+        if *s == signature {
             let g = Arc::clone(g);
             cache.touche = Some(Instant::now());
             return Ok(g);
@@ -141,11 +148,11 @@ pub(crate) fn charger_graphe_albums(
         coeurs_arriere_plan(),
     ));
     tracing::info!(
-        albums = n,
+        albums = centroides.len(),
         ms = debut.elapsed().as_millis(),
         "graphe des albums"
     );
-    cache.valeur = Some((n, Arc::clone(&g)));
+    cache.valeur = Some((signature, Arc::clone(&g)));
     cache.touche = Some(Instant::now());
     Ok(g)
 }
@@ -175,4 +182,19 @@ pub(crate) fn map_progress(etat: State<Etat>) -> Result<(i64, i64), String> {
         .map_err(echec)?
         .len() as i64;
     Ok((total - restants, total))
+}
+
+#[cfg(test)]
+mod tests_signature {
+    use super::signature;
+
+    #[test]
+    fn un_morceau_remplace_change_la_signature() {
+        let avant = vec![(1, vec![0.1, 0.2]), (2, vec![0.3, 0.4])];
+        let autre_id = vec![(1, vec![0.1, 0.2]), (3, vec![0.3, 0.4])];
+        let autre_son = vec![(1, vec![0.1, 0.2]), (2, vec![0.3, 0.5])];
+        assert_eq!(signature(&avant), signature(&avant.clone()));
+        assert_ne!(signature(&avant), signature(&autre_id));
+        assert_ne!(signature(&avant), signature(&autre_son));
+    }
 }

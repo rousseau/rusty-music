@@ -201,3 +201,14 @@ pub(crate) fn stockage_logiciel(etat: State<Etat>) -> Result<StockageLogiciel, S
         ville,
     })
 }
+
+/// Écrit `valeur` en JSON dans `cache`, d'un bloc. Un échec se note au journal
+/// et rien de plus : un cache se recalcule.
+pub(crate) fn ecrire_cache(cache: &Path, valeur: &impl serde::Serialize) {
+    let issue = serde_json::to_vec(valeur)
+        .map_err(std::io::Error::from)
+        .and_then(|octets| rusty_music_core::fichier::ecrire(cache, octets));
+    if let Err(e) = issue {
+        tracing::warn!(erreur = %e, cache = %cache.display(), "cache non écrit");
+    }
+}

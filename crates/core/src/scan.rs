@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use tracing::{debug, warn};
 use walkdir::WalkDir;
@@ -185,31 +186,93 @@ fn lire_et_ingerer(lib: &Library, a_lire: Vec<PathBuf>, jobs: usize, rep: &mut S
         // émetteur-ci en vie et la boucle ci-dessous ne rendrait pas la main.
         drop(tx);
 
-        for (path, res) in rx {
-            match res {
-                Ok(meta) => match lib.upsert(&meta) {
-                    Ok(_) => {
-                        rep.inserted += 1;
-                        debug!(path = %path.display(), "ingéré");
-                        // Un fichier qui échouait avant et se lit maintenant
-                        // — tags corrigés, remplacé — n'a plus sa place dans
-                        // la liste des échecs.
-                        let _ = lib.effacer_echec_scan(&path);
-                    }
-                    Err(e) => {
-                        rep.failed += 1;
-                        warn!(path = %path.display(), error = %e, "insertion impossible");
-                        let _ = lib.enregistrer_echec_scan(&path, &e.to_string());
-                    }
-                },
-                Err(e) => {
-                    rep.failed += 1;
-                    warn!(path = %path.display(), error = %e, "tags illisibles");
-                    let _ = lib.enregistrer_echec_scan(&path, &e.to_string());
+        // Écrire par lots : une transaction par morceau coûtait quatre fois
+        // plus. Le lot se remplit **hors** transaction — tenue pendant qu'on
+        // attend un disque lent, elle ferait patienter les écritures des
+        // autres connexions (écoutes, favoris) — et part au bout d'une
+        // seconde même incomplet, pour que le compteur affiché avance.
+        let mut lot = Vec::with_capacity(LOT_ECRITURE);
+        let mut depuis = Instant::now();
+        loop {
+            let reste = ATTENTE_LOT.saturating_sub(depuis.elapsed());
+            let ferme = match rx.recv_timeout(reste) {
+                Ok(lu) => {
+                    lot.push(lu);
+                    false
                 }
+                Err(mpsc::RecvTimeoutError::Timeout) => false,
+                Err(mpsc::RecvTimeoutError::Disconnected) => true,
+            };
+            if ferme || lot.len() >= LOT_ECRITURE || depuis.elapsed() >= ATTENTE_LOT {
+                ecrire_lot(lib, &mut lot, rep);
+                depuis = Instant::now();
+            }
+            if ferme {
+                break;
             }
         }
     });
+}
+
+/// Morceaux écrits au plus dans une même transaction, et temps au bout duquel
+/// un lot part même incomplet.
+const LOT_ECRITURE: usize = 500;
+const ATTENTE_LOT: Duration = Duration::from_secs(1);
+
+/// Écrit un lot dans une seule transaction et le vide. Si elle ne s'ouvre pas
+/// ou ne se valide pas (base occupée), le lot est réécrit morceau par morceau :
+/// une panne passagère ne doit pas en faire perdre cinq cents.
+fn ecrire_lot(lib: &Library, lot: &mut Vec<(PathBuf, Result<TrackMeta>)>, rep: &mut ScanReport) {
+    if lot.is_empty() {
+        return;
+    }
+    let ensemble = lib.conn.unchecked_transaction().and_then(|tx| {
+        let mut essai = ScanReport::default();
+        for (path, res) in lot.iter() {
+            ecrire(lib, path, res, &mut essai);
+        }
+        tx.commit()?;
+        Ok(essai)
+    });
+    match ensemble {
+        Ok(essai) => {
+            rep.inserted += essai.inserted;
+            rep.failed += essai.failed;
+        }
+        Err(e) => {
+            warn!(error = %e, "lot non écrit d'un bloc, reprise un par un");
+            for (path, res) in lot.iter() {
+                ecrire(lib, path, res, rep);
+            }
+        }
+    }
+    lot.clear();
+}
+
+/// Écrit un morceau lu, ou l'échec de sa lecture.
+fn ecrire(lib: &Library, path: &Path, lu: &Result<TrackMeta>, rep: &mut ScanReport) {
+    match lu {
+        Ok(meta) => match lib.upsert(meta) {
+            Ok(_) => {
+                rep.inserted += 1;
+                debug!(path = %path.display(), "ingéré");
+                // Un fichier qui échouait avant et se lit maintenant — tags
+                // corrigés, remplacé — n'a plus sa place dans la liste des
+                // échecs.
+                let _ = lib.effacer_echec_scan(path);
+            }
+            Err(e) => {
+                rep.failed += 1;
+                warn!(path = %path.display(), error = %e, "insertion impossible");
+                let _ = lib.enregistrer_echec_scan(path, &e.to_string());
+            }
+        },
+        Err(e) => {
+            rep.failed += 1;
+            warn!(path = %path.display(), error = %e, "tags illisibles");
+            let _ = lib.enregistrer_echec_scan(path, &e.to_string());
+        }
+    }
 }
 
 #[cfg(test)]

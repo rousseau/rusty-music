@@ -1263,11 +1263,7 @@ pub(crate) fn sections_de(etat: &State<Etat>, id: i64) -> Result<VueSections, St
         version: VERSION_SECTIONS,
         sections,
     };
-    if let Ok(o) = serde_json::to_vec(&vue) {
-        if let Err(e) = std::fs::write(&cache, o) {
-            tracing::warn!("sections : cache non écrit ({}) : {e}", cache.display());
-        }
-    }
+    ecrire_cache(&cache, &vue);
     Ok(vue)
 }
 
@@ -1591,11 +1587,7 @@ pub(crate) fn presence_du_dossier(dossier: &Path) -> Result<Vec<PresenceStem>, S
         fichiers,
         stems: resultat.clone(),
     };
-    if let Ok(o) = serde_json::to_vec(&c) {
-        if let Err(e) = std::fs::write(&cache, o) {
-            tracing::warn!("présence : cache non écrit ({}) : {e}", cache.display());
-        }
-    }
+    ecrire_cache(&cache, &c);
     Ok(resultat)
 }
 

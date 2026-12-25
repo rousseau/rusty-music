@@ -204,8 +204,11 @@ pub(crate) fn start_decouvrir(
 
             let bilan = match issue {
                 Ok(b) => format!(
-                    "{} sorties neuves, {} voisins sur {} artistes",
-                    b.sorties_neuves, b.voisins_neufs, b.artistes
+                    "{} sorties neuves, {} voisins sur {} artistes{}",
+                    b.sorties_neuves,
+                    b.voisins_neufs,
+                    b.artistes,
+                    a_reprendre(b.echecs)
                 ),
                 Err(e) => format!("échec : {e}"),
             };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Générateur pseudo-aléatoire déterministe, partagé par le module 2.
+//! Générateur pseudo-aléatoire, partagé par la file, la carte et ses chemins.
 //!
 //! xorshift64* : une vingtaine de lignes, aucune dépendance. Le déterminisme
 //! n'est pas une commodité mais une exigence — deux passes sur les mêmes
@@ -18,6 +18,23 @@ impl Alea {
         } else {
             graine
         })
+    }
+
+    /// Une suite différente à chaque appel, pour ce qui ne doit pas se rejouer :
+    /// l'aléatoire de la file, le tirage d'une playlist.
+    pub fn horloge() -> Self {
+        Self::depuis(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64),
+        )
+    }
+
+    /// Mélange en place (Fisher-Yates).
+    pub fn melanger<T>(&mut self, tranche: &mut [T]) {
+        for i in (1..tranche.len()).rev() {
+            tranche.swap(i, self.borne(i + 1));
+        }
     }
 
     /// Prochain entier 64 bits.
@@ -83,6 +100,20 @@ mod tests {
             assert_eq!(a.entier(), b.entier());
         }
         assert_ne!(Alea::depuis(7).entier(), Alea::depuis(8).entier());
+    }
+
+    #[test]
+    fn melanger_garde_les_elements_et_suit_la_graine() {
+        let melange = |graine| {
+            let mut v: Vec<u32> = (0..50).collect();
+            Alea::depuis(graine).melanger(&mut v);
+            v
+        };
+        let mut trie = melange(7);
+        assert_ne!(trie, melange(8), "deux graines, deux ordres");
+        trie.sort_unstable();
+        assert_eq!(trie, (0..50).collect::<Vec<_>>());
+        Alea::depuis(1).melanger::<u32>(&mut []);
     }
 
     #[test]

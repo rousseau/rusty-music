@@ -8171,3 +8171,25 @@ Limites : le journal ne remonte qu'à début octobre 2026, donc rien n'a plus de
 trois mois, et un morceau écouté une seule fois passe devant tous ceux qu'on a
 aimés puis quittés. C'est la formule ; à juger à l'usage quand le journal aura
 vieilli. Pas encore essayé sur la vraie bibliothèque.
+
+## Performance et rangement : fin de la revue de code — 25 déc. 2026
+
+- **Verrou de la bibliothèque** : la carte, les doublons, les morceaux isolés
+  et les statistiques lisent sur leur propre connexion ; l'écoute n'attend
+  plus. Le scan écrit par lots de 500 (ou chaque seconde) et ne tient la
+  transaction que le temps d'écrire.
+- **Lecteur** : le préchargement et l'amélioration du son décodent hors du
+  verrou ; seule la dernière demande compte.
+- **Passes réseau** (`core::http::Panne`) : arrêt après 5 échecs sans réponse
+  ou 25 erreurs de suite ; les morceaux restants seront repris.
+- **Téléchargements** : plus de limite d'une heure mais 60 s de silence, puis
+  reprise là où le flux s'est coupé (`Range`/`If-Range`). La reprise vaut au
+  sein d'un téléchargement : après un échec final, le `.partiel` est effacé.
+- **Fichiers d'état** : `core::fichier::ecrire`, écriture atomique.
+- **En commun dans `core`** : `alea`, `verrou`, `empreinte_fnv`, lectures par
+  paquets (plus de limite SQLite sur le nombre d'identifiants).
+  `transcrire_brut` est découpé en étapes.
+
+Laissés de côté : le type `File` du lecteur, les trois normalisations de titre
+(elles ne visent pas la même chose), le découpage de `parcours.js`, `echec`
+défini dans chaque app. Aucune migration.

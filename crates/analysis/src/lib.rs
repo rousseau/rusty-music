@@ -11,7 +11,6 @@
 //! **Burn** — voir `encodeur.rs`, et `scripts/preparer-modele.sh` pour la
 //! préparation du modèle qui rend cet import possible.
 
-pub mod alea;
 pub mod battements;
 pub mod chemin;
 pub mod cluster;
@@ -27,6 +26,8 @@ pub mod poids;
 pub mod projection;
 pub mod reseau;
 pub mod vocabulaire_texte;
+
+pub use rusty_music_core::alea;
 
 pub use encodeur::{Embedder, LOT};
 pub use encodeur_texte::EmbedderTexte;

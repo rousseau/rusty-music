@@ -43,16 +43,12 @@ impl Default for Client {
 
 impl Client {
     pub fn new() -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .user_agent(format!(
-                "rusty-music/{} (https://github.com/rousseau/rusty-music)",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .timeout_global(Some(Duration::from_secs(15)))
-            .build()
-            .into();
         Self {
-            http: ClientCadence::new(agent, CADENCE),
+            http: ClientCadence::presente(
+                "(https://github.com/rousseau/rusty-music)",
+                Duration::from_secs(15),
+                CADENCE,
+            ),
         }
     }
 

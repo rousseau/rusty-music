@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink};
+use rusty_music_core::alea::Alea;
 use tracing::debug;
 
 pub mod amelioration;
@@ -194,6 +195,24 @@ pub fn ouvrir(track: &Path, gain_lineaire: f32) -> Result<Box<dyn rodio::Source 
     Ok(Box::new(tampon))
 }
 
+/// Une piste à précharger, relevée par [`Player::preparer_suivante`].
+#[derive(Debug, Clone)]
+pub struct Preparation {
+    epoque: u64,
+    rang: usize,
+    /// Chemin de bibliothèque : c'est lui qui porte le gain de normalisation.
+    pub piste: PathBuf,
+    /// Fichier à ouvrir : la version HD s'il y en a une.
+    fichier: PathBuf,
+}
+
+impl Preparation {
+    /// Ouvre et décode la piste. À appeler sans tenir le verrou du lecteur.
+    pub fn ouvrir(&self, gain_lineaire: f32) -> Result<Box<dyn rodio::Source + Send>> {
+        ouvrir(&self.fichier, gain_lineaire)
+    }
+}
+
 /// Fréquence des extraits mono de l'aura (`docs/plan-balade.md`, P4) : celle
 /// d'Opus et de CLAP ; le mélangeur de la sortie la convertit.
 pub const SR_EXTRAIT: u32 = 48_000;
@@ -360,63 +379,6 @@ pub struct Instantane {
     pub volume: f32,
 }
 
-/// xorshift64* minimal, pour mélanger la file — pas de graine à retenir,
-/// contrairement à `crates/analysis::alea::Alea` : l'errance sur la carte
-/// doit rejouer identique d'une fois sur l'autre, le mélange de la file veut
-/// au contraire un tirage différent chaque fois qu'on l'active. Vingtaine de
-/// lignes, aucune dépendance nouvelle — même choix que `crates/analysis`.
-struct Rng(u64);
-
-impl Rng {
-    fn depuis(graine: u64) -> Self {
-        Rng(if graine == 0 {
-            0x9E37_79B9_7F4A_7C15
-        } else {
-            graine
-        })
-    }
-
-    fn horloge() -> Self {
-        let graine = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0);
-        Self::depuis(graine)
-    }
-
-    /// Entier dans `[0, n)`. Rend 0 si `n` est nul.
-    fn borne(&mut self, n: usize) -> usize {
-        if n == 0 {
-            return 0;
-        }
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        let x = self.0.wrapping_mul(0x2545_F491_4F6C_DD1D);
-        (x % n as u64) as usize
-    }
-}
-
-/// Mélange de Fisher-Yates.
-fn melanger_rng(tranche: &mut [PathBuf], rng: &mut Rng) {
-    for i in (1..tranche.len()).rev() {
-        let j = rng.borne(i + 1);
-        tranche.swap(i, j);
-    }
-}
-
-/// Graine fournie, pour rester testable — voir [`Rng`]. Utilisée seulement
-/// par les tests ; [`melanger`] (graine tirée de l'horloge) est la version de
-/// production.
-#[cfg(test)]
-fn melanger_avec(tranche: &mut [PathBuf], graine: u64) {
-    melanger_rng(tranche, &mut Rng::depuis(graine));
-}
-
-fn melanger(tranche: &mut [PathBuf]) {
-    melanger_rng(tranche, &mut Rng::horloge());
-}
-
 /// Déplace la piste au rang `de` pour qu'elle atterrisse au rang `a` — la
 /// ré-ordonnance manuelle par glisser-déposer du panneau. `a` s'entend comme
 /// dans `Vec::insert` : le rang visé une fois la piste retirée, pas son rang
@@ -425,7 +387,7 @@ fn melanger(tranche: &mut [PathBuf]) {
 /// (avant `verrou`), hors limites, ou identique : on ne peut plus revenir sur
 /// ce qui joue ou est déjà préparé, seule la suite se laisse réordonner.
 ///
-/// Fonction libre plutôt que méthode de [`Player`] — comme [`melanger`] —
+/// Fonction libre plutôt que méthode de [`Player`] — —
 /// pour rester testable sans périphérique audio réel.
 fn deplacer_dans(queue: &mut Vec<PathBuf>, verrou: usize, de: usize, a: usize) {
     if de == a || de >= queue.len() || a >= queue.len() {
@@ -843,6 +805,49 @@ impl Player {
         }
     }
 
+    /// Première moitié d'un préchargement qui ne tient pas le verrou pendant
+    /// l'ouverture du fichier (plusieurs secondes sur une carte SD, pendant
+    /// lesquelles ⏯ attendrait) : ce qu'il faut ouvrir, ou `None`. La suite
+    /// est [`Preparation::ouvrir`], verrou relâché, puis
+    /// [`Self::poser_suivante`].
+    ///
+    /// **Une seule préparation à la fois**, à l'appelant d'y veiller : la
+    /// réserve ne compte la piste qu'une fois posée, et un second appel
+    /// prendrait la piste d'après.
+    pub fn preparer_suivante(&mut self) -> Option<Preparation> {
+        let epoque = self.epoque;
+        let (rang, fichier) = self.a_precharger()?;
+        Some(Preparation {
+            epoque,
+            rang,
+            piste: self.queue[rang].clone(),
+            fichier,
+        })
+    }
+
+    /// Pose la source ouverte par [`Preparation::ouvrir`], ou note son échec.
+    /// Sans effet si la sortie a été vidée entre-temps (⏮, saut, nouvelle
+    /// liste) : cette piste est celle de l'ancienne file.
+    pub fn poser_suivante(
+        &mut self,
+        preparation: &Preparation,
+        ouverte: Result<Box<dyn rodio::Source + Send>>,
+    ) {
+        match ouverte {
+            Ok(source) => {
+                self.charger_precharge_si(preparation.epoque, preparation.rang, source);
+            }
+            Err(e) => {
+                // Une piste illisible n'interrompt pas la suite : la lecture
+                // passera à la suivante, et le transport le dit.
+                tracing::warn!(error = %e, "préparation de la piste suivante impossible");
+                if self.epoque == preparation.epoque {
+                    self.signaler_echec(preparation.rang, &e.to_string());
+                }
+            }
+        }
+    }
+
     /// Note que la piste de rang `rang` n'a pas pu s'ouvrir, pour que
     /// l'interface le dise. À appeler par qui ouvre hors de [`Self::completer`]
     /// (le préchargement du desktop) : la file, elle, a déjà avancé — voir
@@ -1049,12 +1054,12 @@ impl Player {
             if let Some(i) = en_boucle {
                 let mut file = self.queue.clone();
                 let courante = file.remove(i);
-                melanger(&mut file);
+                Alea::horloge().melanger(&mut file);
                 file.insert(0, courante);
                 self.reordonner(file, i, 0);
             } else {
                 let verrou = self.verrou();
-                melanger(&mut self.queue[verrou..]);
+                Alea::horloge().melanger(&mut self.queue[verrou..]);
             }
             return;
         }
@@ -1935,43 +1940,6 @@ mod tests {
             .expect("sans effet"));
         assert_eq!(player.current(), Some(pistes[1].as_path()));
         let _ = std::fs::remove_dir_all(&dossier);
-    }
-
-    #[test]
-    fn melanger_garde_le_meme_ensemble_de_pistes() {
-        let original = chemins(20);
-        let mut melangee = original.clone();
-        melanger_avec(&mut melangee, 7);
-
-        let mut a = original.clone();
-        let mut b = melangee.clone();
-        a.sort();
-        b.sort();
-        assert_eq!(a, b, "le mélange a perdu ou dupliqué une piste");
-        assert_ne!(
-            original, melangee,
-            "vingt pistes mélangées à l'identique — improbable"
-        );
-    }
-
-    #[test]
-    fn melanger_deux_graines_differentes_donnent_des_ordres_differents() {
-        let mut a = chemins(20);
-        let mut b = a.clone();
-        melanger_avec(&mut a, 1);
-        melanger_avec(&mut b, 2);
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn melanger_tolere_les_tranches_courtes() {
-        let mut vide: Vec<PathBuf> = Vec::new();
-        melanger_avec(&mut vide, 1);
-        assert!(vide.is_empty());
-
-        let mut une = chemins(1);
-        melanger_avec(&mut une, 1);
-        assert_eq!(une, chemins(1));
     }
 
     #[test]
