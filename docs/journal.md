@@ -8155,3 +8155,19 @@ libre qu'elle écrit (`place.json`), puis envoie. Le Wi-Fi ne change pas : il
 reprend les morceaux déjà présents, il lui faut donc l'ancienne valise.
 
 Limite : un envoi interrompu laisse l'iPhone sans valise jusqu'au suivant.
+
+## Morceaux oubliés : un score par morceau — 25 déc. 2026
+
+La page d'accueil savait dire quels *albums* avaient été délaissés, pas quels
+morceaux. Le score de BACH (Dias, 2014) tient en une division, jours depuis la
+dernière écoute ÷ nombre d'écoutes, et le journal `ecoute` suffit : aucune
+migration, aucune nouvelle commande. Il nourrit une rangée en tête de l'Accueil
+et une liste « Oubliés » dans Playlists (`Library::morceaux_oublies`).
+
+Deux garde-fous ajoutés au score : un mois sans écoute au moins, et deux
+morceaux par album au plus.
+
+Limites : le journal ne remonte qu'à début octobre 2026, donc rien n'a plus de
+trois mois, et un morceau écouté une seule fois passe devant tous ceux qu'on a
+aimés puis quittés. C'est la formule ; à juger à l'usage quand le journal aura
+vieilli. Pas encore essayé sur la vraie bibliothèque.

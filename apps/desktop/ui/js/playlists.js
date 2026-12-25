@@ -86,7 +86,7 @@ $("file-enregistrer-form").addEventListener("submit", async (e) => {
 });
 
 /// La vue Playlists : les listes calculées à partir des écoutes d'abord
-/// (récents, plus écoutés, favoris — seulement celles qui ont du contenu), puis
+/// (récents, plus écoutés, oubliés, favoris — seulement celles qui ont du contenu), puis
 /// les playlists enregistrées.
 async function chargerPlaylists() {
   const jeton = ++ecoute.jetonVue;

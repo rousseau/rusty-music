@@ -105,7 +105,10 @@ Les volumes réels de la bibliothèque de test les contraignent fortement :
   rangées horizontales de pochettes titrées par leur raison, stables sur la
   journée, chacune avec son « ↻ ». Un clic ouvre l'album, « ← Accueil » y
   ramène ; ni tri, ni repère A–Z, ni filtre par famille ; « Filtrer » estompe.
-  `js/accueil.js`, commande `accueil`.
+  `js/accueil.js`, commande `accueil`. En tête, une rangée de **morceaux
+  oubliés** (25 déc. 2026) : un clic sélectionne, ▶ lit la rangée à partir du
+  morceau, et la raison est écrite sous chaque titre (dernière écoute, nombre
+  d'écoutes).
 
 ## Pochettes
 
