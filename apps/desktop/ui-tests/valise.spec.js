@@ -19,10 +19,11 @@ function fauxTauri(lenteurs) {
     annee: 1990 + i, regle: i < 12 ? "recents" : "peu-ecoutes", pistes: 3,
   }));
   // Deux morceaux du même titre : seul celui qui joue est surligné.
+  // Le deuxième morceau est d'un invité : son nom s'affiche sous le titre.
   const pistes = (albumId) => ["Ouverture", "Reprise", "Ouverture"].map((titre, k) => ({
-    id: Number(albumId.slice(1)) * 10 + k, titre, artiste: null, duree_ms: 180000 + k * 1000,
+    id: Number(albumId.slice(1)) * 10 + k, titre, artiste: k === 1 ? "Invité" : null, duree_ms: 180000 + k * 1000,
   }));
-  const lecteur = { file: [], rang: null, pause: false };
+  const lecteur = { file: [], rang: null, pause: false, alea: false, repetition: "aucune" };
   const appels = [];
   window.__APPELS__ = appels;
   window.__LENTEURS__ = lenteurs || {};
@@ -31,7 +32,8 @@ function fauxTauri(lenteurs) {
     const p = lecteur.file[lecteur.rang];
     return {
       titre: p.titre, artiste: "Artiste", album: p.album, album_id: p.album_id, piste_id: p.id,
-      rang: lecteur.rang, position_ms: 42000, duree_ms: p.duree_ms, pause: lecteur.pause,
+      rang: lecteur.rang, position_ms: lecteur.position ?? 42000, duree_ms: p.duree_ms, pause: lecteur.pause,
+      alea: lecteur.alea, repetition: lecteur.repetition,
     };
   };
   const reponses = {
@@ -48,6 +50,12 @@ function fauxTauri(lenteurs) {
       lecteur.pause = false;
     },
     basculer_pause: () => { lecteur.pause = !lecteur.pause; },
+    basculer_alea: () => { lecteur.alea = !lecteur.alea; return lecteur.alea; },
+    changer_repetition: () => {
+      lecteur.repetition = { aucune: "toutes", toutes: "une", une: "aucune" }[lecteur.repetition];
+      return lecteur.repetition;
+    },
+    aller_a: ({ positionMs }) => { lecteur.position = positionMs; },
     suivante: () => { if (lecteur.rang + 1 < lecteur.file.length) lecteur.rang += 1; },
     etat_lecture: lecture,
     file_lecture: () => ({ pistes: lecteur.file, rang: lecteur.rang, retirable: 2 }),
@@ -266,4 +274,67 @@ test("les grilles demandent la vignette, l'album la pochette entière", async ({
   // L'adresse posée sur une vignette de la grille passe par `petite/`.
   const adresses = await page.evaluate(() => [pochette("a0", true), pochette("a0")]);
   expect(adresses).toEqual(["pochette://localhost/petite/a0", "pochette://localhost/a0"]);
+});
+
+test("aléatoire et répétition répondent au toucher et suivent le lecteur", async ({ page }) => {
+  await ouvrir(page, { basculer_alea: 400, changer_repetition: 400 });
+  await page.locator(".album__lire").first().click();
+  await deplier(page);
+  const alea = page.locator("#alea");
+  const repetition = page.locator("#repetition");
+  await expect(alea).toHaveAttribute("aria-pressed", "false");
+
+  await alea.click();
+  // Avant la réponse du lecteur.
+  expect(await alea.getAttribute("aria-pressed")).toBe("true");
+  await page.waitForTimeout(700);
+  await expect(alea).toHaveAttribute("aria-pressed", "true");
+
+  await repetition.click();
+  expect(await icone(page, "repetition")).toBe("#i-repeter");
+  expect(await repetition.getAttribute("aria-pressed")).toBe("true");
+  await page.waitForTimeout(700);
+  await repetition.click();
+  expect(await icone(page, "repetition")).toBe("#i-repeter-une");
+  await expect(repetition).toHaveAttribute("aria-label", "Répéter : ce morceau");
+  await page.waitForTimeout(700);
+  await repetition.click();
+  await page.waitForTimeout(700);
+  await expect(repetition).toHaveAttribute("aria-pressed", "false");
+  const tours = await page.evaluate(() => window.__APPELS__.filter((a) => a.cmd === "changer_repetition").length);
+  expect(tours).toBe(3);
+});
+
+test("le curseur reste où le doigt l'a laissé", async ({ page }) => {
+  await ouvrir(page, { aller_a: 900 });
+  await page.locator(".album__lire").first().click();
+  await deplier(page);
+  const curseur = page.locator("#l-curseur");
+  await expect(curseur).toHaveValue("233"); // 42 s sur 180
+  await curseur.evaluate((c) => {
+    c.value = 800;
+    c.dispatchEvent(new Event("input", { bubbles: true }));
+    c.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // Le lecteur n'y est pas encore : un état relu ne ramène pas le curseur.
+  await page.waitForTimeout(600);
+  await expect(curseur).toHaveValue("800");
+  await page.waitForTimeout(900);
+  await expect(curseur).toHaveValue("800");
+});
+
+test("l'album qui joue se voit dans la grille, l'album dit sa durée et ses invités", async ({ page }) => {
+  await ouvrir(page);
+  await expect(page.locator(".album--en-cours")).toHaveCount(0);
+  await page.locator(".album__lire").nth(3).click();
+  await expect(page.locator(".album--en-cours")).toHaveCount(1);
+  await expect(page.locator(".album--en-cours .album__nom")).toHaveText("Album 3");
+
+  await page.locator(".album__ouvrir").nth(3).click();
+  await expect(page.locator(".entete-album__total")).toHaveText("3 morceaux · 9 min");
+  await expect(page.locator(".piste").nth(1).locator(".piste__artiste")).toHaveText("Invité");
+  await expect(page.locator(".piste").nth(0).locator(".piste__artiste")).toHaveCount(0);
+  // De retour dans la grille, l'album est toujours marqué.
+  await page.locator("#retour").click();
+  await expect(page.locator(".album--en-cours .album__nom")).toHaveText("Album 3");
 });

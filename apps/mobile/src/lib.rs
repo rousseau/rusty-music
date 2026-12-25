@@ -32,7 +32,7 @@ use rusqlite::params;
 use rusty_music_core::loudness::{ModeGain, CIBLE_LUFS};
 use rusty_music_core::memoire::SuiviEcoute;
 use rusty_music_core::Library;
-use rusty_music_player::Player;
+use rusty_music_player::{Player, Repetition};
 use rusty_music_valise::valise;
 use serde::Serialize;
 use tauri::{Manager, State};
@@ -162,6 +162,10 @@ pub(crate) struct EtatLecture {
     pub position_ms: u64,
     pub duree_ms: Option<u64>,
     pub pause: bool,
+    /// Lecture aléatoire de ce qui reste de la file.
+    pub alea: bool,
+    /// « aucune », « toutes » ou « une » (`Repetition::nom`).
+    pub repetition: &'static str,
     /// Pochette de l'album dans la valise, pour « En cours de lecture ».
     #[serde(skip)]
     pub pochette: Option<PathBuf>,
@@ -682,6 +686,41 @@ fn aller_a(etat: State<Etat>, position_ms: u64) -> Result<(), String> {
     transport(&etat, Geste::AllerA(Duration::from_millis(position_ms)))
 }
 
+/// Bascule la lecture aléatoire : ce qui n'est pas encore confié à la sortie
+/// est mélangé, et l'ordre d'avant revient quand on la coupe. Rend le nouvel
+/// état. Retenu avec la session, comme sur le bureau.
+#[tauri::command(async)]
+fn basculer_alea(etat: State<Etat>) -> bool {
+    let mut garde = verrou(&etat.player);
+    let Some(player) = garde.as_mut() else {
+        return false;
+    };
+    let actif = !player.alea();
+    player.set_alea(actif);
+    actif
+}
+
+/// Passe à la répétition suivante : aucune, toute la file, le morceau. Rend
+/// son nom (`Repetition::nom`).
+#[tauri::command(async)]
+fn changer_repetition(etat: State<Etat>) -> &'static str {
+    let mut garde = verrou(&etat.player);
+    let Some(player) = garde.as_mut() else {
+        return Repetition::Aucune.nom();
+    };
+    let suivante = repetition_suivante(player.repetition());
+    player.set_repetition(suivante);
+    suivante.nom()
+}
+
+fn repetition_suivante(r: Repetition) -> Repetition {
+    match r {
+        Repetition::Aucune => Repetition::Toutes,
+        Repetition::Toutes => Repetition::Une,
+        Repetition::Une => Repetition::Aucune,
+    }
+}
+
 /// Met l'album à la suite de la file — ou le lance si rien ne joue.
 #[tauri::command]
 async fn ajouter_album(app: tauri::AppHandle, album_id: String) -> Result<(), String> {
@@ -810,7 +849,7 @@ fn retirer_de_la_file(etat: State<Etat>, rang: usize) -> Result<(), String> {
 
 /// Ce qui joue, avec ses métadonnées ; `None` si rien ne joue.
 pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
-    let (chemin, rang, position, duree, pause) = {
+    let (chemin, rang, position, duree, pause, alea, repetition) = {
         let garde = verrou(&etat.player);
         let player = garde.as_ref()?;
         if player.is_finished() {
@@ -822,6 +861,8 @@ pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
             player.position(),
             player.duree_courante(),
             player.is_paused(),
+            player.alea(),
+            player.repetition().nom(),
         )
     };
     let valise = verrou(&etat.valise);
@@ -858,6 +899,8 @@ pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
         position_ms: position.as_millis() as u64,
         duree_ms: duree.map(|d| d.as_millis() as u64),
         pause,
+        alea,
+        repetition,
         pochette,
     })
 }
@@ -1094,6 +1137,8 @@ pub fn run() {
             suivante,
             precedente,
             aller_a,
+            basculer_alea,
+            changer_repetition,
             etat_lecture,
             selections::selections,
             selections::pistes_playlist,
@@ -1151,6 +1196,17 @@ mod tests {
         assert!(place["libre"].as_u64().unwrap() > 0);
         assert!(place["le"].as_u64().unwrap() > 0);
         std::fs::remove_dir_all(&dossier).unwrap();
+    }
+
+    #[test]
+    fn la_repetition_fait_le_tour_des_trois_modes() {
+        let mut r = Repetition::Aucune;
+        let mut vus = Vec::new();
+        for _ in 0..3 {
+            r = repetition_suivante(r);
+            vus.push(r.nom());
+        }
+        assert_eq!(vus, ["toutes", "une", "aucune"]);
     }
 
     #[test]
