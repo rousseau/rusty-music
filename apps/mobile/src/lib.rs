@@ -154,6 +154,9 @@ pub(crate) struct EtatLecture {
     pub artiste: Option<String>,
     pub album: Option<String>,
     pub album_id: Option<String>,
+    /// Identifiant du morceau dans la base ouverte : l'écran surligne la ligne
+    /// qui joue par lui, pas par son titre (deux morceaux peuvent le partager).
+    pub piste_id: Option<i64>,
     /// Rang dans la file : l'écran de la file suit la piste en cours.
     pub rang: usize,
     pub position_ms: u64,
@@ -823,11 +826,11 @@ pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
     };
     let valise = verrou(&etat.valise);
     let v = valise.as_ref()?;
-    let (titre, artiste, album, album_id, pochette) = v
+    let (titre, artiste, album, album_id, pochette, piste_id) = v
         .lib
         .conn
         .query_row(
-            "SELECT t.title, t.artist, t.album, f.album_id, a.pochette
+            "SELECT t.title, t.artist, t.album, f.album_id, a.pochette, t.id
                FROM tracks t LEFT JOIN valise_fichier f ON f.track_id = t.id
                              LEFT JOIN valise_album a ON a.id = f.album_id
               WHERE t.path = ?1",
@@ -839,6 +842,7 @@ pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
                     r.get(2)?,
                     r.get(3)?,
                     r.get::<_, Option<String>>(4)?,
+                    r.get(5)?,
                 ))
             },
         )
@@ -849,6 +853,7 @@ pub(crate) fn lecture_courante(etat: &Etat) -> Option<EtatLecture> {
         artiste,
         album,
         album_id,
+        piste_id,
         rang,
         position_ms: position.as_millis() as u64,
         duree_ms: duree.map(|d| d.as_millis() as u64),
