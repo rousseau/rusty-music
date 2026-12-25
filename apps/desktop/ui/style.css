@@ -3412,3 +3412,40 @@ button.parcours-autour__artiste:hover { border-color: var(--accent); }
 .parcours-autour__sens { align-self: center; min-width: 140px; color: var(--mut); font-size: 12px; font-style: italic; }
 .parcours-autour__section > .parcours-autour__rangee + .parcours-autour__rangee { margin-top: 8px; }
 .parcours-autour__note { margin: 0; color: var(--mut); font-size: 12px; }
+
+/* Les racines (`js/racines.js`) : les influences en arbre, dans Autour. Les
+   positions viennent du script ; la pousse et la sève sont ici et dans le SVG. */
+.parcours-racines { position: relative; margin-top: 6px; }
+.parcours-racines svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.parcours-racines__sol { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+.parcours-racines__coeur {
+  position: absolute; transform: translate(-50%, -50%); max-width: 60%; padding: 2px 12px; border-radius: 999px;
+  font-family: var(--serif); font-size: var(--t-titre); font-weight: 500; color: var(--txt); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  background: var(--panel); box-shadow: 0 0 34px 14px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.parcours-racines__branche { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; opacity: .8; }
+.parcours-racines__branche--ailleurs { stroke: var(--mut); stroke-width: 1.1; opacity: .5; }
+.parcours-racines__seve { fill: var(--txt); }
+.parcours-autour__artiste.parcours-racines__noeud {
+  position: absolute; transform: translate(-50%, -50%); display: block; max-width: 150px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.parcours-autour__artiste.parcours-racines__noeud[hidden] { display: none; }
+.parcours-racines__noeud.parcours-autour__artiste--ailleurs { border-style: dashed; background: var(--panel); }
+.parcours-racines__sens { position: absolute; right: 0; min-width: 0; }
+.parcours-racines__sens--haut { top: 0; }
+.parcours-racines__sens--bas { bottom: 0; }
+.parcours-racines--pousse .parcours-racines__branche {
+  stroke-dasharray: 1; stroke-dashoffset: 1;
+  animation: racines-pousse 1.1s cubic-bezier(.2, .7, .2, 1) var(--retard, 0s) forwards;
+}
+.parcours-racines--pousse .parcours-racines__noeud {
+  opacity: 0; animation: racines-eclot .5s ease-out calc(var(--retard, 0s) + .7s) forwards;
+}
+@keyframes racines-pousse { to { stroke-dashoffset: 0; } }
+@keyframes racines-eclot { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .parcours-racines--pousse .parcours-racines__branche { animation: none; stroke-dasharray: none; }
+  .parcours-racines--pousse .parcours-racines__noeud { animation: none; opacity: 1; }
+}

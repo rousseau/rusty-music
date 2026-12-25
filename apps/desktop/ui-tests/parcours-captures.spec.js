@@ -165,6 +165,10 @@ test("parcours, autour d'un album", async ({ page }) => {
   await page.locator("#grille .album__lecture").nth(3).click({ force: true });
   await expect(page.locator("#parcours-autour")).toBeVisible({ timeout: 15000 });
   await expect(page.locator(".parcours-autour__section")).toHaveCount(5);
+  // Les racines : une branche par influence, les artistes de la bibliothèque cliquables.
+  await expect(page.locator(".parcours-racines__branche")).toHaveCount(5);
+  await expect(page.locator("button.parcours-racines__noeud")).toHaveCount(2);
+  await expect(page.locator(".parcours-racines__sens--bas")).toHaveText("a été influencé par");
   await page.waitForTimeout(800);
   await page.locator(".parcours-autour__album").nth(2).hover();
   await page.waitForTimeout(300);
