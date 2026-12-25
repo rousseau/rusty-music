@@ -1513,6 +1513,12 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
 @keyframes fils-tend { from { transform: scaleX(0); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .fils__fil { animation: none; } }
 
+/* La toile (`js/toile.js`) : la grille d'artistes en réseau d'influences. Elle
+   tient dans la hauteur de la grille, sans défiler. */
+.toile { position: absolute; inset: 0; padding: 0 var(--gouttiere); overflow: hidden; }
+.toile__note { margin: 10px 0 0; font-size: var(--t-legende); color: var(--mut); }
+.toile__canevas { display: block; width: 100%; }
+
 /* ---------- carte (mode Explorer) ---------- */
 .carte { flex: 1; position: relative; min-height: 0; }
 .carte canvas { display: block; width: 100%; height: 100%; cursor: grab; }

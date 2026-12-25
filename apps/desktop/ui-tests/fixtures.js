@@ -170,6 +170,7 @@ const fixtures = {
   artist_links: [],
   // Les influences d'après Wikidata (« Autour ») : aucune dans la base de test.
   influences_artiste: { qid: "", liste: [] },
+  toile_influences: [],
   completer_lancer: null,
   completer_arreter: () => {},
   completer_annuler: 0,

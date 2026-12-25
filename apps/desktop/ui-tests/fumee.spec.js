@@ -3530,3 +3530,34 @@ test("Les fils du temps : la grille d'artistes en frise, un fil par artiste, une
   await expect(page.locator(".fils")).toBeHidden();
   await expect(page.locator("#grille .album").first()).toBeVisible();
 });
+
+test("La toile : la grille d'artistes en réseau d'influences, demandé à Wikidata au clic", async ({ page }) => {
+  // Deux artistes avec MBID, l'un a influencé l'autre.
+  await page.evaluate(() => {
+    window.__FIXTURES__.artists = [
+      { name: "Les Essais", mbid: "aaaaaaaa-0000-4000-8000-000000000001", tracks: 3, albums: 2 },
+      { name: "Orchestre Témoin", mbid: "aaaaaaaa-0000-4000-8000-000000000002", tracks: 2, albums: 1 },
+    ];
+    window.__FIXTURES__.toile_influences = [
+      { de: "aaaaaaaa-0000-4000-8000-000000000001", vers: "aaaaaaaa-0000-4000-8000-000000000002" },
+      // Un bout hors bibliothèque : écarté.
+      { de: "aaaaaaaa-0000-4000-8000-000000000009", vers: "aaaaaaaa-0000-4000-8000-000000000002" },
+    ];
+  });
+  await page.click('[data-vuelib="artistes"]');
+  expect((await appels(page, "toile_influences")).length).toBe(0);
+  await page.click("#toile");
+  await expect(page.locator("#toile")).toHaveAttribute("aria-pressed", "true");
+  const canevas = page.locator(".toile__canevas");
+  await expect(canevas).toBeVisible();
+  await expect(canevas).toHaveAttribute("data-noeuds", "2");
+  await expect(canevas).toHaveAttribute("data-liens", "1");
+  await expect(page.locator(".toile__note")).toContainText("2 artistes reliés par 1 influences");
+  expect((await appels(page, "toile_influences")).length).toBe(1);
+  // Les fils l'éteignent ; y revenir ne redemande rien.
+  await page.click("#fils");
+  await expect(page.locator(".toile")).toBeHidden();
+  await page.click("#toile");
+  await expect(canevas).toBeVisible();
+  expect((await appels(page, "toile_influences")).length).toBe(1);
+});

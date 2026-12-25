@@ -18,6 +18,7 @@ import { tracerRouteSurCarte } from "./explorer/chemins.js";
 import { ouvrirParcours } from "./parcours.js";
 import { fleurArtiste } from "./herbier.js";
 import { dessinerFils } from "./fils.js";
+import { dessinerToile } from "./toile.js";
 import {
   cleAlbum, estRetenu, lignesCourantes,
 } from "./ecouter-familles.js";
@@ -400,6 +401,42 @@ grille.appendChild(grilleFils);
 // Ce que la frise montre déjà : `dessinerGrille` est rappelé à chaque cran de
 // défilement, la frise n'est refaite que si ses lignes ou le filtre changent.
 let filsDessines = null;
+// La toile (`js/toile.js`) : le réseau d'influences, à la même place. Ses liens
+// sont demandés une fois par session (le moteur les garde aussi).
+const grilleToile = document.createElement("div");
+grilleToile.className = "toile";
+grilleToile.hidden = true;
+grille.appendChild(grilleToile);
+let toileDessinee = null; // { lignes, defaire }
+let liensToile = null;
+
+function majToile() {
+  if (toileDessinee?.lignes === vue.lignes) return;
+  toileDessinee?.defaire?.();
+  const lignes = vue.lignes;
+  toileDessinee = { lignes, defaire: null };
+  grilleToile.replaceChildren();
+  const attente = document.createElement("p");
+  attente.className = "toile__note";
+  attente.textContent = "Wikidata est interrogé sur les influences entre tes artistes…";
+  grilleToile.appendChild(attente);
+  liensToile ??= invoke("toile_influences", { contact: contactMb() });
+  liensToile.then(
+    (liens) => {
+      if (toileDessinee?.lignes !== lignes || !ecoute.toile) return;
+      toileDessinee.defaire = dessinerToile(grilleToile, lignes, liens, {
+        teinte: teinteNom,
+        ouvrir: activer,
+      });
+    },
+    (err) => {
+      liensToile = null; // hors ligne : le prochain geste réessaie
+      toileDessinee = null;
+      remonter(err, "toile_influences");
+      attente.textContent = "Wikidata n'a pas répondu : la toile a besoin du réseau.";
+    },
+  );
+}
 
 function colonnesGrille() {
   const larg = grille.clientWidth - 2 * GRILLE_PAD;
@@ -423,8 +460,16 @@ function cleCarteGrille(item) {
 
 function dessinerGrille() {
   const fils = vue.quoi === "artistes" && ecoute.fils;
-  grilleSocle.hidden = fils;
+  const toile = vue.quoi === "artistes" && ecoute.toile;
+  grilleSocle.hidden = fils || toile;
   grilleFils.hidden = !fils;
+  grilleToile.hidden = !toile;
+  if (toile) {
+    majToile();
+    return;
+  }
+  toileDessinee?.defaire?.();
+  toileDessinee = null;
   if (fils) {
     // Tous les artistes, filtre compris : la frise estompe, elle ne retire pas.
     const cle = `${ecoute.filtre}`;

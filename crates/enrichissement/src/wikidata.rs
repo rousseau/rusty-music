@@ -69,6 +69,18 @@ pub struct Influences {
     pub liste: Vec<Influence>,
 }
 
+/// Un lien de la toile : `de` a influencé `vers`, tous deux par leur MBID.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct LienInfluence {
+    pub de: String,
+    pub vers: String,
+}
+
+/// Artistes par requête de [`Client::toile`] : l'URL d'un GET reste sous les
+/// 8 ko que le service accepte (un MBID fait 36 caractères, 39 une fois cité).
+const LOT_TOILE: usize = 120;
+
 pub struct Client {
     http: ClientCadence,
 }
@@ -97,9 +109,7 @@ impl Client {
 
     /// Les influences de l'artiste `mbid`, dans les deux sens.
     pub fn influences(&self, mbid: &str) -> Result<Influences> {
-        // Un MBID n'a que des chiffres hexadécimaux et des tirets : rien à
-        // échapper, mais on refuse le reste plutôt que de l'injecter.
-        if mbid.is_empty() || !mbid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        if !mbid_sur(mbid) {
             return Ok(Influences::default());
         }
         let url = format!(
@@ -112,6 +122,70 @@ impl Client {
             .map(|v| influences_de(&v))
             .unwrap_or_default())
     }
+
+    /// La toile : toutes les influences **entre** les artistes `mbids`, en
+    /// quelques requêtes (une par lot de [`LOT_TOILE`]) au lieu d'une par
+    /// artiste. Un lien n'est gardé que si ses deux bouts sont dans `mbids`.
+    pub fn toile(&self, mbids: &[String]) -> Result<Vec<LienInfluence>> {
+        let surs: Vec<&String> = mbids.iter().filter(|m| mbid_sur(m)).collect();
+        let connus: std::collections::HashSet<&str> = surs.iter().map(|m| m.as_str()).collect();
+        let mut liens = Vec::new();
+        for lot in surs.chunks(LOT_TOILE) {
+            let url = format!(
+                "https://query.wikidata.org/sparql?format=json&query={}",
+                encoder(&requete_toile(lot))
+            );
+            if let Some(v) = self.http.get_json(&url, "wikidata")? {
+                for l in liens_de(&v) {
+                    if connus.contains(l.de.as_str())
+                        && connus.contains(l.vers.as_str())
+                        && l.de != l.vers
+                        && !liens.contains(&l)
+                    {
+                        liens.push(l);
+                    }
+                }
+            }
+        }
+        Ok(liens)
+    }
+}
+
+/// Un MBID n'a que des chiffres hexadécimaux et des tirets : on refuse le
+/// reste plutôt que de l'injecter dans une requête.
+fn mbid_sur(mbid: &str) -> bool {
+    !mbid.is_empty() && mbid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// « Qui, parmi ce lot, a été influencé par un artiste qui a un MBID ? »
+fn requete_toile(lot: &[&String]) -> String {
+    let valeurs: Vec<String> = lot.iter().map(|m| format!("\"{m}\"")).collect();
+    format!(
+        r#"SELECT ?vers ?de WHERE {{
+  VALUES ?vers {{ {} }}
+  ?artiste wdt:P434 ?vers .
+  ?artiste wdt:P737 ?autre .
+  ?autre wdt:P434 ?de .
+}}"#,
+        valeurs.join(" ")
+    )
+}
+
+/// Les liens d'une réponse de [`requete_toile`].
+pub fn liens_de(v: &Value) -> Vec<LienInfluence> {
+    let lignes = v["results"]["bindings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    lignes
+        .iter()
+        .filter_map(|l| {
+            Some(LienInfluence {
+                de: l["de"]["value"].as_str()?.to_string(),
+                vers: l["vers"]["value"].as_str()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 fn requete(mbid: &str) -> String {
@@ -246,6 +320,26 @@ mod tests {
         let c = Client::new("");
         let i = c.influences("\" } . ?x ?y ?z . {").unwrap();
         assert_eq!(i, Influences::default());
+    }
+
+    #[test]
+    fn la_toile_lit_les_liens_et_ecarte_les_mbid_douteux() {
+        let v = json!({ "results": { "bindings": [
+            { "vers": { "value": "a" }, "de": { "value": "b" } },
+            { "vers": { "value": "a" } },
+        ]}});
+        assert_eq!(
+            liens_de(&v),
+            vec![LienInfluence {
+                de: "b".into(),
+                vers: "a".into()
+            }]
+        );
+        // Rien de sûr à demander : aucune requête ne part.
+        let c = Client::new("");
+        assert!(c.toile(&["\" } . {".to_string()]).unwrap().is_empty());
+        let a = "a74b1b7f-71a5-4011-9441-d0b5e4122711".to_string();
+        assert!(requete_toile(&[&a]).contains(&format!("\"{a}\"")));
     }
 
     /// En direct (réseau) : `cargo test -p rusty-music-enrichissement -- --ignored wikidata`.

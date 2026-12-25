@@ -268,6 +268,9 @@ fois, quand la tuile arrive, et pas du tout avec `prefers-reduced-motion`.
 Même décision pour **les fils du temps** (`js/fils.js`) : la même grille en
 frise, un fil par artiste tendu de son premier à son dernier album, une perle
 par album ; le fil se tend une fois à l'arrivée, rien d'autre ne bouge.
+Et pour **la toile** (`js/toile.js`) : la même grille en réseau d'influences
+(Wikidata, demandé au clic) ; les points glissent une fois à leur place, puis
+seul le survol change l'image (la lignée s'allume).
 
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé

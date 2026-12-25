@@ -1070,6 +1070,7 @@ fn main() {
             popularites,
             artist_links,
             influences_artiste,
+            toile_influences,
             start_decouvrir,
             decouvrir_state,
             decouvrir_feed,
