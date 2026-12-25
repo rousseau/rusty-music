@@ -3490,6 +3490,7 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   }
   // Constellation : un voisin cliqué passe au centre ; le chemin va dans la file.
   await page.click('[data-parcours="constellation"]');
+  await expect(page.locator("#parcours-ciel")).toBeVisible(); // à l'image suivante
   await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
   const voisin = page.locator(".ciel__astre:not(.ciel__astre--centre)");
   await expect(page.locator("#ciel-ensuite")).toBeHidden();
@@ -3502,6 +3503,7 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
   // Pochette : un clic sur le disque va à cet instant, à côté ne fait rien.
   await page.click('[data-parcours="pochette"]');
+  await expect(page.locator("#disque-canevas")).toBeVisible();
   await expect(page.locator("#disque-titre")).toHaveText(PISTES[0].album);
   await page.waitForTimeout(200);
   const nSauts = async () => (await appels(page, "seek")).length, avantDisque = await nSauts();
