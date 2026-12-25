@@ -44,7 +44,7 @@ import { lecture } from "./etat-lecture.js";
 import { ouvrirAlbumsArtiste, poser, scrollActuel, selectionner } from "./ecouter.js";
 import { artistesDecouvrables, chargerArtistesDecouvrir, contactMb } from "./decouvrir.js";
 import { ouvrirAlbumDePiste } from "./vues.js";
-import { demarrerLecture, dessinerFile } from "./lecteur.js";
+import { accorderTransport, demarrerLecture, dessinerFile } from "./lecteur.js";
 import { dedans } from "./dedans.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
@@ -1452,6 +1452,7 @@ function dessinerParcours(t) {
   mur.hidden = page !== "artistes";
   autourEl.hidden = page !== "autour";
   $("parcours-dedans").hidden = page !== "dedans";
+  if (page !== "dedans") accorderTransport(null);
   if (page) {
     const ou = ouEnEst(ms);
     if (page === "dedans") dedans(ms[ou.rang], parcours.points, parcours.familles);
@@ -1520,7 +1521,10 @@ function lancer() {
 }
 
 document.addEventListener("visibilitychange", lancer);
-new MutationObserver(lancer).observe(vueEl, { attributes: true, attributeFilter: ["hidden"] });
+new MutationObserver(() => {
+  if (vueEl.hidden) accorderTransport(null); // la barre de lecture reprend ses couleurs
+  lancer();
+}).observe(vueEl, { attributes: true, attributeFilter: ["hidden"] });
 
 /* ------------------------------------------------------------ gestes */
 

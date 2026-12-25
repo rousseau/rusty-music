@@ -194,8 +194,6 @@ fn exporter_les_types_des_commandes() {
             spectre_transport,
             grille_lecture,
             forme_lecture,
-            decors::decors,
-            decors::decor,
             stems_existants,
             stems_decompter,
             etat_transcription,

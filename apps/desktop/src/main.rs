@@ -37,7 +37,6 @@ mod bibliotheque;
 mod coach;
 mod coach_basse;
 mod creer;
-mod decors;
 mod decouvrir;
 mod ecouter;
 mod editions;
@@ -1196,8 +1195,6 @@ fn main() {
             spectre_transport,
             grille_lecture,
             forme_lecture,
-            decors::decors,
-            decors::decor,
             start_superres,
             superres_state,
             superres_disponible,
