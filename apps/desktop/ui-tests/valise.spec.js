@@ -87,6 +87,12 @@ async function glisser(page, x0, x1, y) {
   }, [x0, x1, y]);
 }
 
+/** Déplie le lecteur (barre basse → lecteur complet). */
+async function deplier(page) {
+  await page.locator("#l-piste").click();
+  await expect(page.locator("#lecteur")).toHaveClass(/lecteur--deplie/);
+}
+
 const icone = (page, id) => page.locator(`#${id} use`).getAttribute("href");
 
 test("la valise s'ouvre, un toucher lance l'album", async ({ page }) => {
@@ -99,7 +105,9 @@ test("la valise s'ouvre, un toucher lance l'album", async ({ page }) => {
   await expect(page.locator("#lecteur")).toBeVisible();
   await expect(page.locator("#l-titre")).toHaveText("Ouverture");
   await expect(page.locator("body")).toHaveClass(/avec-lecteur/);
-  // Ni ordinateur joignable ni catalogue ouvert : leurs boutons restent cachés.
+  // Ni ordinateur joignable ni catalogue ouvert : leurs boutons restent
+  // cachés, même lecteur déplié.
+  await deplier(page);
   await expect(page.locator("#vers-mac")).toBeHidden();
   await expect(page.locator("#esprit")).toBeHidden();
   await expect(page.locator("#file")).toBeVisible();
@@ -110,15 +118,17 @@ test("pause répond au toucher, sans attendre le lecteur", async ({ page }) => {
   await ouvrir(page, { basculer_pause: 1500 });
   await page.locator(".album__lire").first().click();
   await expect(page.locator("#lecteur")).toBeVisible();
-  expect(await icone(page, "pause")).toBe("#i-pause");
+  expect(await icone(page, "c-pause")).toBe("#i-pause");
 
-  await page.locator("#pause").click();
+  await page.locator("#c-pause").click();
   // Le lecteur n'a pas encore répondu : l'icône a déjà changé, et l'état
-  // relu entre-temps (encore « en lecture ») ne la fait pas revenir.
-  expect(await icone(page, "pause")).toBe("#i-lecture");
+  // relu entre-temps (encore « en lecture ») ne la fait pas revenir. Le
+  // bouton du lecteur déplié suit celui de la barre.
+  expect(await icone(page, "c-pause")).toBe("#i-lecture");
   await page.waitForTimeout(450);
+  expect(await icone(page, "c-pause")).toBe("#i-lecture");
   expect(await icone(page, "pause")).toBe("#i-lecture");
-  await expect(page.locator("#pause")).toHaveAttribute("aria-label", "Lecture");
+  await expect(page.locator("#c-pause")).toHaveAttribute("aria-label", "Lecture");
 });
 
 test("un bouton touché est occupé : un second toucher n'empile rien", async ({ page }) => {
@@ -140,7 +150,7 @@ test("le morceau en cours est surligné par son identifiant", async ({ page }) =
   // « Ouverture » est deux fois dans l'album : seule la troisième ligne joue.
   await expect(page.locator(".piste--en-cours")).toHaveCount(1);
   await expect(page.locator(".piste").nth(2)).toHaveClass(/piste--en-cours/);
-  await page.locator("#suivante").click();
+  await page.locator("#c-suivante").click();
   await expect(page.locator(".piste--en-cours")).toHaveCount(1);
 });
 
@@ -172,8 +182,12 @@ test("glisser depuis le bord gauche revient en arrière", async ({ page }) => {
 test("la file s'ouvre et se referme du même bouton", async ({ page }) => {
   await ouvrir(page);
   await page.locator(".album__lire").first().click();
+  await deplier(page);
   await page.locator("#file").click();
   await expect(page.locator(".piste-file")).toHaveCount(3);
+  // Changer d'écran replie le lecteur.
+  await expect(page.locator("#lecteur")).not.toHaveClass(/lecteur--deplie/);
+  await deplier(page);
   await page.locator("#file").click();
   await expect(page.locator(".album")).toHaveCount(30);
 });
@@ -191,4 +205,65 @@ test("un message se voit où que soit le défilement", async ({ page }) => {
   expect(m.y + m.height).toBeLessThanOrEqual(l.y);
   await message.click();
   await expect(message).toBeHidden();
+});
+
+test("le lecteur est une barre basse, qui se déplie et se replie", async ({ page }) => {
+  await ouvrir(page);
+  await page.locator(".album__lire").first().click();
+  const lecteur = page.locator("#lecteur");
+  await expect(lecteur).toBeVisible();
+  // Repliée : pochette, titre, pause et suivante ; ni curseur ni précédente.
+  const barre = await lecteur.boundingBox();
+  expect(barre.height).toBeLessThan(80);
+  await expect(page.locator("#c-pause")).toBeVisible();
+  await expect(page.locator("#c-suivante")).toBeVisible();
+  await expect(page.locator("#l-curseur")).toBeHidden();
+  await expect(page.locator("#precedente")).toBeHidden();
+  // Le contenu ne réserve que la place de la barre.
+  const marge = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("contenu")).paddingBottom));
+  expect(marge).toBeLessThan(120);
+
+  await deplier(page);
+  await expect(page.locator("#l-curseur")).toBeVisible();
+  await expect(page.locator("#precedente")).toBeVisible();
+  await expect(page.locator("#c-pause")).toBeHidden();
+  await expect(page.locator("#l-piste")).toHaveAttribute("aria-expanded", "true");
+
+  // La poignée le replie ; faire défiler la page aussi.
+  await page.locator("#l-replier").click();
+  await expect(lecteur).not.toHaveClass(/lecteur--deplie/);
+  await deplier(page);
+  await page.evaluate(() => window.scrollTo(0, 300));
+  await expect(lecteur).not.toHaveClass(/lecteur--deplie/);
+
+  // Déplié, toucher le titre mène à l'album du morceau.
+  await deplier(page);
+  await page.locator("#l-piste").click();
+  await expect(page.locator(".entete-album__nom")).toHaveText("Album 0");
+  await expect(lecteur).not.toHaveClass(/lecteur--deplie/);
+});
+
+test("la valise de l'iPhone se cherche", async ({ page }) => {
+  await ouvrir(page);
+  const champ = page.locator(".recherche");
+  await expect(champ).toBeVisible();
+  await champ.fill("album 2");
+  // « Album 2 » et « Album 20 » à « Album 29 ».
+  await expect(page.locator(".album")).toHaveCount(11);
+  await champ.fill("artiste z");
+  await expect(page.locator(".album")).toHaveCount(1);
+  await champ.fill("introuvable");
+  await expect(page.locator(".album")).toHaveCount(0);
+  await expect(page.locator(".vide")).toContainText("introuvable");
+  await champ.fill("");
+  await expect(page.locator(".album")).toHaveCount(30);
+});
+
+test("les grilles demandent la vignette, l'album la pochette entière", async ({ page }) => {
+  await ouvrir(page);
+  const grille = await page.locator(".album__pochette").first().evaluate((i) => i.dataset.album);
+  expect(grille).toBe("a0");
+  // L'adresse posée sur une vignette de la grille passe par `petite/`.
+  const adresses = await page.evaluate(() => [pochette("a0", true), pochette("a0")]);
+  expect(adresses).toEqual(["pochette://localhost/petite/a0", "pochette://localhost/a0"]);
 });

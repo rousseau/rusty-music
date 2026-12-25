@@ -9,6 +9,7 @@
 //!   valise.json          manifeste (format, date, règles, albums)
 //!   base.sqlite          base réduite : même schéma que le bureau
 //!   pochettes/<id>.jpg   une par album, 600 px au plus
+//!   vignettes/<id>.jpg   la même en 300 px, pour les grilles du téléphone
 //!   audio/<id>/NN - Titre.ext
 //! ```
 //!
@@ -35,6 +36,15 @@ pub const VERSION_FORMAT: u32 = 1;
 
 /// Côté le plus long d'une pochette exportée, en pixels.
 pub const POCHETTE_MAX: u32 = 600;
+
+/// Côté le plus long d'une vignette de valise (`vignettes/<id>.jpg`), écrite
+/// à côté de la pochette entière : la grille du téléphone montre des carrés
+/// d'une centaine de points (trois pixels par point), la pochette de
+/// [`POCHETTE_MAX`] ne sert qu'à l'écran d'un album et à l'écran verrouillé.
+pub const VIGNETTE_MAX: u32 = 300;
+
+/// Dossier des vignettes dans une valise.
+pub const DOSSIER_VIGNETTES: &str = "vignettes";
 
 /// Côté le plus long d'une vignette du catalogue ([`preparer_catalogue`]) :
 /// toute la bibliothèque, quelques milliers d'albums, à parcourir sur un
@@ -807,23 +817,49 @@ fn maintenant() -> i64 {
         .unwrap_or(0)
 }
 
-/// La pochette d'un album, réduite à `max` pixels et écrite en JPEG.
-/// Rend l'extension écrite, `None` si l'album n'a pas de pochette lisible.
-fn ecrire_pochette(lib: &Library, piste: &Path, sans_ext: &Path, max: u32) -> Option<PathBuf> {
+/// La pochette d'un album, réduite à `max` pixels et écrite en JPEG à
+/// `sans_ext` ; avec `vignette`, la même en [`VIGNETTE_MAX`] pixels, si la
+/// pochette écrite est plus grande (sinon elle sert déjà de vignette).
+/// Rend le chemin écrit, `None` si l'album n'a pas de pochette lisible.
+fn ecrire_pochette(
+    lib: &Library,
+    piste: &Path,
+    sans_ext: &Path,
+    max: u32,
+    vignette: Option<&Path>,
+) -> Option<PathBuf> {
     let cover = lib.lire_pochette(piste).ok()??;
-    let image = image::load_from_memory(&cover.data).ok()?;
-    let image = if image.width() > max || image.height() > max {
+    let image = reduire(image::load_from_memory(&cover.data).ok()?, max);
+    let chemin = sans_ext.with_extension("jpg");
+    ecrire_jpeg(&image, &chemin)?;
+    if let Some(sans_ext) = vignette {
+        if image.width() > VIGNETTE_MAX || image.height() > VIGNETTE_MAX {
+            // Une vignette manquée n'est pas une pochette manquée : le
+            // téléphone montre alors la pochette entière.
+            let _ = ecrire_jpeg(
+                &reduire(image, VIGNETTE_MAX),
+                &sans_ext.with_extension("jpg"),
+            );
+        }
+    }
+    Some(chemin)
+}
+
+/// `image` ramenée à `max` pixels de côté au plus, proportions gardées.
+fn reduire(image: image::DynamicImage, max: u32) -> image::DynamicImage {
+    if image.width() > max || image.height() > max {
         image.thumbnail(max, max)
     } else {
         image
-    };
+    }
+}
+
+fn ecrire_jpeg(image: &image::DynamicImage, chemin: &Path) -> Option<()> {
     let mut octets = Cursor::new(Vec::new());
     image::DynamicImage::ImageRgb8(image.to_rgb8())
         .write_to(&mut octets, image::ImageFormat::Jpeg)
         .ok()?;
-    let chemin = sans_ext.with_extension("jpg");
-    std::fs::write(&chemin, octets.into_inner()).ok()?;
-    Some(chemin)
+    std::fs::write(chemin, octets.into_inner()).ok()
 }
 
 /// Nom de fichier d'une piste dans la valise : « 03 - Titre.mp3 ».
@@ -926,6 +962,11 @@ fn ecrire_valise(
         std::fs::create_dir_all(sortie.join("audio"))?;
     }
     std::fs::create_dir_all(sortie.join("pochettes"))?;
+    // Le catalogue porte déjà des pochettes de la taille d'une vignette.
+    let vignettes = pochette_max > VIGNETTE_MAX;
+    if vignettes {
+        std::fs::create_dir_all(sortie.join(DOSSIER_VIGNETTES))?;
+    }
 
     let mut rapport = Rapport::default();
     let mut envoi = Vec::new();
@@ -980,6 +1021,9 @@ fn ecrire_valise(
                 p,
                 &sortie.join("pochettes").join(&album.id),
                 pochette_max,
+                vignettes
+                    .then(|| sortie.join(DOSSIER_VIGNETTES).join(&album.id))
+                    .as_deref(),
             )
         });
         match pochette {
@@ -1130,6 +1174,24 @@ pub fn lire_journal(chemin: &Path) -> Result<Journal> {
 mod tests {
     use super::*;
     use rusty_music_core::tags::TrackMeta;
+
+    #[test]
+    fn la_vignette_garde_les_proportions_et_n_agrandit_pas() {
+        let large = image::DynamicImage::new_rgb8(1200, 600);
+        let v = reduire(large, VIGNETTE_MAX);
+        assert_eq!((v.width(), v.height()), (300, 150));
+        let petite = image::DynamicImage::new_rgb8(120, 120);
+        let v = reduire(petite, VIGNETTE_MAX);
+        assert_eq!((v.width(), v.height()), (120, 120));
+
+        let dossier = std::env::temp_dir().join(format!("rusty-jpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let chemin = dossier.join("v.jpg");
+        ecrire_jpeg(&image::DynamicImage::new_rgb8(300, 300), &chemin).unwrap();
+        let relue = image::open(&chemin).unwrap();
+        assert_eq!((relue.width(), relue.height()), (300, 300));
+        std::fs::remove_dir_all(&dossier).unwrap();
+    }
 
     #[test]
     fn tailles() {
