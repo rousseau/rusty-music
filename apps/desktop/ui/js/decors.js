@@ -99,14 +99,17 @@ const JOUR = {
 /* ------------------------------------------------------------ le choix */
 
 // Du style au décor : [calme, énergique]. Le premier motif reconnu dans le nom
-// de la famille l'emporte ; l'ordre compte (« folk rock » est du folk).
+// de la famille l'emporte ; l'ordre compte (« folk rock » est du folk). Réparti
+// pour qu'aucun décor ne couvre plus d'un tiers d'une vraie bibliothèque calme.
 const STYLES = [
   [/jazz|blues|soul|swing|bossa|bop/i, "serre", "lavis"],
   [/[ée]lectro|techno|\bhouse|trance|ambient|synth|trip.hop|downtempo|drone|new age/i, "abysses", "exoplanete"],
   [/classi(cal|que)|baro(que|ck)|orchest|op[ée]ra|piano|chamber|chambre|soundtrack|bande originale|score|choral/i, "givre", "lavis"],
   [/folk|chanson|acousti|celt|country|songwriter|breton/i, "lavis", "papier"],
-  [/rock|metal|m[ée]tal|punk|grunge|hardcore/i, "serre", "exoplanete"],
-  [/\brap\b|hip.hop|funk|disco|reggae|ska|dub|latin|afri|world|monde|\bpop\b/i, "serre", "papier"],
+  [/m[ée]tal|industri|hardcore/i, "abysses", "exoplanete"],
+  [/rock|punk|grunge/i, "givre", "lavis"],
+  [/reggae|\bska\b|\bdub\b/i, "abysses", "papier"],
+  [/\brap\b|hip.hop|funk|disco|latin|afr[io]|world|monde|\bpop\b/i, "serre", "papier"],
 ];
 const CALMES = ["givre", "lavis", "abysses"];
 const VIFS = ["papier", "exoplanete", "serre"];

@@ -3445,7 +3445,10 @@ test("Dedans : un décor par album, changé et retenu d'un clic", async ({ page 
   expect(await selon("folk rock", true)).toBe("papier");
   expect(await selon("Électro douce", false)).toBe("abysses");
   expect(await selon("classical", false)).toBe("givre");
-  expect(await selon("classic rock", true)).toBe("exoplanete");
+  expect(await selon("classic rock", true)).toBe("lavis");
+  expect(await selon("Alternative Metal · Industrial", true)).toBe("exoplanete");
+  expect(await selon("Reggae · Dub", false)).toBe("abysses");
+  expect(await selon("Afrobeat · Latin", true)).toBe("papier");
   expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
 });
 
