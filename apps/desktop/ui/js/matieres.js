@@ -1,15 +1,18 @@
-// Les matières du jardin de « Dedans » (25 déc. 2026) : cyanotype, encre,
-// manière noire, risographie, aquarelle.
+// Les ambiances du Parcours (25 déc. 2026). Cinq sont des matières pour le
+// jardin de « Dedans » : cyanotype, encre, manière noire, risographie,
+// aquarelle. Quatre ont leur propre monde, sans fleurs (`mondes.js`) : une
+// ville la nuit, des abysses, une mer en estampe, des papiers découpés.
 //
 // Des images de fond générées avaient été essayées : belles seules, elles
 // juraient avec les plantes dessinées par-dessus. Ici une seule matière fait
 // toute l'image, et c'est elle qui montre le temps : la musique développe
-// l'épreuve, peint, éclaire, imprime ou colore. Le spectrogramme de la barre de
-// lecture prend la même matière tant que la vue est ouverte (`lecteur.js`).
+// l'épreuve, peint, éclaire, imprime ou colore. Les autres vues du Parcours en
+// prennent les couleurs et la police, et le spectrogramme de la barre de
+// lecture la matière, tant que le Parcours est ouvert (`lecteur.js`).
 //
-// La matière se choisit d'après le style et l'énergie de l'album entier : elle
-// ne change donc pas d'un morceau à l'autre. Un clic passe à la suivante, et ce
-// choix est retenu pour cet album.
+// L'ambiance se choisit d'après le style et l'énergie de l'album entier : elle
+// ne change donc pas d'un morceau à l'autre. On peut en choisir une autre dans
+// la barre du Parcours ; elle est retenue pour cet album.
 //
 // Hors de la chaîne d'exécution (`main.js`), comme `dedans.js`.
 import { SOMMET, fragment } from "./matieres-shader.js";
@@ -21,7 +24,9 @@ import { remonter } from "./socle.js";
 // matière révèle ; sinon les plantes poussent. `mots` : un motif s'ouvre,
 // revient, ne passe qu'une fois. `rampe` : le spectrogramme, du silence au
 // plus fort ; `attente` : ce qui n'est pas encore joué, si ce n'est pas la
-// même en plus pâle. `encres` : le corps et les deux fleurs, sans WebGL.
+// même en plus pâle. `encres` : le corps et les deux fleurs, sans WebGL ; les
+// autres vues s'en servent aussi. `monde` : ce qu'on y voit, si ce n'est pas le
+// jardin.
 const MATIERES = {
   cyanotype: {
     nom: "Cyanotype", haut: 0.74, pas: 38, presentes: true, fond: "#0B2447", texte: "#F3F6F2", accent: "#8FB7D9",
@@ -54,27 +59,51 @@ const MATIERES = {
     mots: ["Une couleur nouvelle", "La même couleur revient", "De l'herbe, une seule fois"],
     rampe: [[0, 246, 242, 234], [0.35, 214, 206, 226], [0.65, 176, 110, 150], [1, 64, 48, 104]],
   },
+  ville: {
+    nom: "Ville, la nuit", monde: "ville", haut: 0.74, pas: 40, fond: "#0A0B1C", texte: "#F7E9D6", accent: "#FFB04A",
+    encres: ["#8A86B8", "#FFB04A", "#FF5C94"],
+    mots: ["Une rue s'allume", "On repasse par ici", "Une rue, une seule fois"],
+    rampe: [[0, 10, 11, 28], [0.35, 62, 32, 84], [0.65, 232, 78, 112], [0.85, 255, 176, 74], [1, 255, 240, 206]],
+  },
+  abysses: {
+    nom: "Abysses", monde: "abysses", haut: 0.74, pas: 40, fond: "#04202F", texte: "#DDF5EE", accent: "#7FE5CC",
+    encres: ["#3E8C8C", "#7FE5CC", "#FF8A90"],
+    mots: ["Une lueur monte", "La même lueur revient", "Rien qu'une algue qui passe"],
+    rampe: [[0, 3, 20, 33], [0.4, 10, 78, 98], [0.75, 88, 206, 184], [1, 236, 255, 240]],
+  },
+  estampe: {
+    nom: "Estampe", monde: "mer", haut: 0.74, pas: 46, fond: "#EFE6CF", texte: "#18203A", accent: "#C4402A",
+    encres: ["#1F3A5C", "#C4402A", "#3F7F96"],
+    mots: ["Un vol passe au large", "Le même vol revient", "Un rocher, puis plus rien"],
+    rampe: [[0, 239, 230, 207], [0.35, 158, 190, 186], [0.7, 44, 96, 134], [1, 18, 32, 64]],
+  },
+  papiers: {
+    nom: "Papiers découpés", monde: "papiers", haut: 0.74, pas: 50, fond: "#F6EDDD", texte: "#2A2422", accent: "#D8432A",
+    encres: ["#1F3F93", "#DE4B2B", "#EAAE2C"],
+    mots: ["Une nouvelle découpe", "La même découpe !", "Un papier nu, une fois"],
+    rampe: [[0, 246, 237, 221], [0.3, 239, 165, 174], [0.55, 234, 174, 44], [0.78, 222, 75, 43], [1, 31, 63, 147]],
+  },
 };
 for (const [id, m] of Object.entries(MATIERES)) m.id = id;
-const NOMS = Object.keys(MATIERES);
 
 /* ------------------------------------------------------------ le choix */
 
 // Du style à la matière : [calme, énergique]. Le premier motif reconnu dans le
 // nom de la famille l'emporte ; l'ordre compte (« folk rock » est du folk).
 const STYLES = [
-  [/jazz|blues|soul|swing|bossa|bop/i, "noire", "encre"],
-  [/[ée]lectro|techno|\bhouse|trance|ambient|synth|trip.hop|downtempo|drone|new age/i, "cyanotype", "riso"],
+  [/jazz|blues|soul|swing|bossa|bop/i, "noire", "papiers"],
+  [/[ée]lectro|techno|\bhouse|trance|ambient|synth|trip.hop|downtempo|drone|new age/i, "abysses", "ville"],
   [/classi(cal|que)|baro(que|ck)|orchest|op[ée]ra|piano|chamber|chambre|soundtrack|bande originale|score|choral/i, "aquarelle", "encre"],
-  [/folk|chanson|acousti|celt|country|songwriter|breton/i, "aquarelle", "cyanotype"],
-  [/m[ée]tal|industri|hardcore/i, "noire", "noire"],
-  [/rock|punk|grunge/i, "encre", "encre"],
-  [/latin|afr[io]|world|monde/i, "cyanotype", "riso"],
-  [/reggae|\bska\b|\bdub\b|\bpop\b/i, "aquarelle", "riso"],
-  [/\brap\b|hip.hop|funk|disco/i, "noire", "riso"],
+  [/folk|chanson|acousti|celt|country|songwriter|breton/i, "aquarelle", "estampe"],
+  [/m[ée]tal|industri|hardcore/i, "noire", "encre"],
+  [/rock|punk|grunge/i, "cyanotype", "encre"],
+  [/latin|afr[io]|world|monde/i, "estampe", "papiers"],
+  [/reggae|\bska\b|\bdub\b/i, "abysses", "riso"],
+  [/\bpop\b/i, "cyanotype", "papiers"],
+  [/\brap\b|hip.hop|funk|disco/i, "ville", "riso"],
 ];
-const CALMES = ["aquarelle", "cyanotype", "encre"];
-const VIVES = ["riso", "noire", "encre"];
+const CALMES = ["aquarelle", "cyanotype", "abysses"];
+const VIVES = ["riso", "ville", "papiers"];
 
 /// La matière d'un album : `style`, le nom de sa famille ; `vif`, plus
 /// énergique que la moitié de la bibliothèque. Un style inconnu tire au sort,
@@ -136,15 +165,16 @@ function matiereDe(piste, p, points, familles) {
   return MATIERES[etat.choix[etat.cle]] ?? MATIERES[auto];
 }
 
-/// Passe à la matière suivante, et la retient pour cet album. Revenir à celle
-/// de l'application oublie le choix.
-function matiereSuivante() {
-  const { choix, auto, cle } = etat;
-  if (!auto.has(cle)) return;
-  const suivante = NOMS[(NOMS.indexOf(choix[cle] ?? auto.get(cle)) + 1) % NOMS.length];
-  if (suivante === auto.get(cle)) delete choix[cle];
-  else choix[cle] = suivante;
-  localStorage.setItem(CLE_CHOIX, JSON.stringify(choix));
+/// L'ambiance que l'application donne à l'album en cours, et celle qu'on lui a
+/// choisie (`null` : aucune).
+const ambianceAlbum = () => ({ auto: etat.auto.get(etat.cle) ?? null, choix: MATIERES[etat.choix[etat.cle]] ? etat.choix[etat.cle] : null });
+
+/// Retient l'ambiance `id` pour l'album en cours ; `null` : celle de l'application.
+function choisirMatiere(id) {
+  if (!etat.auto.has(etat.cle)) return;
+  if (MATIERES[id]) etat.choix[etat.cle] = id;
+  else delete etat.choix[etat.cle];
+  localStorage.setItem(CLE_CHOIX, JSON.stringify(etat.choix));
 }
 
 /* ------------------------------------------------------------ la presse */
@@ -220,6 +250,32 @@ function presse(cv) {
   };
 }
 
+const decors = new Map(); // id → image, ou "" sans WebGL
+let table = null;
+
+/// Le lieu d'une matière sans personne dedans : ciel, lune, eau ou papier, en
+/// image fixe, pour le fond des vues qui ne sont pas « Dedans ».
+function decor(m) {
+  if (decors.has(m.id)) return decors.get(m.id);
+  if (!table) {
+    const toile = document.createElement("canvas"), vide = document.createElement("canvas");
+    toile.width = 1280;
+    toile.height = 880;
+    vide.width = vide.height = 2;
+    table = { toile, vide, tirer: presse(toile) };
+  }
+  let image = "";
+  if (table.tirer) {
+    const g = table.vide.getContext("2d");
+    g.fillStyle = m.monde === "papiers" ? m.fond : "#000";
+    g.fillRect(0, 0, 2, 2);
+    table.tirer(m.id, { scene: table.vide, flou: table.vide, crayon: table.vide }, { temps: 40, tete: 0.54, front: 1.4, volume: 0.6, echelle: 1.3, vif: -1 });
+    image = table.toile.toDataURL("image/jpeg", 0.9);
+  }
+  decors.set(m.id, image);
+  return image;
+}
+
 /* ------------------------------------------------------------ le spectrogramme */
 
 const teintes = (rampe) => Array.from({ length: 256 }, (_, n) => {
@@ -238,7 +294,7 @@ function spectreEnMatiere(s, m, w, h) {
     const a = Math.floor(i), b = Math.floor(j), q = (X, Y) => s.pixels[Y * s.largeur + X];
     return entre(entre(q(a, b), q(a + 1, b), i - a), entre(q(a, b + 1), q(a + 1, b + 1), i - a), j - b) / 255;
   };
-  const bave = m.id === "encre" || m.id === "aquarelle" ? 1.6 : 0, contraste = m.id === "encre" ? 1.7 : 1.35, P = 5;
+  const bave = ["encre", "aquarelle", "abysses"].includes(m.id) ? 1.6 : 0, contraste = m.id === "encre" ? 1.7 : 1.35, P = 5;
   const A = new ImageData(w, h), B = new ImageData(w, h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -262,4 +318,4 @@ function spectreEnMatiere(s, m, w, h) {
   return { joue: A, attente: B };
 }
 
-export { MATIERES, matiereDe, matiereSelon, matiereSuivante, presse, spectreEnMatiere };
+export { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe, matiereSelon, presse, spectreEnMatiere };

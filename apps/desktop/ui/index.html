@@ -499,14 +499,15 @@
               <button class="segment" type="button" data-parcours="pochette" aria-pressed="false">Pochette</button>
               <button class="segment" type="button" data-parcours="autour" aria-pressed="false">Autour</button>
             </div>
+            <select id="parcours-ambiance" class="parcours__ambiance" aria-label="Ambiance du Parcours" hidden
+                    title="L'ambiance est choisie d'après le style et l'énergie de l'album. La tienne est retenue pour cet album."></select>
             <p id="parcours-message" class="parcours__message" role="status" hidden></p>
           </div>
-          <canvas id="parcours-canevas" class="parcours__canevas" role="img"
-                  aria-label="La playlist en cours, dessinée"></canvas>
-          <!-- Dedans (`js/dedans.js`) : la forme du morceau en cours, en jardin. -->
-          <div id="parcours-dedans" class="dedans" hidden>
+          <p id="parcours-vide" class="parcours__vide">Rien en cours. Lance une playlist ou un album : son parcours s'affiche ici.</p>
+          <!-- Dedans (`js/dedans.js`) : la forme du morceau en cours, un jardin ou un autre monde. -->
+          <div id="parcours-dedans" class="dedans parcours__scene" hidden>
             <canvas id="dedans-jardin" role="img"
-                    aria-label="Le morceau en jardin : ce qui revient fleurit de la même fleur"></canvas>
+                    aria-label="Le morceau de gauche à droite : une musique qui revient ramène la même figure"></canvas>
             <div id="dedans-phrase" class="dedans__phrase">
               <h2 id="dedans-titre"></h2>
               <p id="dedans-ligne"></p>
@@ -514,8 +515,27 @@
                       title="Écouter le premier passage semblable, puis revenir à celui-ci. Les passages sont estimés d'après le son."></button>
             </div>
             <output id="dedans-survol" class="dedans__survol" hidden></output>
-            <button id="dedans-matiere" class="dedans__matiere" type="button"
-                    title="Changer de matière. Elle est choisie d'après le style et l'énergie de l'album ; la tienne est retenue pour cet album."></button>
+          </div>
+          <!-- Constellation (`js/constellation.js`) : des voisins à l'oreille, cliquables. -->
+          <div id="parcours-ciel" class="ciel parcours__scene" hidden>
+            <canvas id="ciel-canevas" aria-hidden="true"></canvas>
+            <div id="ciel-astres"></div>
+            <div class="dedans__phrase">
+              <h2 id="ciel-titre"></h2>
+              <p id="ciel-ligne"></p>
+              <p id="ciel-vide" hidden>Pas encore de voisins : ce morceau n'est pas analysé.</p>
+              <button id="ciel-ensuite" type="button" hidden>Écouter ensuite</button>
+              <button id="ciel-chemin" type="button" title="Tous les morceaux mis au centre, dans l'ordre" hidden></button>
+              <button id="ciel-retour" type="button" hidden>Revenir au départ</button>
+            </div>
+          </div>
+          <!-- Pochette (`js/empreinte.js`) : le son la grave en disque. -->
+          <div id="parcours-disque" class="disque parcours__scene" hidden>
+            <canvas id="disque-canevas" role="img" aria-label="La pochette, gravée en disque par le son du morceau"></canvas>
+            <div class="dedans__phrase">
+              <h2 id="disque-titre"></h2>
+              <p id="disque-ligne"></p>
+            </div>
           </div>
           <div id="parcours-artistes" class="parcours__artistes" hidden></div>
           <div id="parcours-autour" class="parcours__autour" hidden></div>

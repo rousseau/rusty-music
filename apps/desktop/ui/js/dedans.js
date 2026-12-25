@@ -12,6 +12,8 @@
 //    L'accord n'est dit qu'au survol.
 //  - L'image entière est d'une seule matière (`matieres.js`), qui montre où en
 //    est la musique ; les plantes sont dans `plantes.js`.
+//  - Quatre ambiances remplacent le jardin par un autre monde, qui dit la même
+//    chose : ville, abysses, mer, papiers (`mondes.js`).
 //  - Une phrase à la fois : trop expliquer gâche l'écoute.
 // Clic : aller à ce passage. « Réentendre la première fois » joue le premier
 // passage semblable, puis revient à celui-ci.
@@ -25,8 +27,8 @@
 import { $, fileAttente, invoke, remonter } from "./socle.js";
 import { lecture, transport } from "./etat-lecture.js";
 import { deplacerLecture } from "./etabli-stems.js";
-import { accorderTransport } from "./lecteur.js";
-import { matiereDe, matiereSuivante, presse } from "./matieres.js";
+import { presse } from "./matieres.js";
+import { MONDES } from "./mondes.js";
 import { ESPECES, SORTES_D_HERBE, alea, borne, doux, entre, planter } from "./plantes.js";
 
 const NOTES = ["Do", "Do♯", "Ré", "Mi♭", "Mi", "Fa", "Fa♯", "Sol", "La♭", "La", "Si♭", "Si"];
@@ -287,16 +289,47 @@ function dessinerGraines(c, W, H, dpr, m, encres, t, h) {
   }
 }
 
-/// Vide la toile, puis y met tout le jardin.
-function composer(c, fond, encres, W, m, vue, t) {
+/// Ce qu'un monde (`mondes.js`) sait du morceau et de l'instant.
+function contexte(W, vue, t) {
+  const { energie, notes, duree_s } = etat.forme;
+  const k = borne(Math.floor(t * 2), 0, notes.length / 12 - 1) * 12;
+  return {
+    ...vue, W, t, graine: etat.graine, passages: etat.passages, calme: reduit.matches,
+    fort: Math.max(1, ...etat.passages.map((p) => p.volume)),
+    x: (s) => W * entre(MARGE, 1 - MARGE, s / duree_s), instant: (x) => instantA(x, W), passage: passageA, volume,
+    /// Le volume, lissé sur quelques secondes : une houle, pas un tremblement.
+    volumeDoux: (s) => {
+      if (!etat.forme.douce) {
+        const r = Math.max(4, Math.round(energie.length / 60));
+        let somme = 0;
+        const cumul = [0, ...energie.map((e) => (somme += e))];
+        etat.forme.douce = energie.map((_, i) => {
+          const a = Math.max(0, i - r), b = Math.min(energie.length, i + r + 1);
+          return (cumul[b] - cumul[a]) / (b - a);
+        });
+        etat.forme.douceFort = Math.max(1, ...etat.forme.douce);
+      }
+      const d = etat.forme.douce, i = borne(s * 2, 0, d.length - 1), q = Math.floor(i);
+      return entre(d[q], d[q + 1] ?? d[q], i - q) / etat.forme.douceFort;
+    },
+    note: (n) => (notes[k + n] ?? 0) / 255,
+  };
+}
+
+/// Vide la toile, puis y met tout le jardin, ou le `monde`.
+function composer(c, fond, encres, W, m, vue, t, monde = null) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
   c.globalCompositeOperation = "source-over";
   c.fillStyle = fond;
   c.fillRect(0, 0, c.canvas.width, c.canvas.height);
   if (fond === "#000") c.globalCompositeOperation = "lighter";
-  for (const b of semer(W, vue.H, m)) dessinerPlante(c, b, m, encres, vue);
-  if (!vue.trait) dessinerGraines(c, W, vue.H, vue.dpr, m, encres, t, vue.h);
+  if (monde) {
+    const o = contexte(W, vue, t), cle = `${W}x${vue.H}:${m.id}`;
+    if (etat.plantes?.cle !== cle) etat.plantes = { cle, liste: monde.semer(o) };
+    monde.dessiner(c, etat.plantes.liste, o);
+  } else for (const b of semer(W, vue.H, m)) dessinerPlante(c, b, m, encres, vue);
+  if (!vue.trait && (!monde || monde.graines)) dessinerGraines(c, W, vue.H, vue.dpr, m, encres, t, vue.h);
 }
 
 function dessinerJardin(t, m) {
@@ -312,7 +345,7 @@ function dessinerJardin(t, m) {
   const vue = { H, dpr, venu, ici, v, h, trait: false };
   atelier ??= ouvrirAtelier();
   if (!atelier.tirer) return composer(atelier.g2d, m.fond, m.encres, W, m, vue, t);
-  composer(g, "#000", ENCRES, W, m, vue, t);
+  composer(g, m.monde === "papiers" ? m.fond : "#000", ENCRES, W, m, vue, t, MONDES[m.monde]);
   gFlou.drawImage(scene, 0, 0, flou.width, flou.height);
   const neuve = m.crayon && !etat.plantes.esquisse;
   if (neuve) {
@@ -326,18 +359,12 @@ function dessinerJardin(t, m) {
   });
 }
 
-/// Habille la vue de la matière `m` : la phrase, le bouton, la barre de
-/// lecture. L'image d'avant ne se mêle pas à la nouvelle : celle-ci monte.
-function habiller(m) {
+/// Change de matière. L'image d'avant ne se mêle pas à la nouvelle : celle-ci
+/// monte. Les couleurs et la police sont posées par le Parcours.
+function changer(m) {
   if (m === etat.matiere) return;
-  const vue = $("parcours-dedans"), premiere = !etat.matiere;
-  etat.matiere = m;
-  etat.peinte = 0;
-  etat.cle = "";
-  vue.dataset.matiere = m.id;
-  for (const [nom, c] of [["fond", m.fond], ["texte", m.texte], ["accent", m.accent]]) vue.style.setProperty(`--matiere-${nom}`, c);
-  $("dedans-matiere").textContent = `↻ ${m.nom}`;
-  if (!premiere && !reduit.matches) cv.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease-out" });
+  if (etat.matiere && !reduit.matches) cv.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease-out" });
+  Object.assign(etat, { matiere: m, peinte: 0, cle: "" });
 }
 
 /// Au survol : l'instant visé et son accord.
@@ -399,17 +426,11 @@ $("dedans-comparer").addEventListener("click", proteger(async () => {
   else if (etat.forme) await comparer(passageA(position()));
 }));
 
-$("dedans-matiere").addEventListener("click", matiereSuivante);
-
-/// Dessine la vue pour le morceau `piste` (`p` : son point de la carte, s'il y
-/// en a) ; appelée à chaque image par la boucle du Parcours, tant que la vue
-/// est ouverte. `points` et `familles` : la bibliothèque, pour la matière.
-function dedans({ t: piste, p }, points, familles) {
-  const m = matiereDe(piste, p, points, familles);
-  if (!m) return; // la carte arrive
+/// Dessine la vue pour le morceau `piste`, dans la matière `m` ; appelée à
+/// chaque image par la boucle du Parcours, tant que la vue est ouverte.
+function dedans(piste, m) {
   if (piste.path !== etat.chemin) charger(piste.path);
-  habiller(m);
-  accorderTransport(m);
+  changer(m);
   const t = position();
   if (etat.forme) suivreComparaison(t);
   majPhrase(t);
