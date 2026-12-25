@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
   <title>Rusty Valise</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -54,13 +55,13 @@
     </symbol>
   </svg>
 
-  <!-- Retour (vue d'un album, ou liste des valises s'il y en a plusieurs). -->
+  <!-- Retour (album, playlist, file) ; glisser depuis le bord gauche fait de même. -->
   <button class="retour" id="retour" hidden aria-label="Retour">
     <svg class="icone"><use href="#i-retour"/></svg>
   </button>
 
-  <!-- Ce que dit un passage reçu du Mac (morceaux absents de la valise) ;
-       un toucher ou le prochain geste du lecteur l'efface. -->
+  <!-- Message flottant au-dessus du lecteur (morceau qui arrive, passage
+       reçu du Mac, erreur) ; un toucher l'efface. -->
   <p class="passage" id="passage" role="status" hidden></p>
 
   <main class="contenu" id="contenu"><p class="vide">Ouverture de la valise…</p></main>
@@ -94,7 +95,7 @@
       <button class="bouton-icone" id="precedente" aria-label="Précédente">
         <svg class="icone icone--grande"><use href="#i-precedente"/></svg>
       </button>
-      <button class="bouton-icone bouton-icone--principal" id="pause" aria-label="Lecture ou pause">
+      <button class="bouton-icone bouton-icone--principal" id="pause" aria-label="Pause">
         <svg class="icone icone--enorme"><use href="#i-pause"/></svg>
       </button>
       <button class="bouton-icone" id="suivante" aria-label="Suivante">
