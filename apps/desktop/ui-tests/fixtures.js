@@ -417,6 +417,7 @@ const fixtures = {
   accueil: {
     date: "2026-11-22",
     une: { rangee: "actualite", raison: "Nouvel album de Les Essais : « Troisième banc »", album: albumAccueil(ALBUMS[0]) },
+    oublies: [],
     rangees: [
       {
         id: "jamais", titre: "Jamais écoutés",

@@ -4,9 +4,10 @@
 //! Tables `ecoute` (un journal) et `favori` (voir `sql/schema.sql`), par chemin
 //! comme les playlists. Tout est local : rien n'est envoyé à un service.
 //!
-//! De là viennent trois listes calculées — récemment écoutés, les plus
-//! écoutés, favoris — que l'interface montre en tête de la vue Playlists.
+//! De là viennent quatre listes calculées — récemment écoutés, les plus
+//! écoutés, oubliés, favoris — que l'interface montre en tête de la vue Playlists.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,11 +17,31 @@ use crate::error::Result;
 /// Taille des listes « récemment » et « les plus écoutés ».
 pub const LONGUEUR_LISTE: usize = 100;
 
+/// Un morceau écouté il y a moins longtemps n'est pas oublié, si peu écouté
+/// soit-il. Le même mois que le premier palier des albums (`accueil.rs`).
+const OUBLI_JOURS_MIN: i64 = 30;
+/// Morceaux d'un même album au plus parmi les oubliés : un disque écouté une
+/// fois d'un trait donne le même score à toutes ses pistes, et remplirait la
+/// liste à lui seul.
+const OUBLIES_PAR_ALBUM: usize = 2;
+const JOUR: i64 = 86_400;
+
+/// Un morceau délaissé, et ce qui le dit.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MorceauOublie {
+    pub piste: TrackRow,
+    /// Jours entiers depuis la dernière écoute.
+    pub jours: i64,
+    /// Nombre d'écoutes du journal.
+    pub ecoutes: i64,
+}
+
 /// Une liste calculée à partir des écoutes, telle que la vue Playlists l'affiche.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ListeIntelligente {
-    /// « recents », « plus-ecoutes » ou « favoris » : ce qu'on redemande pour
+    /// « recents », « plus-ecoutes », « oublies » ou « favoris » : ce qu'on redemande pour
     /// en obtenir les pistes ([`Library::liste_intelligente`]).
     pub quoi: String,
     pub nom: String,
@@ -82,6 +103,48 @@ impl Library {
         )
     }
 
+    /// Les morceaux délaissés à l'instant `maintenant` (secondes Unix), le plus
+    /// oublié d'abord. Score de BACH (Dias, 2014) : jours depuis la dernière
+    /// écoute ÷ nombre d'écoutes. Un morceau jamais écouté n'a pas de score :
+    /// il n'est pas oublié, il est inconnu (rangée « Jamais écoutés »).
+    pub fn morceaux_oublies(&self, maintenant: i64, limite: usize) -> Result<Vec<MorceauOublie>> {
+        let sql = format!(
+            "SELECT {TRACK_COLS}, e.n AS oubli_n, e.dernier AS oubli_dernier,
+                    COALESCE(t.album_artist, t.artist) AS oubli_artiste
+               FROM (SELECT chemin, COUNT(*) AS n, MAX(le) AS dernier
+                       FROM ecoute GROUP BY chemin HAVING MAX(le) <= ?1) e
+               JOIN tracks t ON t.path = e.chemin
+              ORDER BY (?2 - e.dernier) * 1.0 / e.n DESC, t.id"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let lignes = stmt.query_map([maintenant - OUBLI_JOURS_MIN * JOUR, maintenant], |r| {
+            let dernier: i64 = r.get("oubli_dernier")?;
+            let oublie = MorceauOublie {
+                piste: track_from_row(r)?,
+                jours: (maintenant - dernier) / JOUR,
+                ecoutes: r.get("oubli_n")?,
+            };
+            Ok((oublie, r.get::<_, Option<String>>("oubli_artiste")?))
+        })?;
+        let mut par_album: HashMap<(String, Option<String>), usize> = HashMap::new();
+        let mut oublies = Vec::new();
+        for ligne in lignes {
+            if oublies.len() >= limite {
+                break;
+            }
+            let (oublie, artiste) = ligne?;
+            if let Some(album) = &oublie.piste.album {
+                let pris = par_album.entry((album.clone(), artiste)).or_default();
+                if *pris >= OUBLIES_PAR_ALBUM {
+                    continue;
+                }
+                *pris += 1;
+            }
+            oublies.push(oublie);
+        }
+        Ok(oublies)
+    }
+
     /// Les favoris que la bibliothèque connaît, le plus récent d'abord.
     pub fn pistes_favorites(&self) -> Result<Vec<TrackRow>> {
         self.liste(
@@ -106,7 +169,7 @@ impl Library {
     /// récemment, d'un coup plutôt qu'une requête par morceau (la pente de la
     /// balade, `docs/plan-balade.md`, P3). Un morceau absent n'a jamais été
     /// écouté.
-    pub fn dernieres_ecoutes(&self) -> Result<std::collections::HashMap<i64, i64>> {
+    pub fn dernieres_ecoutes(&self) -> Result<HashMap<i64, i64>> {
         let mut stmt = self.conn.prepare(
             "SELECT t.id, MAX(e.le) FROM ecoute e JOIN tracks t ON t.path = e.chemin
               GROUP BY t.id",
@@ -136,7 +199,7 @@ impl Library {
     /// Le nombre d'écoutes de chaque morceau écouté au moins une fois
     /// (`id → n`) : la familiarité du relief de la carte
     /// (`docs/plan-balade.md`, P6).
-    pub fn nombre_ecoutes(&self) -> Result<std::collections::HashMap<i64, i64>> {
+    pub fn nombre_ecoutes(&self) -> Result<HashMap<i64, i64>> {
         let mut stmt = self.conn.prepare(
             "SELECT t.id, COUNT(*) FROM ecoute e JOIN tracks t ON t.path = e.chemin
               GROUP BY t.id",
@@ -148,11 +211,16 @@ impl Library {
     }
 
     /// Les pistes de la liste calculée `quoi` (« recents », « plus-ecoutes »,
-    /// « favoris »). `None` pour un nom inconnu.
+    /// « oublies », « favoris »). `None` pour un nom inconnu.
     pub fn liste_intelligente(&self, quoi: &str) -> Result<Option<Vec<TrackRow>>> {
         Ok(Some(match quoi {
             "recents" => self.pistes_recentes(LONGUEUR_LISTE)?,
             "plus-ecoutes" => self.pistes_les_plus_ecoutees(LONGUEUR_LISTE)?,
+            "oublies" => self
+                .morceaux_oublies(maintenant(), LONGUEUR_LISTE)?
+                .into_iter()
+                .map(|o| o.piste)
+                .collect(),
             "favoris" => self.pistes_favorites()?,
             _ => return Ok(None),
         }))
@@ -165,6 +233,7 @@ impl Library {
         for (quoi, nom) in [
             ("recents", "Récemment écoutés"),
             ("plus-ecoutes", "Les plus écoutés"),
+            ("oublies", "Oubliés"),
             ("favoris", "Favoris"),
         ] {
             let pistes = self.liste_intelligente(quoi)?.unwrap_or_default();
@@ -180,6 +249,13 @@ impl Library {
         }
         Ok(listes)
     }
+}
+
+/// L'instant présent, en secondes Unix, comme la colonne `ecoute.le`.
+fn maintenant() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Une écoute compte après 30 secondes **réellement jouées**, ou la moitié de
@@ -445,6 +521,80 @@ mod tests {
             titres(lib.pistes_les_plus_ecoutees(10).unwrap()),
             vec!["titre de /m/b", "titre de /m/a"]
         );
+    }
+
+    /// Le score : jours depuis la dernière écoute ÷ nombre d'écoutes.
+    #[test]
+    fn les_oublies_se_classent_par_jours_sur_ecoutes() {
+        let lib = bibliotheque(&["/m/a", "/m/b", "/m/c", "/m/d", "/m/jamais"]);
+        let auj = 1_000 * JOUR;
+        // a : 100 jours, 4 écoutes → 25 ; b : 60 jours, 1 écoute → 60.
+        for j in [130, 120, 110, 100] {
+            ecoute_a(&lib, "/m/a", auj - j * JOUR);
+        }
+        ecoute_a(&lib, "/m/b", auj - 60 * JOUR);
+        // c : réécouté hier, malgré une première écoute ancienne.
+        ecoute_a(&lib, "/m/c", auj - 900 * JOUR);
+        ecoute_a(&lib, "/m/c", auj - JOUR);
+        // d : juste au seuil, 30 jours pour une écoute → 30.
+        ecoute_a(&lib, "/m/d", auj - 30 * JOUR);
+        ecoute_a(&lib, "/m/inconnu", auj - 500 * JOUR);
+
+        let o = lib.morceaux_oublies(auj, 10).unwrap();
+        let vus: Vec<_> = o
+            .iter()
+            .map(|o| (o.piste.path.clone(), o.jours, o.ecoutes))
+            .collect();
+        assert_eq!(
+            vus,
+            vec![
+                ("/m/b".to_string(), 60, 1),
+                ("/m/d".to_string(), 30, 1),
+                ("/m/a".to_string(), 100, 4),
+            ],
+            "ni le réécouté, ni le jamais écouté, ni le fichier absent"
+        );
+        assert_eq!(lib.morceaux_oublies(auj, 1).unwrap().len(), 1);
+        // Réécouté, il quitte la liste.
+        ecoute_a(&lib, "/m/b", auj);
+        assert_eq!(lib.morceaux_oublies(auj, 10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn un_album_ecoute_d_un_trait_ne_remplit_pas_les_oublies() {
+        let lib = bibliotheque(&["/m/1", "/m/2", "/m/3", "/m/autre"]);
+        lib.conn
+            .execute(
+                "UPDATE tracks SET album = 'Disque', artist = 'X' WHERE path <> '/m/autre'",
+                [],
+            )
+            .unwrap();
+        let auj = 1_000 * JOUR;
+        for c in ["/m/1", "/m/2", "/m/3"] {
+            ecoute_a(&lib, c, auj - 200 * JOUR);
+        }
+        ecoute_a(&lib, "/m/autre", auj - 50 * JOUR);
+        let titres = titres(
+            lib.morceaux_oublies(auj, 10)
+                .unwrap()
+                .into_iter()
+                .map(|o| o.piste)
+                .collect(),
+        );
+        assert_eq!(
+            titres,
+            vec!["titre de /m/1", "titre de /m/2", "titre de /m/autre"]
+        );
+    }
+
+    #[test]
+    fn les_oublies_sont_une_liste_calculee() {
+        let lib = bibliotheque(&["/m/a"]);
+        ecoute_a(&lib, "/m/a", maintenant() - 40 * JOUR);
+        let listes = lib.listes_intelligentes().unwrap();
+        let noms: Vec<_> = listes.iter().map(|l| l.quoi.as_str()).collect();
+        assert_eq!(noms, vec!["recents", "oublies"]);
+        assert_eq!(lib.liste_intelligente("oublies").unwrap().unwrap().len(), 1);
     }
 
     #[test]

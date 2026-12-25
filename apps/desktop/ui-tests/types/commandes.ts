@@ -1310,13 +1310,14 @@ export const commands = {
 	 */
 	favoris: () => __TAURI_INVOKE<string[]>("favoris"),
 	/**
-	 *  Les listes calculées à partir des écoutes (récents, plus écoutés, favoris)
+	 *  Les listes calculées à partir des écoutes (récents, plus écoutés, oubliés,
+	 *  favoris)
 	 *  qui ne sont pas vides, pour la tête de la vue Playlists.
 	 */
 	listes_intelligentes: () => __TAURI_INVOKE<ListeIntelligente[]>("listes_intelligentes"),
 	/**
 	 *  Les pistes d'une liste calculée (`quoi` : « recents », « plus-ecoutes »,
-	 *  « favoris »).
+	 *  « oublies », « favoris »).
 	 */
 	liste_intelligente: (quoi: string) => __TAURI_INVOKE<TrackRow_Serialize[]>("liste_intelligente", { quoi }),
 	/**
@@ -4173,7 +4174,7 @@ export type LienInfluence = {
 /**  Une liste calculée à partir des écoutes, telle que la vue Playlists l'affiche. */
 export type ListeIntelligente = {
 	/**
-	 *  « recents », « plus-ecoutes » ou « favoris » : ce qu'on redemande pour
+	 *  « recents », « plus-ecoutes », « oublies » ou « favoris » : ce qu'on redemande pour
 	 *  en obtenir les pistes ([`Library::liste_intelligente`]).
 	 */
 	quoi: string,
@@ -4465,6 +4466,27 @@ export type ModeleEtat_Serialize = {
 	remarque: string | null,
 };
 
+/**  Un morceau délaissé, et ce qui le dit. */
+export type MorceauOublie = MorceauOublie_Serialize | MorceauOublie_Deserialize;
+
+/**  Un morceau délaissé, et ce qui le dit. */
+export type MorceauOublie_Deserialize = {
+	piste: TrackRow_Deserialize,
+	/**  Jours entiers depuis la dernière écoute. */
+	jours: number,
+	/**  Nombre d'écoutes du journal. */
+	ecoutes: number,
+};
+
+/**  Un morceau délaissé, et ce qui le dit. */
+export type MorceauOublie_Serialize = {
+	piste: TrackRow_Serialize,
+	/**  Jours entiers depuis la dernière écoute. */
+	jours: number,
+	/**  Nombre d'écoutes du journal. */
+	ecoutes: number,
+};
+
 export type Motif = 
 /**  Le jeu est devant le disque. */
 "devant" | 
@@ -4616,6 +4638,11 @@ export type PageAccueil_Deserialize = {
 	/**  La date locale qui a servi de graine, AAAA-MM-JJ. */
 	date: string,
 	une?: AlaUne_Deserialize | null,
+	/**
+	 *  Les morceaux délaissés ([`Library::morceaux_oublies`]), en tête des
+	 *  rangées ; vide sous [`MIN_RANGEE`]. Décalage : `morceaux-oublies`.
+	 */
+	oublies: MorceauOublie_Deserialize[],
 	rangees: RangeeAccueil_Deserialize[],
 };
 
@@ -4623,6 +4650,11 @@ export type PageAccueil_Serialize = {
 	/**  La date locale qui a servi de graine, AAAA-MM-JJ. */
 	date: string,
 	une: AlaUne_Serialize | null,
+	/**
+	 *  Les morceaux délaissés ([`Library::morceaux_oublies`]), en tête des
+	 *  rangées ; vide sous [`MIN_RANGEE`]. Décalage : `morceaux-oublies`.
+	 */
+	oublies: MorceauOublie_Serialize[],
 	rangees: RangeeAccueil_Serialize[],
 };
 

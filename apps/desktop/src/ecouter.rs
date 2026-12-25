@@ -891,7 +891,8 @@ pub(crate) async fn accueil_fond(
     .map_err(echec)?
 }
 
-/// Les listes calculées à partir des écoutes (récents, plus écoutés, favoris)
+/// Les listes calculées à partir des écoutes (récents, plus écoutés, oubliés,
+/// favoris)
 /// qui ne sont pas vides, pour la tête de la vue Playlists.
 #[tauri::command(async)]
 #[cfg_attr(test, specta::specta)]
@@ -900,7 +901,7 @@ pub(crate) fn listes_intelligentes(etat: State<Etat>) -> Result<Vec<ListeIntelli
 }
 
 /// Les pistes d'une liste calculée (`quoi` : « recents », « plus-ecoutes »,
-/// « favoris »).
+/// « oublies », « favoris »).
 #[tauri::command(async)]
 #[cfg_attr(test, specta::specta)]
 pub(crate) fn liste_intelligente(etat: State<Etat>, quoi: String) -> Result<Vec<TrackRow>, String> {

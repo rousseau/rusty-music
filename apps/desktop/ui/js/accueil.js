@@ -8,10 +8,13 @@ import "./pratiquer-playlist.js"; // l'ordre d'exécution : voir main.js
 // `poser("accueil", …)`, un clic sur une pochette ouvre l'album avec retour à
 // l'Accueil (`ouvrirAlbumDePiste`, qui prend l'instantané de `snapVue`).
 import {
-  $, ecoute, invoke, navigation, pochette, remonter, repondAuFiltre, txt, vue,
+  $, ecoute, fileAttente, invoke, navigation, pochette, remonter, repondAuFiltre, txt, vue,
 } from "./socle.js";
 import { carteAlbum, lireAlbum, ouvrirAlbumDePiste } from "./vues.js";
-import { poser, texteCompte } from "./ecouter.js";
+import { poser, selectionner, texteCompte } from "./ecouter.js";
+import { demarrerLecture } from "./lecteur.js";
+import { tracerRouteSurCarte } from "./explorer/chemins.js";
+import { ouvrirParcours } from "./parcours.js";
 import { couleursPochette } from "./couleurs-album.js";
 
 const vueAccueil = $("accueil-vue");
@@ -153,9 +156,15 @@ function rendre() {
     el._albums.forEach((a, i) => accueil.cases.push([el._cases[i], a]));
     return el;
   });
+  if (page.oublies.length) {
+    const signature = `${OUBLIES}|${page.oublies.map((o) => `${o.piste.id} ${o.jours} ${o.ecoutes}`).join("|")}`;
+    const el = avant.get(signature) ?? rendreOublies(page.oublies);
+    el.dataset.signature = signature;
+    rangees.unshift(el);
+  }
   $("accueil-rangees").replaceChildren(...rangees);
 
-  const vide = !page.une && page.rangees.length === 0;
+  const vide = !page.une && rangees.length === 0;
   $("accueil-etat").textContent = vide
     ? "Rien à proposer pour l'instant : la page se remplit quand la bibliothèque a des albums."
     : "";
@@ -224,6 +233,16 @@ function poserPhoto(section, a, jeton) {
 }
 
 function rendreRangee(r) {
+  const cases = r.albums.map((a) => carteAlbum(a, { ouvrir, note: a.note, differer }));
+  const section = cadreRangee(r, cases);
+  section._albums = r.albums;
+  section._cases = cases;
+  return section;
+}
+
+/// L'enveloppe commune des rangées : le titre et sa raison, « ↻ », la bande
+/// qui défile. `actions` : boutons posés avant « ↻ ».
+function cadreRangee(r, cases, actions = []) {
   const section = document.createElement("section");
   section.className = "rangee";
 
@@ -243,7 +262,7 @@ function rendreRangee(r) {
     accueil.decalages[r.id] = (accueil.decalages[r.id] ?? 0) + 1;
     demanderPage().catch((e) => remonter(e, "accueil"));
   });
-  tete.append(titre, autre);
+  tete.append(titre, ...actions, autre);
 
   const bande = document.createElement("div");
   bande.className = "rangee__bande";
@@ -257,13 +276,89 @@ function rendreRangee(r) {
     const pas = bande.clientWidth * 0.8;
     bande.scrollBy({ left: e.key === "ArrowLeft" ? -pas : pas, behavior: "smooth" });
   });
-  const cases = r.albums.map((a) => carteAlbum(a, { ouvrir, note: a.note, differer }));
   bande.append(...cases);
 
   section.append(tete, bande);
-  section._albums = r.albums;
-  section._cases = cases;
   return section;
+}
+
+/* ---------------------------------------------------- morceaux oubliés */
+
+/// La clé du décalage de la rangée (`accueil.rs`).
+const OUBLIES = "morceaux-oublies";
+
+/// « il y a 45 jours », puis en mois, puis en années.
+function ilYA(jours) {
+  if (jours < 60) return `il y a ${jours} jours`;
+  if (jours < 730) return `il y a ${Math.floor(jours / 30.44)} mois`;
+  return `il y a ${Math.floor(jours / 365.25)} ans`;
+}
+
+/// Les morceaux délaissés, le plus oublié d'abord : jours sans écoute ÷ nombre
+/// d'écoutes (`Library::morceaux_oublies`). ▶ en tête lit la rangée ; ▶ sur une
+/// case la lit à partir de ce morceau ; un clic sélectionne, sans jouer.
+function rendreOublies(oublies) {
+  const pistes = oublies.map((o) => o.piste);
+  const lire = (i) => lireOublies([...pistes.slice(i), ...pistes.slice(0, i)])
+    .catch((e) => remonter(e, "morceaux oubliés"));
+  const tout = document.createElement("button");
+  tout.type = "button";
+  tout.className = "rangee__autre rangee__lire";
+  tout.textContent = "▶ Lire";
+  tout.title = "Lire ces morceaux, le plus oublié d'abord";
+  tout.addEventListener("click", () => lire(0));
+  return cadreRangee(
+    {
+      id: OUBLIES,
+      titre: "Morceaux oubliés",
+      raison: "Écoutés autrefois, puis laissés de côté : longtemps sans écoute, et peu d'écoutes",
+    },
+    oublies.map((o, i) => carteOublie(o, () => lire(i))),
+    [tout],
+  );
+}
+
+function carteOublie({ piste, jours, ecoutes }, lire) {
+  const el = document.createElement("div");
+  el.className = "album album--morceau";
+  el.innerHTML = `<div class="album__pochette">
+                    <button class="album__lecture" type="button">▶</button>
+                  </div>
+                  <div class="album__nom"></div>
+                  <div class="album__sec"></div>
+                  <div class="album__sec"></div>`;
+  const [image, nom, artiste, note] = el.children;
+  const titre = piste.title || piste.path.split(/[\\/]/).pop();
+  nom.textContent = titre;
+  nom.title = piste.album ? `${titre} — ${piste.album}` : titre;
+  artiste.textContent = txt(piste.artist, "(sans artiste)");
+  note.textContent = `${ilYA(jours)} · ${ecoutes} écoute${ecoutes > 1 ? "s" : ""}`;
+  note.title = `Dernière écoute ${ilYA(jours)}`;
+  const bouton = image.querySelector(".album__lecture");
+  bouton.title = "Lire à partir de ce morceau";
+  bouton.setAttribute("aria-label", `Lire à partir de ${titre}`);
+  bouton.addEventListener("click", (e) => {
+    e.stopPropagation();
+    lire();
+  });
+  el.addEventListener("click", () => selectionner(piste).catch((e) => remonter(e, "sélectionner")));
+  differer(el, () => pochette(piste.path).then((img) => {
+    if (!img) return;
+    image.style.backgroundImage = `url("${img}")`;
+    image.classList.add("album__pochette--pleine");
+  }));
+  return el;
+}
+
+/// Lit `pistes` comme une playlist : son parcours au centre, et son nom
+/// proposé si on l'enregistre.
+async function lireOublies(pistes) {
+  selectionner(pistes[0]);
+  fileAttente.pistes = pistes;
+  fileAttente.origine = { texte: "Morceaux oubliés", premier: pistes[0].path, n: pistes.length };
+  tracerRouteSurCarte(pistes);
+  await demarrerLecture(() => invoke("play", { paths: pistes.map((t) => t.path) }));
+  await ouvrirParcours(true);
 }
 
 /// Le filtre du rail sur l'Accueil (décision du 23 nov. 2026) : la page

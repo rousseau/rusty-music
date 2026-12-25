@@ -640,3 +640,32 @@ fn la_date_d_une_sortie_se_dit_en_francais() {
     assert_eq!(date_en_francais(None), "ce mois-ci");
     assert_eq!(date_en_francais(Some("bientôt")), "ce mois-ci");
 }
+
+#[test]
+fn les_morceaux_oublies_ont_leur_rangee_et_leur_decalage() {
+    let mut b = Base::new();
+    for k in 0..3 {
+        b.album("Écoutés", &format!("Album {k}"), 1, 2000, 400, None);
+        b.ecouter("Écoutés", &format!("Album {k}"), 40 + k, 1);
+    }
+    assert!(b.page().oublies.is_empty(), "trois : moins de quatre");
+
+    for k in 3..25 {
+        b.album("Écoutés", &format!("Album {k}"), 1, 2000, 400, None);
+        b.ecouter("Écoutés", &format!("Album {k}"), 40 + k, 1);
+    }
+    let p = b.page();
+    assert_eq!(p.oublies.len(), TAILLE_RANGEE);
+    assert_eq!(p.oublies[0].piste.album.as_deref(), Some("Album 24"));
+    // « ↻ » : les suivants, puis on revient au début.
+    let p = b
+        .lib
+        .page_accueil(
+            MODELE,
+            DATE,
+            &HashMap::from([("morceaux-oublies".to_string(), 1)]),
+        )
+        .unwrap();
+    assert_eq!(p.oublies[0].piste.album.as_deref(), Some("Album 4"));
+    assert_eq!(p.oublies[5].piste.album.as_deref(), Some("Album 24"));
+}
