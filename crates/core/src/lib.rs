@@ -12,6 +12,7 @@ pub mod db;
 pub mod decode;
 pub mod density;
 pub mod error;
+pub mod etagere;
 pub mod fichier;
 pub mod http;
 pub mod lieux;

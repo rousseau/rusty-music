@@ -307,6 +307,38 @@ impl Library {
             .collect())
     }
 
+    /// Où se trouve chaque album sur la carte du son : la position de son
+    /// morceau le plus central ([`crate::etagere::plus_central`]). Même clé
+    /// d'album que [`Library::albums`], dans l'ordre des noms ; un album dont
+    /// aucun morceau n'est projeté n'y est pas.
+    #[allow(clippy::type_complexity)] // la clé d'album et sa position
+    pub fn positions_des_albums(
+        &self,
+        model: &str,
+    ) -> Result<Vec<(String, Option<String>, (f32, f32))>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.album, COALESCE(t.album_artist, t.artist), f.x, f.y
+               FROM features f JOIN tracks t ON t.id = f.track_id
+              WHERE f.model = ?1 AND f.x IS NOT NULL AND f.y IS NOT NULL AND t.album IS NOT NULL
+              ORDER BY t.id",
+        )?;
+        let lignes = stmt.query_map(params![model], |r| {
+            Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?)))
+        })?;
+        let mut par_album: std::collections::BTreeMap<(String, Option<String>), Vec<(f32, f32)>> =
+            Default::default();
+        for ligne in lignes {
+            let (cle, point) = ligne?;
+            par_album.entry(cle).or_default().push(point);
+        }
+        Ok(par_album
+            .into_iter()
+            .filter_map(|((album, artiste), points)| {
+                Some((album, artiste, crate::etagere::plus_central(&points)?))
+            })
+            .collect())
+    }
+
     /// Famille secondaire d'un album « à cheval » sur deux familles — la
     /// deuxième famille la plus représentée parmi ses morceaux, retenue
     /// seulement si elle atteint au moins deux morceaux (sans ce seuil, un

@@ -18,6 +18,9 @@ Lit `apps/desktop/ui/style.css` : le bloc `:root` (thème sombre) et le bloc
 - le trait de cette vue (anneau de progression, spectre), recalé dans
   `--album-trait-clarte` et sous `--album-trait-chroma`, tient 3:1 sur ces
   fonds, au pire cas de toutes les paires de teintes ;
+- l'encre d'une tranche de l'étagère tient 4,5:1 sur son fond : la paire que
+  `paireTranche` (`js/couleurs-album.js`) tire d'une pochette, bornes relues
+  dans le code, sur toutes les teintes, la même dans les deux thèmes ;
 - aucune déclaration `color:` hors de `:root` ne code une couleur en dur : le
   texte passe par les jetons, sans quoi ce contrôle ne le verrait pas.
 
@@ -202,6 +205,31 @@ def main():
                 print(f"   {marque:5} {r:5.2f}:1 ≥ {GRAPHIQUE}  trait d'album sur les fonds d'album  (pire : {paire[0]} sur {paire[1]})")
                 if r < GRAPHIQUE:
                     violations.append(f"{theme:8} trait d'album {paire[0]} sur {paire[1]} : {r:.2f}:1 < {GRAPHIQUE}:1")
+
+    # Les tranches de l'étagère : deux registres (fond sombre, fond clair), au
+    # pire de chaque plage. Hors de la feuille de style : les bornes sont dans
+    # `paireTranche`.
+    js = (FEUILLE.parent / "js/couleurs-album.js").read_text(encoding="utf-8")
+    m = re.search(
+        r"Math\.min\(L, ([\d.]+)\) : Math\.max\(L, ([\d.]+)\), C: Math\.min\(C, ([\d.]+)\), h \}\),\s*"
+        r"versRgb\(\{ L: sombre \? ([\d.]+) : ([\d.]+), C: ([\d.]+)",
+        js,
+    )
+    if m is None:
+        violations.append("couleurs-album.js : bornes de `paireTranche` introuvables")
+    else:
+        sombre, clair, cmax, encre_claire, encre_sombre, cencre = map(float, m.groups())
+        r, paire = min(
+            (rapport(encre, fond), (encre, fond))
+            for Lf, Le in ((sombre, encre_claire), (clair, encre_sombre))
+            for C in (0, cmax / 2, cmax)
+            for t in range(360)
+            for fond in [oklch_vers_hex(Lf, C, math.radians(t))]
+            for encre in [oklch_vers_hex(Le, cencre, math.radians(t))]
+        )
+        print(f"   {'ok' if r >= TEXTE else 'ÉCHEC':5} {r:5.2f}:1 ≥ {TEXTE}  encre des tranches de l'étagère  (pire : {paire[0]} sur {paire[1]})")
+        if r < TEXTE:
+            violations.append(f"étagère : {paire[0]} sur {paire[1]} : {r:.2f}:1 < {TEXTE}:1")
 
     # Hors des deux blocs de jetons, une couleur de texte en dur échappe au contrôle.
     sans_jetons = re.sub(r":root(\[data-theme=\"clair\"\])? \{.*?\n\}", "", css, flags=re.S)
