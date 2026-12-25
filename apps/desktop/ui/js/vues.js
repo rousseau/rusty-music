@@ -17,6 +17,7 @@ import {
 import { tracerRouteSurCarte } from "./explorer/chemins.js";
 import { ouvrirParcours } from "./parcours.js";
 import { fleurArtiste } from "./herbier.js";
+import { dessinerFils } from "./fils.js";
 import {
   cleAlbum, estRetenu, lignesCourantes,
 } from "./ecouter-familles.js";
@@ -390,6 +391,15 @@ const grilleFenetre = document.createElement("div");
 grilleFenetre.className = "grille__fenetre";
 grilleSocle.appendChild(grilleFenetre);
 grille.appendChild(grilleSocle);
+// Les fils du temps (`js/fils.js`) : la frise qui remplace le socle de la
+// grille d'artistes quand `ecoute.fils` est choisi. Elle défile dans `.grille`.
+const grilleFils = document.createElement("div");
+grilleFils.className = "fils";
+grilleFils.hidden = true;
+grille.appendChild(grilleFils);
+// Ce que la frise montre déjà : `dessinerGrille` est rappelé à chaque cran de
+// défilement, la frise n'est refaite que si ses lignes ou le filtre changent.
+let filsDessines = null;
 
 function colonnesGrille() {
   const larg = grille.clientWidth - 2 * GRILLE_PAD;
@@ -412,6 +422,28 @@ function cleCarteGrille(item) {
 }
 
 function dessinerGrille() {
+  const fils = vue.quoi === "artistes" && ecoute.fils;
+  grilleSocle.hidden = fils;
+  grilleFils.hidden = !fils;
+  if (fils) {
+    // Tous les artistes, filtre compris : la frise estompe, elle ne retire pas.
+    const cle = `${ecoute.filtre}`;
+    if (filsDessines?.lignes !== vue.lignes || filsDessines.cle !== cle) {
+      const lignesFils = vue.lignes;
+      filsDessines = { lignes: lignesFils, cle };
+      tableAlbums().then((table) => {
+        if (filsDessines?.lignes !== lignesFils || !ecoute.fils) return;
+        dessinerFils(grilleFils, lignesFils, {
+          albumsDe: (a) => table.get((a.name || "").toLowerCase()) ?? [],
+          teinte: teinteNom,
+          estompe: (a) => !estRetenu(a),
+          ouvrir: activer,
+        });
+      });
+    }
+    return;
+  }
+  filsDessines = null;
   const lignes = lignesCourantes();
   const n = lignes.length;
   const cols = colonnesGrille();
@@ -689,7 +721,7 @@ function teinteNom(nom) {
 // par nom d'artiste. Gardés pour la session, comme les mosaïques.
 let albumsParArtiste = null;
 
-function albumsHerbier(item) {
+function tableAlbums() {
   albumsParArtiste ??= invoke("albums", { artist: null, mbid: null })
     .then((tous) => {
       const table = new Map();
@@ -705,7 +737,11 @@ function albumsHerbier(item) {
       albumsParArtiste = null;
       return new Map();
     });
-  return albumsParArtiste.then((table) => table.get((item.name || "").toLowerCase()) ?? []);
+  return albumsParArtiste;
+}
+
+function albumsHerbier(item) {
+  return tableAlbums().then((table) => table.get((item.name || "").toLowerCase()) ?? []);
 }
 
 function carteArtiste(item) {

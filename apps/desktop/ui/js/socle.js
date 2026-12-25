@@ -190,6 +190,8 @@ const ecoute = {
   // La grille d'artistes en herbier (`js/herbier.js`) : une fleur par artiste
   // au lieu de la mosaïque de pochettes. Retenu par appareil.
   herbier: localStorage.getItem("rusty-music.herbier") === "1",
+  // La grille d'artistes en frise (`js/fils.js`) ; l'un ou l'autre, pas les deux.
+  fils: localStorage.getItem("rusty-music.fils") === "1",
   famillesParAlbum: null, // Map "nom\nartiste" → cluster dominant
   // Le filtre du rail (`#q`), plié (`plier`) : ce qui n'y répond pas s'estompe
   // dans la grille ou la liste affichée, rien n'est retiré (Règle 2). Vide =

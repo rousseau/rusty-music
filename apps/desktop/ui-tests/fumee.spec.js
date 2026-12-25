@@ -3505,3 +3505,28 @@ test("L'herbier : la grille d'artistes en fleurs, un pétale par album, et retou
   await versAlbums(page);
   await expect(bouton).toBeHidden();
 });
+
+test("Les fils du temps : la grille d'artistes en frise, un fil par artiste, une perle par album", async ({ page }) => {
+  await page.click('[data-vuelib="artistes"]');
+  const bouton = page.locator("#fils");
+  await expect(bouton).toBeVisible();
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".fils")).toBeVisible();
+  // Rangés par premier album : « Les Essais » (1999) avant « Orchestre Témoin » (2012).
+  await expect(page.locator(".fils__nom").first()).toHaveText("Les Essais");
+  const essais = page.locator(".fils__rang", { hasText: "Les Essais" });
+  await expect(essais.locator(".fils__perle")).toHaveCount(2);
+  // A–Z et Aléatoire n'y disent rien ; l'herbier l'éteint.
+  await expect(page.locator('[data-tri="alpha"]')).toBeHidden();
+  await page.click("#herbier");
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".fils")).toBeHidden();
+  await expect(page.locator(".herbier").first()).toBeVisible();
+  await expect(page.locator('[data-tri="alpha"]')).toBeVisible();
+  // Un clic sur un fil ouvre l'artiste, comme sa tuile.
+  await bouton.click();
+  await essais.click();
+  await expect(page.locator(".fils")).toBeHidden();
+  await expect(page.locator("#grille .album").first()).toBeVisible();
+});

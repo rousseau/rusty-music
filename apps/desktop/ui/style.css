@@ -1473,6 +1473,46 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
 @keyframes herbier-eclot { from { scale: .2; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .herbier__petale { animation: none; } }
 
+/* Les fils du temps (`js/fils.js`) : la grille d'artistes en frise. La colonne
+   de gauche (`--fils-marge`) reçoit les noms des artistes les plus anciens. */
+.fils { --fils-marge: 200px; position: relative; padding: 0 18px 40px var(--fils-marge); }
+.fils__axe {
+  position: sticky; top: 0; z-index: 2; height: 26px;
+  background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.fils__decennie {
+  position: absolute; top: 6px; translate: -50% 0;
+  font-family: var(--mono); font-size: var(--t-legende); color: var(--mut);
+}
+.fils__regles { position: absolute; top: 26px; bottom: 0; left: var(--fils-marge); right: 18px; pointer-events: none; }
+.fils__regle { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); opacity: .5; }
+.fils__corps { position: relative; padding-top: 8px; }
+.fils__rang { position: relative; height: 20px; cursor: pointer; }
+.fils__rang--estompe { opacity: .18; }
+.fils__nom {
+  position: absolute; top: 0; line-height: 20px; padding-right: 10px;
+  max-width: var(--fils-marge); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: var(--t-legende); color: var(--mut);
+}
+.fils__rang:hover .fils__nom { color: var(--txt); }
+.fils__rang--sans-date .fils__nom { opacity: .6; }
+.fils__fil {
+  position: absolute; top: 9.5px; height: 1px; min-width: 1px;
+  background: hsl(var(--teinte, 30) 40% 55%); opacity: .75;
+  transform-origin: left center;
+  animation: fils-tend .7s ease-out both;
+  animation-delay: calc(var(--rang, 0) * 12ms);
+}
+.fils__rang:hover .fils__fil { opacity: 1; height: 2px; top: 9px; }
+.fils__perle {
+  position: absolute; top: 10px; width: var(--d, 6px); height: var(--d, 6px);
+  translate: -50% -50%; border-radius: 50%;
+  background: hsl(var(--teinte, 30) 46% 58%); border: 1px solid var(--bg);
+}
+.fils__perle:hover { background: var(--txt); }
+@keyframes fils-tend { from { transform: scaleX(0); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fils__fil { animation: none; } }
+
 /* ---------- carte (mode Explorer) ---------- */
 .carte { flex: 1; position: relative; min-height: 0; }
 .carte canvas { display: block; width: 100%; height: 100%; cursor: grab; }

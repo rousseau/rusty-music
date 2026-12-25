@@ -436,13 +436,22 @@ document.querySelectorAll("[data-tri]").forEach((b) =>
   b.addEventListener("click", () => choisirTriAlbums(b.dataset.tri)),
 );
 
-// L'herbier : la grille d'artistes en fleurs, ou en mosaïques de pochettes.
-document.getElementById("herbier").addEventListener("click", () => {
-  ecoute.herbier = !ecoute.herbier;
+// L'herbier et les fils du temps : la grille d'artistes en fleurs, en frise,
+// ou en mosaïques de pochettes. L'un ou l'autre : choisir l'un éteint l'autre.
+function choisirGrilleArtistes(quoi) {
+  const actif = !ecoute[quoi];
+  ecoute.herbier = false;
+  ecoute.fils = false;
+  ecoute[quoi] = actif;
   localStorage.setItem("rusty-music.herbier", ecoute.herbier ? "1" : "0");
+  localStorage.setItem("rusty-music.fils", ecoute.fils ? "1" : "0");
   majBarreTri();
+  majIndexLateraux();
+  grille.scrollTop = 0;
   rafraichirGrille();
-});
+}
+document.getElementById("herbier").addEventListener("click", () => choisirGrilleArtistes("herbier"));
+document.getElementById("fils").addEventListener("click", () => choisirGrilleArtistes("fils"));
 
 /// Change l'ordre de la grille d'albums. Un clic sur « Aléatoire » rebrasse à
 /// chaque fois, même s'il est déjà actif ; un clic sur A–Z, Année ou Ajoutés

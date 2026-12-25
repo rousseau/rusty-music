@@ -265,6 +265,9 @@ Ajouter un mouvement ailleurs demande une nouvelle décision.
 d'artistes d'Écouter peut montrer une fleur par artiste (un pétale par album)
 au lieu de la mosaïque de pochettes. Image fixe : seule l'éclosion bouge, une
 fois, quand la tuile arrive, et pas du tout avec `prefers-reduced-motion`.
+Même décision pour **les fils du temps** (`js/fils.js`) : la même grille en
+frise, un fil par artiste tendu de son premier à son dernier album, une perle
+par album ; le fil se tend une fois à l'arrivée, rien d'autre ne bouge.
 
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé
