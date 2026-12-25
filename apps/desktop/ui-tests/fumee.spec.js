@@ -1232,9 +1232,10 @@ test("vinyle : les phases du trackpad tiennent le disque, le lâchent et écarte
     return n;
   }, { ph: evenements.scratch_phase, x, y });
   await expect(pochette).not.toHaveClass(/scratch--main/);
-  await page.waitForTimeout(150);
+  // Le nombre de relevés en 150 ms dépend de la cadence d'images : sur une CI
+  // lente il n'en venait qu'un ou deux. On attend qu'il y en ait assez.
+  await expect.poll(async () => (await apres(n)).length).toBeGreaterThan(2);
   v = await apres(n);
-  expect(v.length).toBeGreaterThan(2);
   expect(v.every((x) => x === null)).toBe(true);
   await emettre(evenements.scratch_phase.inertieFin);
   // Au désarmement, la latence du lâcher part au journal.
