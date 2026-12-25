@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::db::{hacher, AlbumRow, Library};
 use crate::error::{Error, Result};
+use crate::memoire::{MorceauOublie, LONGUEUR_LISTE};
 
 /// Albums au plus par rangée.
 pub const TAILLE_RANGEE: usize = 20;
@@ -76,6 +77,9 @@ pub struct PageAccueil {
     /// La date locale qui a servi de graine, AAAA-MM-JJ.
     pub date: String,
     pub une: Option<AlaUne>,
+    /// Les morceaux délaissés ([`Library::morceaux_oublies`]), en tête des
+    /// rangées ; vide sous [`MIN_RANGEE`]. Décalage : `morceaux-oublies`.
+    pub oublies: Vec<MorceauOublie>,
     pub rangees: Vec<RangeeAccueil>,
 }
 
@@ -446,9 +450,18 @@ impl Library {
             .take(RANGEES_MAX)
             .collect();
 
+        // Des morceaux, pas des albums : hors du dédoublonnage des rangées.
+        let mut oublies = self.morceaux_oublies(fin_du_jour, LONGUEUR_LISTE)?;
+        if oublies.len() < MIN_RANGEE {
+            oublies.clear();
+        }
+        tourner(&mut oublies, decal("morceaux-oublies"));
+        oublies.truncate(TAILLE_RANGEE);
+
         Ok(PageAccueil {
             date: date_locale.to_string(),
             une,
+            oublies,
             rangees,
         })
     }

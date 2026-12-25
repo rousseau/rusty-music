@@ -3155,6 +3155,8 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
   color: var(--mut); font: inherit; font-size: var(--t-second); padding: 1px 8px;
 }
 .rangee__autre:hover { color: var(--accent); border-color: var(--accent); }
+.rangee__lire { margin-left: auto; white-space: nowrap; }
+.rangee__lire + .rangee__autre { margin-left: 0; }
 /* La bande : les cases de la grille (`carteAlbum`), à la même largeur. */
 .rangee__bande {
   display: flex; gap: 14px; overflow-x: auto; overflow-y: hidden;

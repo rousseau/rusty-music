@@ -794,6 +794,18 @@ fn main() -> Result<()> {
             if let Some(u) = &page.une {
                 println!("\n★ {} [{}]\n  {}", u.raison, u.rangee, album(&u.album));
             }
+            if !page.oublies.is_empty() {
+                println!("\nMorceaux oubliés [morceaux-oublies] — jours sans écoute ÷ écoutes");
+                for o in &page.oublies {
+                    println!(
+                        "  {} · {} — {} écoute(s), il y a {} jours",
+                        o.piste.artist.as_deref().unwrap_or("?"),
+                        o.piste.title.as_deref().unwrap_or(&o.piste.path),
+                        o.ecoutes,
+                        o.jours
+                    );
+                }
+            }
             for r in &page.rangees {
                 println!("\n{} [{}] — {}", r.titre, r.id, r.raison);
                 for a in &r.albums {

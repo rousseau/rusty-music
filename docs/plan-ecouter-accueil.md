@@ -68,6 +68,16 @@ R1 et R2 sont la raison d'être de la page. R7 et R8 viennent après.
 (TheAudioDB, voir A3), deux lignes de biographie, bouton Lecture, raison en
 surtitre.
 
+**Morceaux oubliés** (`morceaux-oublies`, 25 déc. 2026) : la seule rangée de
+morceaux, en tête des autres et hors du compte des sept. Score de BACH (Dias,
+2014, <https://doi.org/10.14236/ewic/hci2014.28>) : jours depuis la dernière
+écoute ÷ nombre d'écoutes, le plus grand d'abord. Un mois sans écoute au
+moins, deux morceaux par album au plus (un disque écouté d'un trait remplirait
+la rangée), rangée cachée sous quatre morceaux. Un morceau jamais écouté n'a
+pas de score : il reste à R2. R1 garde son ordre, qui dit autre chose : les
+albums *beaucoup* écoutés, puis délaissés. La même liste, à cent morceaux, est
+dans Playlists (« Oubliés »). `Library::morceaux_oublies`, `memoire.rs`.
+
 **Ordre des rangées** : à la une, puis R1, R3, R4 (×1 à 3), R2, R7, R8, R5,
 R6, en ne gardant que les sept premières non vides.
 

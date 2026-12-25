@@ -146,6 +146,47 @@ test("A2 : une pochette ouvre l'album, ← revient à l'Accueil", async ({ page 
   await expect(page.locator("#accueil-rangees .album")).toHaveCount(2);
 });
 
+test("morceaux oubliés : en tête de l'Accueil, un clic sélectionne, ▶ lit la rangée à partir du morceau", async ({ page }) => {
+  await page.addInitScript(() => {
+    const f = window.__FIXTURES__;
+    const ps = window.__DONNEES__.PISTES;
+    f.accueil = { ...f.accueil, oublies: [
+      { piste: ps[3], jours: 800, ecoutes: 1 },
+      { piste: ps[0], jours: 400, ecoutes: 2 },
+      { piste: ps[2], jours: 45, ecoutes: 1 },
+      { piste: ps[4], jours: 90, ecoutes: 5 },
+    ] };
+  });
+  await page.reload();
+  await versAccueil(page);
+  const rangee = page.locator("#accueil-rangees .rangee").first();
+  await expect(rangee.locator(".rangee__titre")).toHaveText("Morceaux oubliés");
+  await expect(rangee.locator(".album__nom")).toHaveText(["Largo", "Ouverture", "Retour", "Presto"]);
+  await expect(rangee.locator(".album__sec:last-child")).toHaveText([
+    "il y a 2 ans · 1 écoute", "il y a 13 mois · 2 écoutes", "il y a 45 jours · 1 écoute", "il y a 2 mois · 5 écoutes",
+  ]);
+  if (process.env.CAPTURE) await page.screenshot({ path: process.env.CAPTURE });
+
+  // Sélectionner n'est pas écouter.
+  await rangee.locator(".album", { hasText: "Retour" }).click();
+  await expect(page.locator("#insp-titre")).toHaveText("Retour");
+  expect(await appels(page, "play")).toEqual([]);
+
+  // « ↻ » ne décale que cette rangée.
+  await rangee.locator(".rangee__autre", { hasText: "↻" }).click();
+  await expect.poll(async () => (await appels(page, "accueil")).at(-1).decalages).toEqual({ "morceaux-oublies": 1 });
+
+  // ▶ sur une case : la rangée entière, à partir de ce morceau.
+  await rangee.locator(".album", { hasText: "Retour" }).hover();
+  await rangee.locator(".album", { hasText: "Retour" }).locator(".album__lecture").click();
+  const ordre = (...rangs) => rangs.map((i) => PISTES[i].path);
+  await expect.poll(async () => (await appels(page, "play")).at(-1)?.paths).toEqual(ordre(2, 4, 3, 0));
+  await expect(page.locator("#fil-titre")).toHaveText("Parcours");
+  await page.locator("#retour").click();
+  await rangee.locator(".rangee__lire").click();
+  await expect.poll(async () => (await appels(page, "play")).at(-1).paths).toEqual(ordre(3, 0, 2, 4));
+});
+
 test("A3 : l'image large de l'artiste derrière l'album à la une, demandée par MBID", async ({ page }) => {
   // Sans image (réponse par défaut) : le dégradé seul, pas de mention.
   await versAccueil(page);
