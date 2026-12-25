@@ -246,6 +246,8 @@ function etoiles(W, H) {
 function dessiner(m, bpm) {
   const h = performance.now(), W = vue.clientWidth, H = vue.clientHeight;
   if (W < 10 || h - etat.peinte < 30) return;
+  // Au temps, pas à l'image : le glissement dure autant sur une machine lente.
+  const glisse = reduit.matches ? 1 : 1 - Math.exp(-Math.min(500, h - etat.peinte) / 280);
   etat.peinte = h;
   const dpr = Math.min(2, window.devicePixelRatio || 1), temps = reduit.matches ? 0 : h / 1000;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
@@ -280,9 +282,8 @@ function dessiner(m, bpm) {
   // Chacun glisse vers sa place, puis flotte à peine.
   const centre = etat.astres.get(etat.centre?.id);
   for (const a of etat.astres.values()) {
-    const k = reduit.matches ? 1 : 0.11;
-    a.x += (a.vx - a.x) * k;
-    a.y += (a.vy - a.y) * k;
+    a.x += (a.vx - a.x) * glisse;
+    a.y += (a.vy - a.y) * glisse;
     const fx = a.x + (a.rang < 0 ? 0 : Math.sin(temps * 0.5 + a.rang * 2.1) * 3), fy = a.y + (a.rang < 0 ? 0 : Math.cos(temps * 0.43 + a.rang * 1.7) * 3);
     a.fx = fx;
     a.fy = fy;
