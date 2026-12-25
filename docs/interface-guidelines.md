@@ -286,6 +286,15 @@ Et pour **la toile** (`js/toile.js`) : la même grille en réseau d'influences
 (Wikidata, demandé au clic) ; les points glissent une fois à leur place, puis
 seul le survol change l'image (la lignée s'allume).
 
+**Décision du 25 décembre 2026 : le trait** (`js/trait.js`). Quand rien n'est
+chargé dans le transport, la bande vide du spectre montre un trait, et de loin
+en loin (45 s à 2 min 30) un petit personnage d'un seul trait s'y lève pour
+quelques secondes, puis redevient le trait. C'est l'exception à « seul le
+morceau qui joue bouge » : il n'existe que lorsque rien ne joue, et s'efface
+dès qu'un morceau est chargé. Aucune boucle au repos, rien fenêtre cachée,
+rien avec `prefers-reduced-motion` (le trait reste plat). Second lieu, même
+règle : l'écran « séparer » de Pratiquer et Créer, où l'on attend un démixage.
+
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé
 mécaniquement de l'autre — dans les deux sens : le contrat porte sur la

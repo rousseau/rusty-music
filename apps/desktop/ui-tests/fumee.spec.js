@@ -1232,9 +1232,10 @@ test("vinyle : les phases du trackpad tiennent le disque, le lâchent et écarte
     return n;
   }, { ph: evenements.scratch_phase, x, y });
   await expect(pochette).not.toHaveClass(/scratch--main/);
-  await page.waitForTimeout(150);
+  // Le nombre de relevés en 150 ms dépend de la cadence d'images : sur une CI
+  // lente il n'en venait qu'un ou deux. On attend qu'il y en ait assez.
+  await expect.poll(async () => (await apres(n)).length).toBeGreaterThan(2);
   v = await apres(n);
-  expect(v.length).toBeGreaterThan(2);
   expect(v.every((x) => x === null)).toBe(true);
   await emettre(evenements.scratch_phase.inertieFin);
   // Au désarmement, la latence du lâcher part au journal.
@@ -3690,4 +3691,39 @@ test("La toile : la grille d'artistes en réseau d'influences, demandé à Wikid
   await page.click("#toile");
   await expect(canevas).toBeVisible();
   expect((await appels(page, "toile_influences")).length).toBe(1);
+});
+
+test("Le trait : la bande du spectre vide a son personnage, qu'un morceau lancé efface", async ({ page }) => {
+  const trait = page.locator("#wave .trait");
+  await expect(trait).toBeVisible();
+  // Au repos, pas de scène ; un double-clic sur la bande le réveille.
+  await expect(trait).not.toHaveAttribute("data-scene", /.+/);
+  await page.locator("#wave").dblclick();
+  await expect(trait).toHaveAttribute("data-scene", /^(lever|marcher|danser|trebucher|ecouter|asseoir)$/);
+  // Le trait est bien dessiné : des pixels au-dessus du sol, là où il se tient.
+  await page.waitForTimeout(2500);
+  const encre = await trait.evaluate((c) => {
+    const d = c.getContext("2d").getImageData(0, 0, c.width, Math.round(c.height * 0.6)).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++;
+    return n;
+  });
+  expect(encre).toBeGreaterThan(20);
+  // Un album lancé : le spectre reprend la bande, il s'efface.
+  await page.locator("#grille .album__lecture").first().click({ force: true });
+  await expect(page.locator("#np-titre")).toHaveText(PISTES[0].title);
+  await expect(trait).toBeHidden();
+});
+
+test("Le trait : il tient compagnie sur l'écran « séparer », et s'efface à l'établi", async ({ page }) => {
+  // Un morceau sans stems : Pratiquer s'arrête à « séparer ».
+  await page.evaluate(() => { window.__FIXTURES__.stems_existants = []; });
+  await page.locator("#grille .album__lecture").first().click({ force: true });
+  await page.click('button.mode[data-mode="pratiquer"]');
+  await expect(page.locator("#editer-separer")).toBeVisible();
+  const trait = page.locator("#editer-separer .trait");
+  await expect(trait).toBeVisible();
+  // Retour au choix du morceau : plus de trait.
+  await page.click('button.mode[data-mode="ecoute"]');
+  await expect(trait).toBeHidden();
 });
