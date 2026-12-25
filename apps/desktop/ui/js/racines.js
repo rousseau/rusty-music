@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Les racines : les influences d'un artiste, en arbre qui pousse (25 déc. 2026).
 //
 // Dans « Autour » (`parcours.js`), les influences Wikidata tenaient en deux
