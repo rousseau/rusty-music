@@ -268,6 +268,13 @@ l'héritier. C'est encore l'artiste qui joue, et le mouvement dit le sens de
 l'influence. Aucune boucle de dessin (tracés SVG, animation CSS) ; la sève
 s'arrête hors de vue ; rien ne bouge avec `prefers-reduced-motion`.
 
+**Décision du 25 décembre 2026 : la nuée** (`js/explorer/nuage.js`). Le Nuage
+d'Explorer a deux formes des mêmes points, « par le son » et « par famille »
+(bouton « Par famille », sur le nuage). Passer de l'une à l'autre fait glisser
+chaque point jusqu'à sa place, une fois, en une seconde environ ; rien ne
+bouge ensuite. Avec `prefers-reduced-motion`, la forme change d'un coup. La
+Règle 4 tient : c'est un geste explicite qui range, jamais une sélection.
+
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé
 mécaniquement de l'autre — dans les deux sens : le contrat porte sur la
