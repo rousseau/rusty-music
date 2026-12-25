@@ -47,6 +47,7 @@ import { constellation } from "./constellation.js";
 import { dedans } from "./dedans.js";
 import { empreinte, instantDisque, viser } from "./empreinte.js";
 import { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe } from "./matieres.js";
+import { arbreInfluences } from "./racines.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
 const AFFICHAGES = ["dedans", "constellation", "artistes", "pochette", "autour"];
@@ -490,6 +491,9 @@ async function avancerArtiste(qui, avant) {
  *  - Influences, dans les deux sens (`influences_artiste`, Wikidata, P737
  *    « influencé par ») : MusicBrainz n'en garde pas. Le nom de la source
  *    ouvre la page Wikidata de l'artiste, pour vérifier.
+ *    En arbre autour de l'artiste (`racines.js`) : ce dont il vient en bas,
+ *    ce qu'il a nourri en haut.
+ *  - Aller vers un artiste (`path`, mode sonique) : la traversée, plus bas.
  * Rien n'est inventé : une source vide se tait.
  */
 
@@ -506,7 +510,7 @@ const RELATIONS = {
 };
 
 /// Une section ; `ordre` la place (les réponses arrivent dans le désordre de
-/// leurs sources, l'écran les range : albums, influences, liens, artistes).
+/// leurs sources, l'écran les range : influences, albums, liens, artistes).
 function section(titre, source, ordre = 0) {
   const s = document.createElement("section");
   s.className = "parcours-autour__section";
@@ -607,6 +611,95 @@ async function idAlbum(nom, artiste) {
   } catch {
     return null;
   }
+}
+
+/* ---- La traversée : d'ici vers un artiste, entre voisins à l'oreille ----
+ *
+ * 25 déc. 2026. On nomme un artiste de la bibliothèque ; le moteur trace le
+ * chemin sonore du morceau en cours jusqu'à lui (`path`, mode « sonique » :
+ * le graphe des voisins d'Explorer, rien de nouveau) et ses étapes passent
+ * juste après le morceau en cours. La Constellation et le Nuage d'Explorer
+ * dessinent déjà la route de la file : le fil s'y voit sans rien ajouter.
+ */
+
+const ETAPES_TRAVERSEE = 10;
+
+/// Le morceau qui représente un artiste : le plus central des siens sur la
+/// carte, pour arriver au milieu de sa musique et pas sur un écart.
+function morceauCentral(nom) {
+  const siens = [...(parcours.points?.values() ?? [])].filter((p) => (p.album_artist || p.artist) === nom);
+  if (!siens.length) return null;
+  const cx = siens.reduce((s2, p) => s2 + p.x, 0) / siens.length;
+  const cy = siens.reduce((s2, p) => s2 + p.y, 0) / siens.length;
+  return siens.reduce((a, b) => ((a.x - cx) ** 2 + (a.y - cy) ** 2 <= (b.x - cx) ** 2 + (b.y - cy) ** 2 ? a : b));
+}
+
+function traversee(t, artiste) {
+  const [s, rang] = section("Aller vers un artiste", "chemin sonore, calculé en local", 5);
+  s.classList.add("parcours-traversee");
+  const noms = [...new Set([...(parcours.points?.values() ?? [])].map((p) => p.album_artist || p.artist).filter((n) => n && n !== artiste))]
+    .sort((a, b) => a.localeCompare(b));
+  const liste = document.createElement("datalist");
+  liste.id = "parcours-traversee-artistes";
+  noms.forEach((n) => liste.appendChild(new Option(n)));
+  const champ = document.createElement("input");
+  champ.type = "text";
+  champ.className = "parcours-traversee__champ";
+  champ.setAttribute("list", liste.id);
+  champ.placeholder = "un artiste de la bibliothèque";
+  champ.setAttribute("aria-label", "Aller vers un artiste");
+  const aller = document.createElement("button");
+  aller.type = "button";
+  aller.className = "parcours-autour__artiste";
+  aller.textContent = "Tracer";
+  const fil = document.createElement("div");
+  fil.className = "parcours-autour__rangee parcours-traversee__fil";
+  const partir = async () => {
+    const nom = noms.find((n) => n.toLowerCase() === champ.value.trim().toLowerCase());
+    fil.replaceChildren();
+    if (!nom) {
+      signaler(champ.value.trim() ? `« ${champ.value.trim()} » n'est pas dans la bibliothèque analysée` : "Écris le nom d'un artiste");
+      return;
+    }
+    const cible = morceauCentral(nom);
+    let pistes = [];
+    try {
+      pistes = await invoke("path", {
+        from: t.id, to: cible.id, mode: "sonique", steps: ETAPES_TRAVERSEE, seed: 1, bruit: 0.15, reel: false, familles: [],
+      });
+    } catch (e) {
+      signaler(`Pas de chemin vers ${nom} : ${e}`);
+      return;
+    }
+    pistes = pistes.filter((p) => p.id !== t.id);
+    if (!pistes.length) {
+      signaler(`Pas de chemin vers ${nom} (l'empreinte de ce morceau n'est pas encore calculée ?)`);
+      return;
+    }
+    const libre = await premierLibre();
+    const n = fileAttente.pistes.slice();
+    n.splice(Math.min(libre, n.length), 0, ...pistes);
+    await envoyerFile(n);
+    // Le fil : les artistes traversés, dans l'ordre.
+    let avant = artiste;
+    for (const p of pistes) {
+      const a = p.album_artist || p.artist || "";
+      if (!a || a === avant) continue;
+      avant = a;
+      const fleche = document.createElement("span");
+      fleche.className = "parcours-traversee__pas";
+      fleche.textContent = "→";
+      fil.append(fleche, pastilleArtiste(a, null, "", true));
+    }
+    signaler(`${pistes.length} morceaux vers ${nom} passeront juste après ce morceau`);
+  };
+  aller.addEventListener("click", () => partir().catch((e) => remonter(e, "parcours : traversée")));
+  champ.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") partir().catch((err) => remonter(err, "parcours : traversée"));
+  });
+  rang.append(champ, liste, aller);
+  s.appendChild(fil);
+  return s;
 }
 
 function autour(ms, ou) {
@@ -719,7 +812,7 @@ async function construireAutour(m) {
   if (inf?.liste?.length) {
     await chargerArtistesDecouvrir();
     if (!encore()) return;
-    const [s, rang] = section(`Influences de ${m.artiste}`, "Wikidata", 2);
+    const [s, rang] = section(`Influences de ${m.artiste}`, "Wikidata", 0);
     const src = s.querySelector(".parcours-autour__source");
     if (inf.qid) {
       src.classList.add("parcours-autour__source--lien");
@@ -728,30 +821,17 @@ async function construireAutour(m) {
       src.addEventListener("click", () => ouvrirLien(`https://www.wikidata.org/wiki/${inf.qid}`));
     }
     rang.remove();
-    for (const [sens, libelle] of [["influence_par", "a été influencé par"], ["a_influence", "a influencé"]]) {
-      const liste = inf.liste.filter((i) => i.sens === sens);
-      if (!liste.length) continue;
-      const ligne = document.createElement("div");
-      ligne.className = "parcours-autour__rangee";
-      const tag = document.createElement("span");
-      tag.className = "parcours-autour__sens";
-      tag.textContent = libelle;
-      ligne.appendChild(tag);
-      // Ceux de la bibliothèque d'abord : c'est là qu'on peut aller.
-      const avec = liste.map((i) => ({ i, local: artistesDecouvrables.find((a) => i.mbid && a.mbid === i.mbid) }))
-        .sort((a, b) => Number(!!b.local) - Number(!!a.local));
-      avec.slice(0, 24).forEach(({ i, local }) =>
-        ligne.appendChild(pastilleArtiste(local?.name ?? i.nom, i.mbid, "", !!local)));
-      if (avec.length > 24) {
-        const plus = document.createElement("span");
-        plus.className = "parcours-autour__sous";
-        plus.textContent = `et ${avec.length - 24} autres`;
-        ligne.appendChild(plus);
-      }
-      s.appendChild(ligne);
-    }
+    // Ceux de la bibliothèque d'abord : c'est là qu'on peut aller.
+    const cote = (sens) => inf.liste.filter((i) => i.sens === sens)
+      .map((i) => ({ i, local: artistesDecouvrables.find((a) => i.mbid && a.mbid === i.mbid) }))
+      .sort((a, b) => Number(!!b.local) - Number(!!a.local))
+      .map(({ i, local }) => ({ el: pastilleArtiste(local?.name ?? i.nom, i.mbid, "", !!local), local: !!local }));
+    s.appendChild(arbreInfluences(m.artiste, cote("a_influence"), cote("influence_par")));
     corps.appendChild(s);
   } else if (t.artist_mbid && inf) rien.push("influences (aucune dans Wikidata)");
+
+  // La traversée : aller de ce morceau vers un autre artiste, par petits pas.
+  corps.appendChild(traversee(t, m.artiste));
 
   if (rien.length) {
     const n = document.createElement("p");
