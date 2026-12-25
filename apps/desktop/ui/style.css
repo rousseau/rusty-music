@@ -2158,6 +2158,8 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
   border-radius: var(--rayon-s); background: var(--panel2);
   image-rendering: pixelated;
 }
+/* Le trait (`js/trait.js`) : la bande vide du spectre, quand rien ne joue. */
+.wave__trait { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 .tc { font-family: var(--mono); font-size: var(--t-legende); color: var(--mut); }
 .tc-bloc { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }

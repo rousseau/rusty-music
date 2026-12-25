@@ -36,6 +36,7 @@ import { lecture, transport } from "./etat-lecture.js";
 import { spectreEnMatiere } from "./matieres.js";
 import { ouvrirMenuPlaylist } from "./playlists.js";
 import { suivrePouls } from "./pouls.js";
+import { suivreTrait } from "./trait.js";
 
 /* ---------------------------------------------------------- filtre du rail */
 
@@ -1110,6 +1111,8 @@ async function battement() {
   }
 
   lecture.fini = e.finished;
+  // Rien de chargé, ni aperçu ni stems : la bande du spectre est au trait.
+  suivreTrait(!e.current && !transport.apercu && !lecture.stems.charges);
   if (e.current !== lecture.courant) {
     // Un morceau joué reprend le transport, l'aperçu s'efface.
     transport.apercu = false;
