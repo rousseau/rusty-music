@@ -3429,3 +3429,12 @@ button.parcours-autour__artiste:hover { border-color: var(--accent); }
   .parcours-racines--pousse .parcours-racines__branche { animation: none; stroke-dasharray: none; }
   .parcours-racines--pousse .parcours-racines__noeud { animation: none; opacity: 1; }
 }
+/* La traversée, dans Autour : un champ, un bouton, puis le fil des artistes. */
+.parcours-traversee__champ {
+  width: 260px; max-width: 100%; padding: 5px 12px; border-radius: 999px; font: inherit; font-size: 12px;
+  border: 1px solid var(--line); background: var(--panel2); color: var(--txt);
+}
+.parcours-traversee__champ:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.parcours-traversee__fil { margin-top: 8px; align-items: center; gap: 6px; }
+.parcours-traversee__fil:empty { display: none; }
+.parcours-traversee__pas { color: var(--mut); }
