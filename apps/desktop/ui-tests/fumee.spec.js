@@ -3521,7 +3521,7 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
   const voisin = page.locator(".ciel__astre:not(.ciel__astre--centre)");
   await expect(page.locator("#ciel-ensuite")).toBeHidden();
-  await voisin.first().click({ force: true }); // il flotte
+  await voisin.first().press("Enter"); // au clavier : à la souris, il flotte
   await expect(page.locator("#ciel-retour")).toBeVisible();
   const detour = (await appels(page, "set_queue")).length;
   await page.click("#ciel-ensuite");
