@@ -259,29 +259,6 @@ pub(crate) fn set_normalisation(
 ) -> Result<(), String> {
     etat.normalisation.actif.store(actif, Ordering::Relaxed);
     etat.normalisation.album.store(album, Ordering::Relaxed);
-
-    let courant = verrou(&etat.player)
-        .current()
-        .map(std::path::Path::to_path_buf);
-    let Some(chemin) = courant else {
-        return Ok(());
-    };
-
-    std::thread::spawn(move || {
-        let etat = app.state::<Etat>();
-        let gain = gain_pour(&etat, &chemin);
-        let ouvert = rusty_music_superres::resoudre(&etat.hd, &chemin);
-        let source = match rusty_music_player::ouvrir(&ouvert, gain) {
-            Ok(source) => source,
-            Err(e) => {
-                tracing::warn!(error = %e, "réouverture pour normalisation impossible");
-                return;
-            }
-        };
-        let mut player = verrou(&etat.player);
-        if let Err(e) = player.remplacer_courant(&chemin, source) {
-            tracing::warn!(error = %e, "bascule de normalisation impossible");
-        }
-    });
+    rouvrir_courant(app);
     Ok(())
 }

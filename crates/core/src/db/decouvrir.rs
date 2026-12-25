@@ -124,7 +124,9 @@ impl Library {
     }
 
     /// Range les voisins d'un artiste et marque son suivi, dans une
-    /// transaction. `ON CONFLICT` rafraîchit le score sans perdre le `vu`.
+    /// transaction. `ON CONFLICT` rafraîchit le score sans perdre le `vu`, et
+    /// la date de repérage avec : c'est sur elle que [`Self::decouvrir_elaguer`]
+    /// juge qu'un voisin n'a plus été revu.
     /// Rend le nombre de lignes écrites (insérées ou mises à jour).
     pub fn decouvrir_poser_voisins(
         &mut self,
@@ -138,7 +140,8 @@ impl Library {
                 "INSERT INTO decouvrir_voisins (src_mbid, dst_mbid, dst_nom, score, source)
                  VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(src_mbid, dst_mbid, source)
-                   DO UPDATE SET score = excluded.score, dst_nom = excluded.dst_nom",
+                   DO UPDATE SET score = excluded.score, dst_nom = excluded.dst_nom,
+                                 repere_le = strftime('%s','now')",
                 params![src_mbid, dst_mbid, dst_nom, score, source],
             )?;
         }

@@ -104,31 +104,34 @@ impl Library {
             return Ok(Vec::new());
         }
         let groupe_de: HashMap<i64, i64> = assignations.iter().cloned().collect();
-        let ids: Vec<i64> = assignations.iter().map(|(id, _)| *id).collect();
-        let placeholders = std::iter::repeat_n("?", ids.len())
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = format!(
-            "SELECT t.id, t.mb_artist_id, t.album, t.genre, f.texte_label
-               FROM tracks t JOIN features f ON f.track_id = t.id
-              WHERE f.model = ? AND t.id IN ({placeholders})"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&model];
-        params.extend(ids.iter().map(|id| id as &dyn rusqlite::ToSql));
-        let pistes: Vec<PisteVote> = stmt
-            .query_map(params.as_slice(), |r| {
+        let ids: Vec<i64> = groupe_de.keys().copied().collect();
+        let pistes: Vec<PisteVote> = lire_par_paquets(
+            &self.conn,
+            &ids,
+            |places| {
+                format!(
+                    "SELECT t.id, t.mb_artist_id, t.album, t.genre, f.texte_label, f.model
+                       FROM tracks t JOIN features f ON f.track_id = t.id
+                      WHERE t.id IN ({places})"
+                )
+            },
+            |r| {
+                if r.get_ref(5)?.as_str()? != model {
+                    return Ok(None);
+                }
                 let id: i64 = r.get(0)?;
-                Ok((id, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })?
-            .filter_map(|res| {
-                res.ok().and_then(|(id, artiste, album, tag, texte_label)| {
-                    groupe_de
-                        .get(&id)
-                        .map(|g| (*g, artiste, album, tag, texte_label))
-                })
-            })
-            .collect();
+                Ok(Some((
+                    groupe_de[&id],
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                )))
+            },
+        )?
+        .into_iter()
+        .flatten()
+        .collect();
         self.nommer_par_groupe(&pistes)
     }
 

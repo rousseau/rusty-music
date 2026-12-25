@@ -128,7 +128,7 @@ pub fn ecrire_m3u8(dossier: &Path, nom: &str, pistes: &[TrackRow]) -> Result<Pat
         cible = dossier.join(format!("{base} ({n}).m3u8"));
         n += 1;
     }
-    std::fs::write(&cible, texte_m3u8(pistes))?;
+    crate::fichier::ecrire(&cible, texte_m3u8(pistes))?;
     Ok(cible)
 }
 

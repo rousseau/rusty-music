@@ -59,9 +59,7 @@ impl<A> EtatPasse for Passe<A> {
 /// (décodage, inférence…) laissait la passe « en cours » à vie côté
 /// interface, `start_*` refusant tout relancement jusqu'au redémarrage.
 ///
-/// Silencieuse sur le chemin normal : celui-ci écrit déjà `en_cours = false`
-/// avant que le fil ne se termine, donc `en_cours()` rend faux à la
-/// destruction et la garde ne fait rien.
+/// Silencieuse sur le chemin normal, qui écrit lui-même `en_cours = false`.
 pub(crate) struct GardePasse<'a, T: EtatPasse> {
     etat: &'a Mutex<T>,
 }
@@ -74,6 +72,12 @@ impl<'a, T: EtatPasse> GardePasse<'a, T> {
 
 impl<T: EtatPasse> Drop for GardePasse<'_, T> {
     fn drop(&mut self) {
+        // Seulement si **ce** fil panique : une passe finie a pu être relancée
+        // avant que sa garde ne tombe, et `en_cours` est alors celui de la
+        // suivante, qu'il ne faut pas marquer en échec.
+        if !std::thread::panicking() {
+            return;
+        }
         let mut g = verrou(self.etat);
         if g.en_cours() {
             g.marquer_echec_interne();
@@ -181,5 +185,23 @@ mod tests {
         let s = verrou(&etat);
         assert!(!s.en_cours);
         assert_eq!(s.resultat.as_deref(), Some("terminé normalement"));
+    }
+
+    /// Une passe relancée entre la fin de la précédente et la destruction de
+    /// sa garde reste en cours.
+    #[test]
+    fn garde_passe_ne_touche_pas_a_la_passe_suivante() {
+        let etat = Mutex::new(Passe::<Compte>::default());
+        {
+            let _garde = GardePasse::nouvelle(&etat);
+            let mut s = verrou(&etat);
+            s.resultat = Some("la première a fini".into());
+            // La seconde démarre aussitôt.
+            s.en_cours = true;
+            s.resultat = None;
+        }
+        let s = verrou(&etat);
+        assert!(s.en_cours);
+        assert_eq!(s.resultat, None);
     }
 }

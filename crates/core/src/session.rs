@@ -11,7 +11,7 @@
 //! traduit chemins ↔ identifiants, avec [`Library::ids_par_chemins`] et
 //! [`Library::chemins_par_ids`].
 
-use crate::db::{track_from_row, Library, TrackRow, TRACK_COLS};
+use crate::db::{lire_par_paquets, track_from_row, Library, TrackRow, TRACK_COLS};
 use crate::error::Result;
 
 /// Ce que le lecteur jouait, assez pour le reprendre.
@@ -43,10 +43,6 @@ fn depuis_texte(texte: &str) -> Vec<i64> {
         .filter_map(|v| v.trim().parse().ok())
         .collect()
 }
-
-/// Paquets de requêtes : SQLite borne le nombre de paramètres d'une requête,
-/// et une file peut compter des dizaines de milliers de pistes.
-const PAQUET: usize = 500;
 
 impl Library {
     /// Écrit la session entière (file comprise), en remplaçant la précédente.
@@ -154,18 +150,15 @@ impl Library {
     /// bibliothèque ne connaît pas sont omis. Sert à reconstruire l'affichage
     /// de la file à partir de ce que le lecteur tient.
     pub fn pistes_par_chemins(&self, chemins: &[String]) -> Result<Vec<TrackRow>> {
-        let mut par_chemin = std::collections::HashMap::new();
-        for paquet in chemins.chunks(PAQUET) {
-            let places = vec!["?"; paquet.len()].join(",");
-            let sql = format!("SELECT {TRACK_COLS} FROM tracks WHERE path IN ({places})");
-            let mut stmt = self.conn.prepare(&sql)?;
-            let params: Vec<&dyn rusqlite::ToSql> =
-                paquet.iter().map(|c| c as &dyn rusqlite::ToSql).collect();
-            for ligne in stmt.query_map(params.as_slice(), track_from_row)? {
-                let t = ligne?;
-                par_chemin.insert(t.path.clone(), t);
-            }
-        }
+        let par_chemin: std::collections::HashMap<String, TrackRow> = lire_par_paquets(
+            &self.conn,
+            chemins,
+            |places| format!("SELECT {TRACK_COLS} FROM tracks WHERE path IN ({places})"),
+            track_from_row,
+        )?
+        .into_iter()
+        .map(|t| (t.path.clone(), t))
+        .collect();
         Ok(chemins
             .iter()
             .filter_map(|c| par_chemin.get(c).cloned())

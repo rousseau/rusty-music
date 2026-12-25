@@ -16,11 +16,14 @@ use std::time::{Duration, Instant};
 
 use rusty_music_analysis::chemin::{echantillonner, Empreinte, Graphe};
 use rusty_music_carto::accrochage::AccrochageVoirie;
-use rusty_music_core::db::{AlbumNoeud, AlbumRow, ArtistRow, MapPoint, RootRow, TrackRow};
+use rusty_music_core::db::{
+    empreinte_fnv as empreinte, AlbumNoeud, AlbumRow, ArtistRow, MapPoint, RootRow, TrackRow,
+    VersionEmpreintes,
+};
 use rusty_music_core::memoire::{ListeIntelligente, SuiviEcoute};
 use rusty_music_core::playlists::{AjoutPlaylist, EditionPlaylist, PlaylistRow};
 use rusty_music_core::session::{retenir, Session};
-use rusty_music_core::Library;
+use rusty_music_core::{verrou, Library};
 use rusty_music_lama::filtres_playlist::{self, FiltresPlaylist};
 use rusty_music_player::Player;
 use rusty_music_transcription::tablature;
@@ -103,9 +106,9 @@ type CentroidesAlbums = Vec<(i64, Vec<f32>)>;
 /// [`CentroidesAlbums`].
 type NoeudsAlbums = HashMap<i64, AlbumNoeud>;
 /// Contenu du cache `Etat::album_centroides` — toujours reconstruits
-/// ensemble, avec le nombre d'empreintes qui les a produits (voir
+/// ensemble, avec l'état des empreintes qui les a produits (voir
 /// [`charger_centroides_albums`]).
-type CentroidesEtNoeuds = (usize, Arc<CentroidesAlbums>, Arc<NoeudsAlbums>);
+type CentroidesEtNoeuds = (VersionEmpreintes, Arc<CentroidesAlbums>, Arc<NoeudsAlbums>);
 
 /// État partagé. `rusqlite::Connection` et le lecteur ne sont pas `Sync` : on
 /// les protège chacun par un verrou plutôt que d'ouvrir une base par appel.
@@ -238,21 +241,19 @@ struct Etat {
         >,
     >,
     /// Empreintes chargées pour le calcul des chemins. Les relire à chaque
-    /// requête coûterait 55 Mo de lecture ; on les garde, en réinvalidant
-    /// quand leur nombre change — ce qui arrive tant que l'analyse tourne.
+    /// requête coûterait 55 Mo de lecture ; on les garde, avec l'état de la
+    /// base qui les a produites ([`VersionEmpreintes`]) : il change tant que
+    /// l'analyse tourne, et quand un morceau en remplace un autre.
     /// Sous `Arc` pour que les calculs longs travaillent sur une copie du
     /// pointeur, verrou relâché : construire le graphe prend une dizaine de
     /// secondes, pendant lesquelles l'inspecteur doit rester servi.
-    ///
-    /// Le contenu n'est jamais absent (un cache vide est simplement un `Vec`
-    /// vide) — voir [`liberer_vecteurs_si_inactif`], seule variante qui ne
-    /// vide pas le `Cache` lui-même, seulement le `Vec` qu'il porte.
-    vecteurs: Mutex<Cache<Arc<Vec<Empreinte>>>>,
-    /// Graphe des plus proches voisins, avec le nombre d'empreintes qui l'a
-    /// produit. Le construire est un balayage complet : on ne le refait que
-    /// lorsque ce nombre a bougé, et seulement pour les modes qui en ont
-    /// besoin (sonique et errance). Éviction par inactivité, voir [`Cache`].
-    graphe: Mutex<Cache<(usize, Arc<Graphe>)>>,
+    vecteurs: Mutex<Cache<(VersionEmpreintes, Arc<Vec<Empreinte>>)>>,
+    /// Graphe des plus proches voisins, avec la signature des empreintes qui
+    /// l'ont produit (`explorer::signature`). Le construire est un balayage
+    /// complet : on ne le refait que lorsqu'elles ont bougé, et seulement pour
+    /// les modes qui en ont besoin (sonique et errance). Éviction par
+    /// inactivité, voir [`Cache`].
+    graphe: Mutex<Cache<(u64, Arc<Graphe>)>>,
     /// Verrou pris pour toute la durée d'une construction de `graphe`.
     ///
     /// `graphe` lui-même n'est tenu que le temps de lire ou d'écrire le cache,
@@ -273,8 +274,8 @@ struct Etat {
     graphe_fait: AtomicUsize,
     graphe_total: AtomicUsize,
     /// Centroïdes d'empreinte par album (mode Explorer → Anneau), avec le
-    /// nombre d'empreintes qui les a produits — même invalidation que
-    /// `graphe`. Pas de balayage O(n²) ici (voir `album_embeddings`), donc
+    /// l'état des empreintes qui les a produits — même invalidation que
+    /// `vecteurs`. Pas de balayage O(n²) ici (voir `album_embeddings`), donc
     /// pas besoin d'un verrou de construction séparé : le calcul est assez
     /// court pour rester sous le verrou du cache lui-même. Toujours
     /// reconstruits et déchargés ensemble — d'où un seul `Cache` pour les
@@ -285,7 +286,7 @@ struct Etat {
     /// morceaux (`graphe` ci-dessus). `k` couvre déjà le maximum du curseur
     /// « voisins » du rail : pas la peine de le reconstruire quand l'anneau
     /// en redemande simplement plus large. Éviction par inactivité, voir [`Cache`].
-    album_graphe: Mutex<Cache<(usize, Arc<Graphe>)>>,
+    album_graphe: Mutex<Cache<(u64, Arc<Graphe>)>>,
     /// Le réseau de circulation, bâti à la première demande d'itinéraire.
     /// Une trentaine de secondes, dominées par le graphe des voisins — comme
     /// `graphe`, on ne le refait pas à chaque trajet.
@@ -326,6 +327,9 @@ struct Etat {
     /// distinct de `player` : il est tenu pendant toute l'ouverture du
     /// fichier, que `player` ne doit jamais attendre.
     precharge: Mutex<()>,
+    /// Réouverture du morceau en cours (« E », HD, normalisation) : un seul
+    /// fil, qui ne garde que la dernière demande — voir `rouvrir_courant`.
+    reouverture: DerniereDemande,
     /// La balade en cours (`explorer::balade`, P1 de `docs/plan-balade.md`),
     /// avancée par le fil natif. Verrou pris **avant** `player` et `lib`
     /// quand il faut les trois, jamais l'inverse.
@@ -374,14 +378,6 @@ impl<T> Default for Cache<T> {
     }
 }
 
-/// Verrou tolérant à l'empoisonnement : une panique survenue ailleurs pendant
-/// que ce verrou était tenu ne doit pas condamner toutes les commandes qui le
-/// prennent ensuite — voir la garde anti-panique posée sur chaque fil de
-/// passe de fond, qui rend cet empoisonnement possible mais transitoire.
-fn verrou<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// Décharge `cache.valeur` si `cache.touche` indique plus de
 /// [`SEUIL_EVICTION_POIDS`] d'inactivité — appelé périodiquement par le fil
 /// d'éviction lancé dans `main`. Le prochain usage recharge simplement depuis
@@ -394,24 +390,6 @@ fn liberer_si_inactif<T>(cache: &Mutex<Cache<T>>, nom: &str) {
     }
     if c.valeur.take().is_some() {
         tracing::info!(nom, "mémoire : poids déchargés après inactivité");
-    }
-    c.touche = None;
-}
-
-/// Variante de [`liberer_si_inactif`] pour `vecteurs`, qui n'est jamais
-/// absent (un cache vide est simplement un `Vec` vide) — `charger_vecteurs`
-/// recharge dès que sa taille ne correspond plus au compte de la base, donc
-/// le vider suffit à forcer la relecture au prochain besoin.
-fn liberer_vecteurs_si_inactif(etat: &Etat) {
-    let mut c = verrou(&etat.vecteurs);
-    let Some(dernier) = c.touche else { return };
-    if dernier.elapsed() < SEUIL_EVICTION_POIDS {
-        return;
-    }
-    let vide = c.valeur.as_ref().is_none_or(|v| v.is_empty());
-    if !vide {
-        c.valeur = Some(Arc::new(Vec::new()));
-        tracing::info!("mémoire : empreintes déchargées après inactivité");
     }
     c.touche = None;
 }
@@ -634,11 +612,7 @@ fn main() {
                 muscriptor: Mutex::new(Cache::default()),
                 transcription: Mutex::new(EtatTranscription::default()),
                 sections: Mutex::new(Cache::default()),
-                // Jamais absent (voir la doc du champ) : un `Cache` par
-                // défaut serait `valeur: None`, ce qui forcerait un premier
-                // rechargement même sur une base vide — poser directement un
-                // `Vec` vide évite cet aller-retour superflu.
-                vecteurs: Mutex::new(Cache { valeur: Some(Arc::new(Vec::new())), touche: None }),
+                vecteurs: Mutex::new(Cache::default()),
                 graphe: Mutex::new(Cache::default()),
                 graphe_construction: Mutex::new(()),
                 graphe_fait: AtomicUsize::new(0),
@@ -653,6 +627,7 @@ fn main() {
                 agrement_voirie: Mutex::new(None),
                 texte_modele: Mutex::new(Cache::default()),
                 precharge: Mutex::new(()),
+                reouverture: DerniereDemande::default(),
                 balade: Mutex::new(None),
                 balade_reprise: AtomicBool::new(false),
                 relief: Mutex::new(None),
@@ -769,7 +744,7 @@ fn main() {
                     // sonique) : ses caches survivent, eux aussi, bien après
                     // qu'une playlist a été composée — voir la documentation
                     // de `vecteurs`.
-                    liberer_vecteurs_si_inactif(&etat);
+                    liberer_si_inactif(&etat.vecteurs, "empreintes");
                     liberer_si_inactif(&etat.graphe, "graphe des voisins");
                     liberer_si_inactif(&etat.album_centroides, "centroïdes d'albums");
                     liberer_si_inactif(&etat.album_graphe, "graphe des albums");
@@ -820,7 +795,7 @@ fn main() {
                     // arbitraire) laisserait sinon le scan « en cours » jusqu'au
                     // redémarrage, et « Scanner » refusé d'ici là.
                     let _garde = GardePasse::nouvelle(&etat.scan);
-                    let succes = match Library::open(&etat.db) {
+                    match Library::open(&etat.db) {
                         Ok(lib) => {
                             let jobs = fils_pour_passe(&lib);
                             let rapport =
@@ -828,26 +803,23 @@ fn main() {
                             suivre_deplacements(&etat, &lib);
                             match rapport {
                                 Ok(rep) => {
-                                    tracing::info!(root = %racine.display(), ?rep, "rattrapage au démarrage");
-                                    true
+                                    tracing::info!(root = %racine.display(), ?rep, "rattrapage au démarrage")
                                 }
                                 Err(e) => {
-                                    tracing::warn!(root = %racine.display(), %e, "rattrapage impossible");
-                                    false
+                                    tracing::warn!(root = %racine.display(), %e, "rattrapage impossible")
                                 }
                             }
                         }
-                        Err(e) => {
-                            tracing::warn!(%e, "rattrapage : base inaccessible");
-                            false
-                        }
-                    };
+                        Err(e) => tracing::warn!(%e, "rattrapage : base inaccessible"),
+                    }
                     { let mut s = verrou(&etat.scan);
                         s.en_cours = false;
                     }
-                    if succes {
-                        demarrer_surveillance(&app_rattrapage, &racine);
-                    }
+                    // Même après un échec : il est souvent passager (base
+                    // occupée, un dossier illisible), et sans surveillance
+                    // la racine ne bougerait plus jusqu'au redémarrage. Une
+                    // racine absente, elle, se refuse d'elle-même.
+                    demarrer_surveillance(&app_rattrapage, &racine);
                 }
             });
 

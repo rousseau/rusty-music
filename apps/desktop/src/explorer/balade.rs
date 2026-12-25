@@ -288,11 +288,7 @@ fn lire_mesure(etat: &Etat) -> MesureCarrefours {
 }
 
 fn ecrire_mesure(etat: &Etat, mesure: &MesureCarrefours) {
-    if let Ok(octets) = serde_json::to_vec(mesure) {
-        if let Err(e) = std::fs::write(chemin_mesure(etat), octets) {
-            tracing::warn!(erreur = %e, "balade : mesure non écrite");
-        }
-    }
+    ecrire_cache(&chemin_mesure(etat), mesure);
 }
 
 impl Balade {
@@ -766,15 +762,7 @@ impl Balade {
 }
 
 fn sauver(etat: &Etat, balade: &Balade) {
-    let chemin = chemin_reprise(etat);
-    match serde_json::to_vec(&balade.reprise()) {
-        Ok(octets) => {
-            if let Err(e) = std::fs::write(&chemin, octets) {
-                tracing::warn!(erreur = %e, "balade : reprise non écrite");
-            }
-        }
-        Err(e) => tracing::warn!(erreur = %e, "balade : reprise non sérialisée"),
-    }
+    ecrire_cache(&chemin_reprise(etat), &balade.reprise());
 }
 
 /// Ce que demande une balade dans la ville : graphe, accrochage, adresses.

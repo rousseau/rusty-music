@@ -16,12 +16,15 @@
 use crate::theaudiodb;
 use rusty_music_core::db::{BioBrute, Library};
 use rusty_music_core::error::Result;
+use rusty_music_core::http::Panne;
 
 /// Ce qu'une passe a produit.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Bilan {
     pub interroges: usize,
     pub trouves: usize,
+    /// Sans réponse : pas marqués, ils reviendront à la prochaine passe.
+    pub echecs: usize,
     pub faits: usize,
     pub total: usize,
 }
@@ -43,6 +46,7 @@ pub fn actualiser(
     bilan.total = a_faire.len();
     avancer(&bilan);
 
+    let mut panne = Panne::default();
     for mbid in a_faire {
         match client.artiste_par_mbid(&mbid) {
             Ok(Some(a)) => {
@@ -61,10 +65,13 @@ pub fn actualiser(
                 tracing::warn!(erreur = %e, %mbid, "biographie non interrogée");
                 bilan.interroges += 1;
                 bilan.faits += 1;
+                bilan.echecs += 1;
                 avancer(&bilan);
+                panne.echec(&e)?;
                 continue;
             }
         }
+        panne.succes();
         bilan.interroges += 1;
         bilan.faits += 1;
         avancer(&bilan);

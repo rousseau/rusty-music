@@ -328,17 +328,7 @@ pub(crate) fn cle_pochette(path: &Path, mtime: std::time::SystemTime) -> String 
         .unwrap_or(0);
     let mut octets = path.to_string_lossy().into_owned().into_bytes();
     octets.extend_from_slice(&epoch.to_le_bytes());
-    format!("{:016x}", empreinte(&octets))
-}
-
-/// Hachage FNV-1a 64 bits.
-pub(crate) fn empreinte(octets: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for octet in octets {
-        h ^= *octet as u64;
-        h = h.wrapping_mul(0x1000_0000_01b3);
-    }
-    h
+    format!("{:016x}", empreinte(octets))
 }
 
 /// Durée de validité d'une entrée « pas de pochette » : passé ce délai elle

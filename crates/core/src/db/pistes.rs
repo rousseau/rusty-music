@@ -326,18 +326,13 @@ impl Library {
     /// ordre précis. Sert à afficher un titre/artiste à partir d'une liste de
     /// voisins (`chemin::voisins` ne rend que des identifiants).
     pub fn tracks_by_ids(&self, ids: &std::collections::HashSet<i64>) -> Result<Vec<TrackRow>> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let places = vec!["?"; ids.len()].join(",");
-        let sql = format!("SELECT {TRACK_COLS} FROM tracks WHERE id IN ({places})");
-        let mut stmt = self.conn.prepare(&sql)?;
-        let params: Vec<&dyn rusqlite::ToSql> =
-            ids.iter().map(|i| i as &dyn rusqlite::ToSql).collect();
-        let rows = stmt
-            .query_map(params.as_slice(), track_from_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
+        let ids: Vec<i64> = ids.iter().copied().collect();
+        lire_par_paquets(
+            &self.conn,
+            &ids,
+            |places| format!("SELECT {TRACK_COLS} FROM tracks WHERE id IN ({places})"),
+            track_from_row,
+        )
     }
 
     /// La popularité générale des morceaux `ids` : `(track_id, relative 0..1,
@@ -345,21 +340,17 @@ impl Library {
     /// autres. Commande séparée, comme les descripteurs : la popularité ne
     /// vit pas dans `TrackRow`, l'interface la demande pour ce qu'elle affiche.
     pub fn popularites(&self, ids: &[i64]) -> Result<Vec<(i64, f64, String)>> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let places = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "SELECT track_id, relative, echelon FROM track_popularite
-              WHERE track_id IN ({places})"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt
-            .query_map(rusqlite::params_from_iter(ids), |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(rows)
+        lire_par_paquets(
+            &self.conn,
+            ids,
+            |places| {
+                format!(
+                    "SELECT track_id, relative, echelon FROM track_popularite
+                      WHERE track_id IN ({places})"
+                )
+            },
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
     }
 
     /// Racines surveillées, avec le nombre de morceaux rattachés à chacune.

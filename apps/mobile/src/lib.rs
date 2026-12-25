@@ -31,7 +31,7 @@ use std::time::Duration;
 use rusqlite::params;
 use rusty_music_core::loudness::{ModeGain, CIBLE_LUFS};
 use rusty_music_core::memoire::SuiviEcoute;
-use rusty_music_core::Library;
+use rusty_music_core::{verrou, Library};
 use rusty_music_player::{Player, Repetition};
 use rusty_music_valise::valise;
 use serde::Serialize;
@@ -89,10 +89,6 @@ pub(crate) struct Etat {
     /// Le dernier état de lecture lu, rendu à l'écran quand le lecteur est
     /// occupé (une piste s'ouvre) plutôt que de l'attendre.
     lecture: Mutex<Option<EtatLecture>>,
-}
-
-fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn echec(e: impl std::fmt::Display) -> String {
@@ -992,34 +988,14 @@ fn precharger_suivante(etat: &Etat) {
                 return;
             }
         }
-        let epoque = player.epoque();
-        player.a_precharger().map(|(rang, piste)| {
-            let original = player
-                .queue()
-                .get(rang)
-                .cloned()
-                .unwrap_or_else(|| piste.clone());
-            (epoque, rang, piste, original)
-        })
+        player.preparer_suivante()
     };
-    let Some((epoque, rang, piste, original)) = a_charger else {
+    let Some(p) = a_charger else {
         return;
     };
-    let gain = gain_pour(etat, &original);
-    match rusty_music_player::ouvrir(&piste, gain) {
-        Ok(source) => {
-            if let Some(player) = verrou(&etat.player).as_mut() {
-                player.charger_precharge_si(epoque, rang, source);
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "préparation de la piste suivante impossible");
-            if let Some(player) = verrou(&etat.player).as_mut() {
-                if player.epoque() == epoque {
-                    player.signaler_echec(rang, &e.to_string());
-                }
-            }
-        }
+    let ouverte = p.ouvrir(gain_pour(etat, &p.piste));
+    if let Some(player) = verrou(&etat.player).as_mut() {
+        player.poser_suivante(&p, ouverte);
     }
 }
 

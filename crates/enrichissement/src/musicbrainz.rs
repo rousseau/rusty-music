@@ -83,16 +83,12 @@ impl Client {
     /// `contact` est l'adresse que MusicBrainz pourra joindre en cas d'abus.
     /// Elle part dans l'en-tête `User-Agent`, comme leur documentation l'exige.
     pub fn new(contact: &str) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .user_agent(format!(
-                "rusty-music/{} ( {contact} )",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
         Self {
-            http: ClientCadence::new(agent, CADENCE),
+            http: ClientCadence::presente(
+                &format!("( {contact} )"),
+                Duration::from_secs(30),
+                CADENCE,
+            ),
         }
     }
 

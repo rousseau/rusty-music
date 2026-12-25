@@ -12,6 +12,7 @@
 use crate::lastfm;
 use rusty_music_core::db::Library;
 use rusty_music_core::error::Result;
+use rusty_music_core::http::Panne;
 
 /// Ce qu'une passe a produit.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,7 @@ pub fn actualiser(
     bilan.total = a_faire.len();
     avancer(&bilan);
 
+    let mut panne = Panne::default();
     for mbid in a_faire {
         match client.tags_artiste(&mbid) {
             Ok(tags) => {
@@ -64,9 +66,11 @@ pub fn actualiser(
                 bilan.echecs += 1;
                 bilan.faits += 1;
                 avancer(&bilan);
+                panne.echec(&e)?;
                 continue;
             }
         }
+        panne.succes();
         bilan.artistes_interroges += 1;
         bilan.faits += 1;
         avancer(&bilan);

@@ -441,19 +441,7 @@ impl Library {
     /// tempos, il n'y a pas de facteur d'étirement à calculer, et en inventer
     /// un ferait flotter la batterie greffée dès la deuxième mesure.
     pub fn tempos(&self, ids: &[i64]) -> Result<HashMap<i64, f32>> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let trous = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "SELECT track_id, bpm FROM descriptors
-              WHERE bpm IS NOT NULL AND track_id IN ({trous})"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(ids), |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-        Ok(rows.collect::<std::result::Result<HashMap<i64, f32>, _>>()?)
+        self.descripteur_de("bpm", ids)
     }
 
     /// Tonalité mesurée de morceaux donnés, ceux qui en ont (« A min »).
@@ -461,19 +449,28 @@ impl Library {
     /// Le pendant de [`Self::tempos`] pour la recherche du greffon : les
     /// stems à hauteur s'y filtrent par distance de tonalité.
     pub fn tonalites(&self, ids: &[i64]) -> Result<HashMap<i64, String>> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let trous = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "SELECT track_id, musical_key FROM descriptors
-              WHERE musical_key IS NOT NULL AND track_id IN ({trous})"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(ids), |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-        Ok(rows.collect::<std::result::Result<HashMap<i64, String>, _>>()?)
+        self.descripteur_de("musical_key", ids)
+    }
+
+    /// Une colonne de `descriptors` pour les morceaux `ids` qui en ont une.
+    fn descripteur_de<T: rusqlite::types::FromSql>(
+        &self,
+        colonne: &'static str,
+        ids: &[i64],
+    ) -> Result<HashMap<i64, T>> {
+        Ok(lire_par_paquets(
+            &self.conn,
+            ids,
+            |places| {
+                format!(
+                    "SELECT track_id, {colonne} FROM descriptors
+                      WHERE {colonne} IS NOT NULL AND track_id IN ({places})"
+                )
+            },
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .into_iter()
+        .collect())
     }
 
     /// Tempo, tonalité et énergie d'un morceau, tels que la passe les a
@@ -547,6 +544,33 @@ impl Library {
             |r| r.get(0),
         )?;
         Ok(n as usize)
+    }
+
+    /// De quoi reconnaître qu'un cache d'empreintes est périmé, sans les
+    /// relire : voir [`VersionEmpreintes`]. Le compte, la somme et le dernier
+    /// rang se lisent dans l'index de la clé primaire, la date sur une ligne.
+    pub fn version_empreintes(&self, model: &str) -> Result<VersionEmpreintes> {
+        let (compte, somme, dernier_rang) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(track_id), 0), COALESCE(MAX(rowid), 0)
+               FROM features WHERE model = ?1",
+            params![model],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let derniere_date = self
+            .conn
+            .query_row(
+                "SELECT computed_at FROM features WHERE rowid = ?1",
+                params![dernier_rang],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        Ok(VersionEmpreintes {
+            compte,
+            somme,
+            dernier_rang,
+            derniere_date,
+        })
     }
 
     /// Morceaux sans empreinte **pour ce modèle** (module 2).
@@ -657,4 +681,18 @@ pub struct QualitePiste {
     pub channels: Option<i64>,
     /// Bits — renseigné pour les formats sans perte seulement.
     pub bit_depth: Option<i64>,
+}
+
+/// L'état des empreintes d'un modèle, à comparer d'un appel à l'autre.
+///
+/// Le seul nombre d'empreintes ne suffit pas : remplacer un morceau par un
+/// autre ne le change pas. La somme des identifiants et le dernier rang
+/// bougent alors ; la date couvre le cas où SQLite redonne au nouveau venu
+/// l'identifiant et le rang du morceau tout juste retiré.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VersionEmpreintes {
+    pub compte: i64,
+    somme: i64,
+    dernier_rang: i64,
+    derniere_date: i64,
 }

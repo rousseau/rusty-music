@@ -17,7 +17,8 @@
 use crate::deezer;
 use crate::listenbrainz;
 use rusty_music_core::db::{Library, PopulariteBrute};
-use rusty_music_core::error::Result;
+use rusty_music_core::error::{Error, Result};
+use rusty_music_core::http::Panne;
 
 /// MBID par requête POST ListenBrainz — même taille que la sonde de phase 0.
 const LOT_LB: usize = 60;
@@ -37,6 +38,8 @@ pub struct Bilan {
     pub deezer_bpm: usize,
     /// Morceaux ayant une popularité après le recalcul final.
     pub couverts: usize,
+    /// Entités sans réponse : pas marquées, elles reviendront.
+    pub echecs: usize,
     /// Étapes réseau faites / à faire — pour la jauge d'avancement.
     pub faits: usize,
     pub total: usize,
@@ -84,7 +87,12 @@ pub fn actualiser(
     bilan.total = lb_a_faire.len() + rgs.len() + dz_a_faire.len();
     avancer(&bilan);
 
+    // Une source en panne n'empêche pas d'interroger l'autre ; le recalcul
+    // final se fait dans tous les cas, sur ce qui a été rapporté.
+    let mut arret: Option<Error> = None;
+
     // --- ListenBrainz : enregistrements, par lots ------------------------
+    let mut panne = Panne::default();
     for lot in lb_a_faire.chunks(LOT_LB) {
         match lb.popularite_enregistrements(lot) {
             Ok(trouves) => {
@@ -97,8 +105,16 @@ pub fn actualiser(
                     })
                     .collect();
                 lib.pop_poser("listenbrainz", "recording", lot, &brutes)?;
+                panne.succes();
             }
-            Err(e) => tracing::warn!(erreur = %e, "lot d'enregistrements non interrogé"),
+            Err(e) => {
+                tracing::warn!(erreur = %e, "lot d'enregistrements non interrogé");
+                bilan.echecs += lot.len();
+                if let Err(e) = panne.echec(&e) {
+                    arret = Some(e);
+                    break;
+                }
+            }
         }
         bilan.lb_enregistrements += lot.len();
         bilan.faits += lot.len();
@@ -107,6 +123,9 @@ pub fn actualiser(
 
     // --- ListenBrainz : release-groups, par lots ------------------------
     for lot in rgs.chunks(LOT_LB) {
+        if arret.is_some() {
+            break;
+        }
         match lb.popularite_albums(lot) {
             Ok(trouves) => {
                 let brutes: Vec<PopulariteBrute> = trouves
@@ -118,8 +137,16 @@ pub fn actualiser(
                     })
                     .collect();
                 lib.pop_poser("listenbrainz", "release-group", lot, &brutes)?;
+                panne.succes();
             }
-            Err(e) => tracing::warn!(erreur = %e, "lot de release-groups non interrogé"),
+            Err(e) => {
+                tracing::warn!(erreur = %e, "lot de release-groups non interrogé");
+                bilan.echecs += lot.len();
+                if let Err(e) = panne.echec(&e) {
+                    arret = Some(e);
+                    break;
+                }
+            }
         }
         bilan.lb_albums += lot.len();
         bilan.faits += lot.len();
@@ -127,12 +154,14 @@ pub fn actualiser(
     }
 
     // --- Deezer : une recherche par piste, puis sa fiche pour le tempo ------
+    let mut panne = Panne::default();
     for p in dz_a_faire {
         let un = std::slice::from_ref(&p.recording_mbid);
         let mbid = p.recording_mbid.as_str();
         match (p.artiste.as_deref(), p.titre.as_deref()) {
             (Some(artiste), Some(titre)) => match dz.piste(artiste, titre) {
                 Ok(Some(piste)) => {
+                    panne.succes();
                     let brute = [PopulariteBrute {
                         mbid,
                         ecoutes: piste.rank,
@@ -154,6 +183,7 @@ pub fn actualiser(
                     }
                 }
                 Ok(None) => {
+                    panne.succes();
                     lib.pop_poser("deezer", "recording", un, &[])?;
                     lib.bpm_deezer_poser(mbid, None, None)?;
                 }
@@ -161,8 +191,13 @@ pub fn actualiser(
                     // Pas marquée : l'entité reviendra au prochain passage.
                     tracing::warn!(erreur = %e, artiste, titre, "piste Deezer non cherchée");
                     bilan.deezer += 1;
+                    bilan.echecs += 1;
                     bilan.faits += 1;
                     avancer(&bilan);
+                    if let Err(e) = panne.echec(&e) {
+                        arret = Some(e);
+                        break;
+                    }
                     continue;
                 }
             },
@@ -182,5 +217,8 @@ pub fn actualiser(
 
     bilan.couverts = lib.recalculer_track_popularite()?;
     avancer(&bilan);
-    Ok(bilan)
+    match arret {
+        Some(e) => Err(e),
+        None => Ok(bilan),
+    }
 }

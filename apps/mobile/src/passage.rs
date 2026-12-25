@@ -90,14 +90,20 @@ pub(crate) fn recevoir(etat: &Etat, wifi: bool) -> Result<Option<Recu>, String> 
             return Ok(None);
         }
     };
-    if std::mem::replace(&mut *verrou(&etat.dernier_passage), passage.emis_le) == passage.emis_le {
+    let precedent = std::mem::replace(&mut *verrou(&etat.dernier_passage), passage.emis_le);
+    if precedent == passage.emis_le {
         return Ok(None);
     }
     tracing::info!(
         pistes = passage.file.len(),
         "passage reçu du Mac, par le Wi-Fi"
     );
-    let recu = appliquer(etat, &passage)?;
+    // Noté d'avance, pour que deux retours au premier plan rapprochés ne
+    // l'appliquent pas deux fois ; oublié en cas d'échec, car le Mac le tient
+    // toujours en attente et le prochain retour doit le reprendre.
+    let recu = appliquer(etat, &passage).inspect_err(|_| {
+        *verrou(&etat.dernier_passage) = precedent;
+    })?;
     // Le Mac ne se tait qu'à l'accusé : sans valise qui porte la file, rien
     // n'a été repris ici, il continue de jouer.
     if recu.nom.is_some() {

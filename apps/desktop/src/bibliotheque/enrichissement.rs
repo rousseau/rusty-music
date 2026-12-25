@@ -70,8 +70,11 @@ pub(crate) fn start_enrichment(
 
             let bilan = match issue {
                 Ok(b) => format!(
-                    "{} artistes interrogés, {} avec un genre, {} albums",
-                    b.artistes, b.avec_genre, b.albums
+                    "{} artistes interrogés, {} avec un genre, {} albums{}",
+                    b.artistes,
+                    b.avec_genre,
+                    b.albums,
+                    a_reprendre(b.echecs)
                 ),
                 Err(e) => format!("échec : {e}"),
             };
@@ -85,6 +88,26 @@ pub(crate) fn start_enrichment(
 #[cfg_attr(test, specta::specta)]
 pub(crate) fn enrichment_state(etat: State<Etat>) -> Result<EtatEnrichissement, String> {
     Ok(verrou(&etat.enrichissement).clone())
+}
+
+/// L'instant (secondes Unix) avant lequel une entité déjà interrogée redevient
+/// « à faire » : `jours` en arrière si l'on rafraîchit, sinon `0`, qui ne
+/// comble que les trous.
+fn perime_avant(rafraichir: bool, jours: i64) -> i64 {
+    if !rafraichir {
+        return 0;
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64 - jours * 86_400)
+}
+
+/// Ce qu'un bilan de passe ajoute quand la source n'a pas tout rendu.
+pub(crate) fn a_reprendre(echecs: usize) -> String {
+    match echecs {
+        0 => String::new(),
+        n => format!(", {n} à reprendre plus tard"),
+    }
 }
 
 /// Au-delà de combien de jours une popularité déjà récupérée redevient « à
@@ -120,14 +143,7 @@ pub(crate) fn start_popularite(
             let dz = rusty_music_enrichissement::deezer::Client::new();
             // `depuis` : instant avant lequel une entité déjà interrogée redevient
             // « à faire ». `0` (par défaut) ne rafraîchit rien.
-            let depuis = if rafraichir {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64 - POP_PEREMPTION_JOURS * 86_400)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
+            let depuis = perime_avant(rafraichir, POP_PEREMPTION_JOURS);
             let issue = (|| {
                 let mut lib = Library::open(&db).map_err(|e| e.to_string())?;
                 rusty_music_enrichissement::popularite::actualiser(
@@ -148,13 +164,14 @@ pub(crate) fn start_popularite(
             let bilan = match issue {
                 Ok(b) => format!(
                     "{} enregistrements + {} albums (ListenBrainz), \
-                 {} / {} pistes retrouvées (Deezer, {} tempos), {} morceaux couverts",
+                 {} / {} pistes retrouvées (Deezer, {} tempos), {} morceaux couverts{}",
                     b.lb_enregistrements,
                     b.lb_albums,
                     b.deezer_trouves,
                     b.deezer,
                     b.deezer_bpm,
-                    b.couverts
+                    b.couverts,
+                    a_reprendre(b.echecs)
                 ),
                 Err(e) => format!("échec : {e}"),
             };
@@ -231,8 +248,10 @@ pub(crate) fn start_biographies(
 
             let bilan = match issue {
                 Ok(b) => format!(
-                    "{} artistes interrogés, {} avec une biographie",
-                    b.interroges, b.trouves
+                    "{} artistes interrogés, {} avec une biographie{}",
+                    b.interroges,
+                    b.trouves,
+                    a_reprendre(b.echecs)
                 ),
                 Err(e) => format!("échec : {e}"),
             };
@@ -290,14 +309,7 @@ pub(crate) fn start_critiques(
         Default::default(),
         move |etat| {
             let client = rusty_music_enrichissement::critiquebrainz::Client::new();
-            let depuis = if rafraichir {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64 - CRITIQUES_PEREMPTION_JOURS * 86_400)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
+            let depuis = perime_avant(rafraichir, CRITIQUES_PEREMPTION_JOURS);
             let issue = (|| {
                 let mut lib = Library::open(&db).map_err(|e| e.to_string())?;
                 rusty_music_enrichissement::critiques::actualiser(
@@ -316,8 +328,10 @@ pub(crate) fn start_critiques(
 
             let bilan = match issue {
                 Ok(b) => format!(
-                    "{} albums interrogés, {} avec au moins une critique",
-                    b.albums_interroges, b.albums_avec_critique
+                    "{} albums interrogés, {} avec au moins une critique{}",
+                    b.albums_interroges,
+                    b.albums_avec_critique,
+                    a_reprendre(b.echecs)
                 ),
                 Err(e) => format!("échec : {e}"),
             };
@@ -381,14 +395,7 @@ pub(crate) fn start_lastfm(
         Default::default(),
         move |etat| {
             let client = rusty_music_enrichissement::lastfm::Client::new(cle);
-            let depuis = if rafraichir {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64 - LASTFM_PEREMPTION_JOURS * 86_400)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
+            let depuis = perime_avant(rafraichir, LASTFM_PEREMPTION_JOURS);
             let issue = (|| {
                 let mut lib = Library::open(&db).map_err(|e| e.to_string())?;
                 rusty_music_enrichissement::lastfm_pass::actualiser(
@@ -406,17 +413,12 @@ pub(crate) fn start_lastfm(
             })();
 
             let bilan = match issue {
-                Ok(b) => {
-                    let echecs = if b.echecs > 0 {
-                        format!(", {} à reprendre plus tard", b.echecs)
-                    } else {
-                        String::new()
-                    };
-                    format!(
-                        "{} artistes interrogés, {} avec au moins un tag{echecs}",
-                        b.artistes_interroges, b.artistes_avec_tags
-                    )
-                }
+                Ok(b) => format!(
+                    "{} artistes interrogés, {} avec au moins un tag{}",
+                    b.artistes_interroges,
+                    b.artistes_avec_tags,
+                    a_reprendre(b.echecs)
+                ),
                 Err(e) => format!("échec : {e}"),
             };
             tracing::info!(%bilan, "passe Last.fm terminée");

@@ -101,7 +101,9 @@ pub(crate) struct StatsBibliotheque {
 #[tauri::command(async)]
 #[cfg_attr(test, specta::specta)]
 pub(crate) fn library_stats(etat: State<Etat>) -> Result<StatsBibliotheque, String> {
-    let lib = verrou(&etat.lib);
+    // Onze parcours complets : sur leur propre connexion, pour ne pas faire
+    // attendre la lecture et l'interface.
+    let lib = Library::open(&etat.db).map_err(echec)?;
     Ok(StatsBibliotheque {
         total: lib.count().map_err(echec)?,
         genres: lib.stats_genres().map_err(echec)?,

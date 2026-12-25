@@ -3427,3 +3427,119 @@ fn une_base_en_avance_s_ouvre_comme_valise() {
     assert_eq!(version, 9999);
     std::fs::remove_dir_all(&dossier).unwrap();
 }
+
+/// Remplacer un morceau par un autre ne change pas le nombre d'empreintes,
+/// mais périme bien ce qui en a été tiré — même quand SQLite redonne au
+/// nouveau venu l'identifiant du dernier retiré.
+#[test]
+fn un_morceau_remplace_change_la_version_des_empreintes() {
+    let lib = Library::open_in_memory().unwrap();
+    let ajouter = |nom: &str, date: i64| {
+        let id = lib
+            .upsert(&TrackMeta {
+                path: PathBuf::from(format!("/m/{nom}.flac")),
+                ..Default::default()
+            })
+            .unwrap();
+        lib.save_embedding(id, "essai", &[0.1, 0.2]).unwrap();
+        lib.conn
+            .execute(
+                "UPDATE features SET computed_at = ?2 WHERE track_id = ?1",
+                params![id, date],
+            )
+            .unwrap();
+        id
+    };
+    let retirer = |id: i64| {
+        lib.conn
+            .execute("DELETE FROM features WHERE track_id = ?1", [id])
+            .unwrap();
+        lib.conn
+            .execute("DELETE FROM tracks WHERE id = ?1", [id])
+            .unwrap();
+    };
+    let version = || lib.version_empreintes("essai").unwrap();
+    let premier = ajouter("a", 100);
+    let dernier = ajouter("b", 100);
+    let avant = version();
+    assert_eq!(avant, version(), "rien n'a bougé");
+
+    retirer(dernier);
+    assert_eq!(ajouter("c", 200), dernier, "identifiant réemployé");
+    let apres = version();
+    assert_eq!(avant.compte, apres.compte);
+    assert_ne!(avant, apres);
+
+    retirer(premier);
+    ajouter("d", 200);
+    assert_ne!(apres, version());
+}
+
+/// SQLite refuse plus de 32 766 paramètres : une requête sur toute une grande
+/// bibliothèque échouait au-delà.
+#[test]
+fn les_requetes_par_identifiants_tiennent_une_grande_bibliotheque() {
+    let lib = Library::open_in_memory().unwrap();
+    let id = lib
+        .upsert(&TrackMeta {
+            path: PathBuf::from("/m/a.flac"),
+            ..Default::default()
+        })
+        .unwrap();
+    lib.conn
+        .execute(
+            "INSERT INTO descriptors(track_id, bpm, musical_key) VALUES (?1, 120.0, 'A min')",
+            [id],
+        )
+        .unwrap();
+    // Le seul connu est le dernier : il faut parcourir tous les paquets.
+    let ids: Vec<i64> = (0..33_000).map(|i| 100_000 - i).chain([id]).collect();
+    assert_eq!(lib.tempos(&ids).unwrap(), HashMap::from([(id, 120.0)]));
+    assert_eq!(lib.tonalites(&ids).unwrap()[&id], "A min");
+    assert!(lib.popularites(&ids).unwrap().is_empty());
+    let ensemble = ids.iter().copied().collect();
+    assert_eq!(lib.tracks_by_ids(&ensemble).unwrap().len(), 1);
+    let groupes: Vec<(i64, i64)> = ids.iter().map(|i| (*i, 0)).collect();
+    lib.sous_groupes_votes("essai", &groupes).unwrap();
+}
+
+/// Un voisin repéré il y a longtemps mais confirmé aujourd'hui reste au fil ;
+/// un voisin que plus rien ne confirme s'en va.
+#[test]
+fn un_voisin_confirme_survit_a_lelagage() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let voisin = |m: &str| {
+        vec![(
+            m.to_string(),
+            m.to_string(),
+            0.5,
+            "listenbrainz".to_string(),
+        )]
+    };
+    lib.decouvrir_poser_voisins("src", &voisin("confirme"))
+        .unwrap();
+    lib.decouvrir_poser_voisins("src", &voisin("oublie"))
+        .unwrap();
+    lib.conn
+        .execute(
+            "UPDATE decouvrir_voisins SET repere_le = strftime('%s','now') - 100 * 86400, vu = 1",
+            [],
+        )
+        .unwrap();
+    lib.decouvrir_poser_voisins("src", &voisin("confirme"))
+        .unwrap();
+    lib.decouvrir_elaguer(365).unwrap();
+    let restants: Vec<(String, i64)> = lib
+        .conn
+        .prepare("SELECT dst_mbid, vu FROM decouvrir_voisins")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        restants,
+        [("confirme".to_string(), 1)],
+        "toujours là, toujours vu"
+    );
+}
