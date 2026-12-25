@@ -113,6 +113,11 @@ audio, avec le même `player` que le bureau.
   qu'on change d'écran ou qu'on fait défiler. La valise de l'iPhone a sa
   recherche (artiste, album), comme la vue A–Z d'un ordinateur. Les grilles
   demandent la vignette de 300 px (`pochette://localhost/petite/<id>`) ;
+  le lecteur déplié porte l'aléatoire et la répétition (aucune, toute la
+  file, le morceau), ceux du lecteur du bureau, retenus avec la session ;
+  l'album qui joue est marqué dans les grilles, l'écran d'un album dit son
+  nombre de morceaux et sa durée, et l'artiste d'un morceau quand ce n'est
+  pas celui de l'album ;
 - **reste** : les mesures (batterie, gapless).
 
 **Installer sur l'iPhone** (compte Apple gratuit, « Personal Team ») :
