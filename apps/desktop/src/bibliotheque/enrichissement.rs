@@ -502,6 +502,39 @@ pub(crate) fn influences_artiste(
     Ok(influences)
 }
 
+/// La toile des artistes : toutes les influences (Wikidata, P737) entre les
+/// artistes de la bibliothèque qui ont un MBID — la grille d'artistes en
+/// réseau (`ui/js/toile.js`).
+///
+/// **En mémoire, pas en base**, comme [`influences_artiste`] : quelques
+/// requêtes groupées (une par centaine d'artistes) au premier geste, gardées
+/// pour la session. Hors ligne, une erreur que l'interface dit.
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn toile_influences(
+    etat: State<Etat>,
+    contact: String,
+) -> Result<Vec<rusty_music_enrichissement::wikidata::LienInfluence>, String> {
+    use rusty_music_enrichissement::wikidata::{Client, LienInfluence};
+    static CACHE: Mutex<Option<Vec<LienInfluence>>> = Mutex::new(None);
+
+    if let Some(liens) = verrou(&CACHE).as_ref() {
+        return Ok(liens.clone());
+    }
+    // Le verrou de la bibliothèque est rendu avant de parler au réseau.
+    let mbids: Vec<String> = verrou(&etat.lib)
+        .artists()
+        .map_err(echec)?
+        .into_iter()
+        .filter_map(|a| a.mbid)
+        .collect();
+    let liens = Client::new(&contact)
+        .toile(&mbids)
+        .map_err(|e| e.to_string())?;
+    *verrou(&CACHE) = Some(liens.clone());
+    Ok(liens)
+}
+
 /// Avancement de la passe « Compléter ».
 #[derive(Clone, Default, serde::Serialize)]
 #[cfg_attr(test, derive(specta::Type))]

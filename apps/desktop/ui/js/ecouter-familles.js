@@ -98,7 +98,7 @@ const triCourant = () => (vue.quoi === "artistes" ? ecoute.triArtistes : ecoute.
 
 /// Le repère alphabétique n'a de sens que si l'ordre affiché est celui des noms.
 const indexAlphaUtile = (quoi = vue.quoi) =>
-  (quoi === "artistes" && ecoute.triArtistes === "alpha") ||
+  (quoi === "artistes" && ecoute.triArtistes === "alpha" && !ecoute.fils && !ecoute.toile) ||
   (quoi === "albums" && ecoute.triAlbums === "alpha");
 
 /// Le repère des années n'a de sens que si l'ordre affiché est celui des années.
@@ -117,6 +117,23 @@ function majBarreTri() {
   // « Année » et « Ajoutés » n'ont de sens que pour les albums.
   document.querySelector('[data-tri="annee"]').hidden = vue.quoi === "artistes";
   document.querySelector('[data-tri="ajoutes"]').hidden = vue.quoi === "artistes";
+  const herbier = document.getElementById("herbier");
+  herbier.hidden = vue.quoi !== "artistes";
+  herbier.setAttribute("aria-pressed", String(ecoute.herbier));
+  herbier.classList.toggle("tri__opt--actif", ecoute.herbier);
+  // Les fils du temps rangent les artistes par premier album : A–Z et
+  // Aléatoire n'y disent rien, ils se retirent.
+  const fils = document.getElementById("fils");
+  const enFils = vue.quoi === "artistes" && (ecoute.fils || ecoute.toile);
+  const toile = document.getElementById("toile");
+  toile.hidden = vue.quoi !== "artistes";
+  toile.setAttribute("aria-pressed", String(ecoute.toile));
+  toile.classList.toggle("tri__opt--actif", ecoute.toile);
+  fils.hidden = vue.quoi !== "artistes";
+  fils.setAttribute("aria-pressed", String(ecoute.fils));
+  fils.classList.toggle("tri__opt--actif", ecoute.fils);
+  document.querySelector('[data-tri="alpha"]').hidden = enFils;
+  document.querySelector('[data-tri="alea"]').hidden = enFils;
   document.querySelectorAll("[data-tri]").forEach((b) => {
     const actif = b.dataset.tri === triCourant();
     b.classList.toggle("tri__opt--actif", actif);

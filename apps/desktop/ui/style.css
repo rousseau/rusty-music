@@ -1458,6 +1458,66 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
   color: hsl(var(--teinte, 220) var(--initiales-encre));
   font-size: var(--t-decor); font-weight: 600; letter-spacing: 1px;
 }
+/* L'herbier (`js/herbier.js`) : la fleur de l'artiste à la place de la mosaïque. */
+.tri__opt--herbier { margin-left: 10px; }
+.mosaique--herbier { background: var(--panel); }
+.herbier { position: absolute; inset: 6%; width: 88%; height: 88%; overflow: visible; }
+.herbier__tige { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-linecap: round; }
+.herbier__coeur { fill: var(--bg); stroke: var(--mut); stroke-width: .8; }
+.herbier__petale {
+  fill-opacity: .82; stroke: var(--panel); stroke-width: .5;
+  animation: herbier-eclot .5s ease-out both;
+  animation-delay: calc(var(--rang, 0) * 18ms);
+}
+.herbier__petale:hover { fill-opacity: 1; }
+@keyframes herbier-eclot { from { scale: .2; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .herbier__petale { animation: none; } }
+
+/* Les fils du temps (`js/fils.js`) : la grille d'artistes en frise. La colonne
+   de gauche (`--fils-marge`) reçoit les noms des artistes les plus anciens. */
+.fils { --fils-marge: 200px; position: relative; padding: 0 18px 40px var(--fils-marge); }
+.fils__axe {
+  position: sticky; top: 0; z-index: 2; height: 26px;
+  background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.fils__decennie {
+  position: absolute; top: 6px; translate: -50% 0;
+  font-family: var(--mono); font-size: var(--t-legende); color: var(--mut);
+}
+.fils__regles { position: absolute; top: 26px; bottom: 0; left: var(--fils-marge); right: 18px; pointer-events: none; }
+.fils__regle { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); opacity: .5; }
+.fils__corps { position: relative; padding-top: 8px; }
+.fils__rang { position: relative; height: 20px; cursor: pointer; }
+.fils__rang--estompe { opacity: .18; }
+.fils__nom {
+  position: absolute; top: 0; line-height: 20px; padding-right: 10px;
+  max-width: var(--fils-marge); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: var(--t-legende); color: var(--mut);
+}
+.fils__rang:hover .fils__nom { color: var(--txt); }
+.fils__rang--sans-date .fils__nom { opacity: .6; }
+.fils__fil {
+  position: absolute; top: 9.5px; height: 1px; min-width: 1px;
+  background: hsl(var(--teinte, 30) 40% 55%); opacity: .75;
+  transform-origin: left center;
+  animation: fils-tend .7s ease-out both;
+  animation-delay: calc(var(--rang, 0) * 12ms);
+}
+.fils__rang:hover .fils__fil { opacity: 1; height: 2px; top: 9px; }
+.fils__perle {
+  position: absolute; top: 10px; width: var(--d, 6px); height: var(--d, 6px);
+  translate: -50% -50%; border-radius: 50%;
+  background: hsl(var(--teinte, 30) 46% 58%); border: 1px solid var(--bg);
+}
+.fils__perle:hover { background: var(--txt); }
+@keyframes fils-tend { from { transform: scaleX(0); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fils__fil { animation: none; } }
+
+/* La toile (`js/toile.js`) : la grille d'artistes en réseau d'influences. Elle
+   tient dans la hauteur de la grille, sans défiler. */
+.toile { position: absolute; inset: 0; padding: 0 var(--gouttiere); overflow: hidden; }
+.toile__note { margin: 10px 0 0; font-size: var(--t-legende); color: var(--mut); }
+.toile__canevas { display: block; width: 100%; }
 
 /* ---------- carte (mode Explorer) ---------- */
 .carte { flex: 1; position: relative; min-height: 0; }

@@ -16,6 +16,9 @@ import {
 } from "./lecteur.js";
 import { tracerRouteSurCarte } from "./explorer/chemins.js";
 import { ouvrirParcours } from "./parcours.js";
+import { fleurArtiste } from "./herbier.js";
+import { dessinerFils } from "./fils.js";
+import { dessinerToile } from "./toile.js";
 import {
   cleAlbum, estRetenu, lignesCourantes,
 } from "./ecouter-familles.js";
@@ -389,6 +392,51 @@ const grilleFenetre = document.createElement("div");
 grilleFenetre.className = "grille__fenetre";
 grilleSocle.appendChild(grilleFenetre);
 grille.appendChild(grilleSocle);
+// Les fils du temps (`js/fils.js`) : la frise qui remplace le socle de la
+// grille d'artistes quand `ecoute.fils` est choisi. Elle défile dans `.grille`.
+const grilleFils = document.createElement("div");
+grilleFils.className = "fils";
+grilleFils.hidden = true;
+grille.appendChild(grilleFils);
+// Ce que la frise montre déjà : `dessinerGrille` est rappelé à chaque cran de
+// défilement, la frise n'est refaite que si ses lignes ou le filtre changent.
+let filsDessines = null;
+// La toile (`js/toile.js`) : le réseau d'influences, à la même place. Ses liens
+// sont demandés une fois par session (le moteur les garde aussi).
+const grilleToile = document.createElement("div");
+grilleToile.className = "toile";
+grilleToile.hidden = true;
+grille.appendChild(grilleToile);
+let toileDessinee = null; // { lignes, defaire }
+let liensToile = null;
+
+function majToile() {
+  if (toileDessinee?.lignes === vue.lignes) return;
+  toileDessinee?.defaire?.();
+  const lignes = vue.lignes;
+  toileDessinee = { lignes, defaire: null };
+  grilleToile.replaceChildren();
+  const attente = document.createElement("p");
+  attente.className = "toile__note";
+  attente.textContent = "Wikidata est interrogé sur les influences entre tes artistes…";
+  grilleToile.appendChild(attente);
+  liensToile ??= invoke("toile_influences", { contact: contactMb() });
+  liensToile.then(
+    (liens) => {
+      if (toileDessinee?.lignes !== lignes || !ecoute.toile) return;
+      toileDessinee.defaire = dessinerToile(grilleToile, lignes, liens, {
+        teinte: teinteNom,
+        ouvrir: activer,
+      });
+    },
+    (err) => {
+      liensToile = null; // hors ligne : le prochain geste réessaie
+      toileDessinee = null;
+      remonter(err, "toile_influences");
+      attente.textContent = "Wikidata n'a pas répondu : la toile a besoin du réseau.";
+    },
+  );
+}
 
 function colonnesGrille() {
   const larg = grille.clientWidth - 2 * GRILLE_PAD;
@@ -411,6 +459,36 @@ function cleCarteGrille(item) {
 }
 
 function dessinerGrille() {
+  const fils = vue.quoi === "artistes" && ecoute.fils;
+  const toile = vue.quoi === "artistes" && ecoute.toile;
+  grilleSocle.hidden = fils || toile;
+  grilleFils.hidden = !fils;
+  grilleToile.hidden = !toile;
+  if (toile) {
+    majToile();
+    return;
+  }
+  toileDessinee?.defaire?.();
+  toileDessinee = null;
+  if (fils) {
+    // Tous les artistes, filtre compris : la frise estompe, elle ne retire pas.
+    const cle = `${ecoute.filtre}`;
+    if (filsDessines?.lignes !== vue.lignes || filsDessines.cle !== cle) {
+      const lignesFils = vue.lignes;
+      filsDessines = { lignes: lignesFils, cle };
+      tableAlbums().then((table) => {
+        if (filsDessines?.lignes !== lignesFils || !ecoute.fils) return;
+        dessinerFils(grilleFils, lignesFils, {
+          albumsDe: (a) => table.get((a.name || "").toLowerCase()) ?? [],
+          teinte: teinteNom,
+          estompe: (a) => !estRetenu(a),
+          ouvrir: activer,
+        });
+      });
+    }
+    return;
+  }
+  filsDessines = null;
   const lignes = lignesCourantes();
   const n = lignes.length;
   const cols = colonnesGrille();
@@ -426,7 +504,8 @@ function dessinerGrille() {
   // Les cases d'albums montrent la date d'ajout sous « Ajoutés » et l'année
   // sinon : changer d'un affichage à l'autre doit les refaire, pas les déplacer.
   const ajoutes = vue.quoi === "albums" && ecoute.triAlbums === "ajoutes";
-  const affichageCartes = `${vue.quoi}${ajoutes ? ":ajoutes" : ""}`;
+  const herbier = vue.quoi === "artistes" && ecoute.herbier;
+  const affichageCartes = `${vue.quoi}${ajoutes ? ":ajoutes" : ""}${herbier ? ":herbier" : ""}`;
   if (affichageCartes !== grilleCartesQuoi) {
     // Vider la Map ne suffit pas : les nœuds restent dans `grilleFenetre`, et
     // les cartes de l'ancienne vue s'affichent devant les nouvelles (Artistes
@@ -683,6 +762,33 @@ function teinteNom(nom) {
   return h;
 }
 
+// L'herbier (`js/herbier.js`) : tous les albums, demandés une fois puis rangés
+// par nom d'artiste. Gardés pour la session, comme les mosaïques.
+let albumsParArtiste = null;
+
+function tableAlbums() {
+  albumsParArtiste ??= invoke("albums", { artist: null, mbid: null })
+    .then((tous) => {
+      const table = new Map();
+      for (const a of tous) {
+        const cle = (a.artist || "").toLowerCase();
+        if (!table.has(cle)) table.set(cle, []);
+        table.get(cle).push(a);
+      }
+      return table;
+    })
+    .catch((err) => {
+      remonter(err, "albums");
+      albumsParArtiste = null;
+      return new Map();
+    });
+  return albumsParArtiste;
+}
+
+function albumsHerbier(item) {
+  return tableAlbums().then((table) => table.get((item.name || "").toLowerCase()) ?? []);
+}
+
 function carteArtiste(item) {
   const el = document.createElement("div");
   el.className = "album album--artiste";
@@ -696,6 +802,13 @@ function carteArtiste(item) {
   el.addEventListener("click", () => activer(item));
 
   const mos = el.querySelector(".mosaique");
+  if (ecoute.herbier) {
+    mos.classList.add("mosaique--herbier");
+    albumsHerbier(item).then((albums) => {
+      if (mos.isConnected) mos.replaceChildren(fleurArtiste(albums, teinteNom(item.name)));
+    });
+    return el;
+  }
   cheminsArtiste(item).then((chemins) => {
     if (!mos.isConnected) return;
     if (chemins.length === 0) {

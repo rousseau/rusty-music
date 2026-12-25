@@ -3575,3 +3575,78 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   expect((await sauts()).at(-1)).toBe(4_000);
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
+
+test("L'herbier : la grille d'artistes en fleurs, un pétale par album, et retour aux mosaïques", async ({ page }) => {
+  await page.click('[data-vuelib="artistes"]');
+  const bouton = page.locator("#herbier");
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  // « Les Essais » a deux albums dans la collection fictive : deux pétales.
+  const essais = page.locator(".album--artiste", { hasText: "Les Essais" });
+  await expect(essais.locator(".herbier__petale")).toHaveCount(2);
+  await expect(essais.locator(".herbier__petale title").first()).toHaveText(/Premier banc · 1999/);
+  // Le choix est retenu, et le bouton ne se montre que pour les artistes.
+  expect(await page.evaluate(() => localStorage.getItem("rusty-music.herbier"))).toBe("1");
+  await bouton.click();
+  await expect(page.locator(".herbier")).toHaveCount(0);
+  await versAlbums(page);
+  await expect(bouton).toBeHidden();
+});
+
+test("Les fils du temps : la grille d'artistes en frise, un fil par artiste, une perle par album", async ({ page }) => {
+  await page.click('[data-vuelib="artistes"]');
+  const bouton = page.locator("#fils");
+  await expect(bouton).toBeVisible();
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".fils")).toBeVisible();
+  // Rangés par premier album : « Les Essais » (1999) avant « Orchestre Témoin » (2012).
+  await expect(page.locator(".fils__nom").first()).toHaveText("Les Essais");
+  const essais = page.locator(".fils__rang", { hasText: "Les Essais" });
+  await expect(essais.locator(".fils__perle")).toHaveCount(2);
+  // A–Z et Aléatoire n'y disent rien ; l'herbier l'éteint.
+  await expect(page.locator('[data-tri="alpha"]')).toBeHidden();
+  await page.click("#herbier");
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".fils")).toBeHidden();
+  await expect(page.locator(".herbier").first()).toBeVisible();
+  await expect(page.locator('[data-tri="alpha"]')).toBeVisible();
+  // Un clic sur un fil ouvre l'artiste, comme sa tuile.
+  await bouton.click();
+  await essais.click();
+  await expect(page.locator(".fils")).toBeHidden();
+  await expect(page.locator("#grille .album").first()).toBeVisible();
+});
+
+test("La toile : la grille d'artistes en réseau d'influences, demandé à Wikidata au clic", async ({ page }) => {
+  // Deux artistes avec MBID, l'un a influencé l'autre.
+  await page.evaluate(() => {
+    window.__FIXTURES__.artists = [
+      { name: "Les Essais", mbid: "aaaaaaaa-0000-4000-8000-000000000001", tracks: 3, albums: 2 },
+      { name: "Orchestre Témoin", mbid: "aaaaaaaa-0000-4000-8000-000000000002", tracks: 2, albums: 1 },
+    ];
+    window.__FIXTURES__.toile_influences = [
+      { de: "aaaaaaaa-0000-4000-8000-000000000001", vers: "aaaaaaaa-0000-4000-8000-000000000002" },
+      // Un bout hors bibliothèque : écarté.
+      { de: "aaaaaaaa-0000-4000-8000-000000000009", vers: "aaaaaaaa-0000-4000-8000-000000000002" },
+    ];
+  });
+  await page.click('[data-vuelib="artistes"]');
+  expect((await appels(page, "toile_influences")).length).toBe(0);
+  await page.click("#toile");
+  await expect(page.locator("#toile")).toHaveAttribute("aria-pressed", "true");
+  const canevas = page.locator(".toile__canevas");
+  await expect(canevas).toBeVisible();
+  await expect(canevas).toHaveAttribute("data-noeuds", "2");
+  await expect(canevas).toHaveAttribute("data-liens", "1");
+  await expect(page.locator(".toile__note")).toContainText("2 artistes reliés par 1 influences");
+  expect((await appels(page, "toile_influences")).length).toBe(1);
+  // Les fils l'éteignent ; y revenir ne redemande rien.
+  await page.click("#fils");
+  await expect(page.locator(".toile")).toBeHidden();
+  await page.click("#toile");
+  await expect(canevas).toBeVisible();
+  expect((await appels(page, "toile_influences")).length).toBe(1);
+});

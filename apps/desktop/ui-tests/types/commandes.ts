@@ -774,6 +774,16 @@ export const commands = {
 	 *  l'interface tait (le bloc ne s'affiche pas).
 	 */
 	influences_artiste: (mbid: string, contact: string) => __TAURI_INVOKE<Influences_Serialize>("influences_artiste", { mbid, contact }),
+	/**
+	 *  La toile des artistes : toutes les influences (Wikidata, P737) entre les
+	 *  artistes de la bibliothèque qui ont un MBID — la grille d'artistes en
+	 *  réseau (`ui/js/toile.js`).
+	 * 
+	 *  **En mémoire, pas en base**, comme [`influences_artiste`] : quelques
+	 *  requêtes groupées (une par centaine d'artistes) au premier geste, gardées
+	 *  pour la session. Hors ligne, une erreur que l'interface dit.
+	 */
+	toile_influences: (contact: string) => __TAURI_INVOKE<LienInfluence[]>("toile_influences", { contact }),
 	completer_apercu: (contact: string, cleLastfm: string) => __TAURI_INVOKE<ApercuCompleter>("completer_apercu", { contact, cleLastfm }),
 	/**
 	 *  Lance « Compléter » : les genres MusicBrainz des artistes en attente, puis
@@ -4152,6 +4162,12 @@ export type LectureEmportee_Serialize = {
 export type Lien = {
 	texte: string,
 	url: string,
+};
+
+/**  Un lien de la toile : `de` a influencé `vers`, tous deux par leur MBID. */
+export type LienInfluence = {
+	de: string,
+	vers: string,
 };
 
 /**  Une liste calculée à partir des écoutes, telle que la vue Playlists l'affiche. */
