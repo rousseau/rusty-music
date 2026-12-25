@@ -3414,6 +3414,41 @@ test("E5 : un conseil du groove suit la fin d'un passage de boucle", async ({ pa
   await expect(etat).toHaveAttribute("title", /devant le disque/);
 });
 
+test("Dedans : un décor par album, changé et retenu d'un clic", async ({ page }) => {
+  const image = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>').toString("base64");
+  // Une image manque (« serre ») : le décor attendu est remplacé par un présent.
+  await ouvrir(page, { ...fixtures, decors: ["lavis", "givre", "papier"], decor: image }, donnees);
+  await versAlbums(page);
+  await lireUnAlbum(page);
+  await page.click('[data-vuelib="parcours"]');
+  await page.click('[data-parcours="dedans"]');
+  const bouton = page.locator("#dedans-decor");
+  await expect(bouton).toContainText("image IA");
+  const premier = await bouton.textContent();
+  await bouton.click();
+  await expect(bouton).not.toHaveText(premier);
+  const choix = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.decors"))));
+  expect(await choix()).toHaveLength(1);
+  // Le tour complet ramène au premier décor.
+  for (let i = 0; i < 2; i++) {
+    const avant = await bouton.textContent();
+    await bouton.click();
+    await expect(bouton).not.toHaveText(avant);
+  }
+  await expect(bouton).toHaveText(premier);
+
+  // Du style et de l'énergie au décor.
+  const selon = (style, vif, cle = "x") => page.evaluate(
+    async (a) => (await import("/js/decors.js")).decorSelon(...a), [style, vif, cle],
+  );
+  expect(await selon("Jazz modal", false)).toBe("serre");
+  expect(await selon("folk rock", true)).toBe("papier");
+  expect(await selon("Électro douce", false)).toBe("abysses");
+  expect(await selon("classical", false)).toBe("givre");
+  expect(await selon("classic rock", true)).toBe("exoplanete");
+  expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
+});
+
 test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur la file", async ({ page }) => {
   // Vide d'abord : le Parcours le dit.
   await page.click('[data-vuelib="parcours"]');

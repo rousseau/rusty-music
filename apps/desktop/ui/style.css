@@ -3283,25 +3283,26 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 }
 
 /* Dedans : le jardin du morceau, et sa phrase par-dessus le ciel. Le ciel a ses
-   propres couleurs, donc le texte aussi. */
+   propres couleurs, donc le texte aussi (posées par `dedans.js`). */
 .dedans {
-  --ciel-texte: #F4EEDF; --ciel-bouton: rgb(8 16 16 / .5);
   flex: 1; min-height: 0; position: relative; overflow: hidden;
   border: 1px solid var(--line); border-radius: var(--rayon);
 }
-:root[data-theme="clair"] .dedans { --ciel-texte: #1C2B24; --ciel-bouton: rgb(255 253 246 / .7); }
-.dedans[hidden], .dedans__phrase[hidden], .dedans__phrase button[hidden] { display: none; }
+.dedans[hidden], .dedans__phrase[hidden], .dedans button[hidden] { display: none; }
 .dedans canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .dedans__phrase {
-  position: absolute; left: 26px; top: 20px; max-width: min(17em, 60%);
+  position: absolute; left: 26px; top: 20px; max-width: min(17em, calc(100% - 200px));
   color: var(--ciel-texte); pointer-events: none;
+  text-shadow: 0 0 16px var(--ciel-ombre), 0 0 5px var(--ciel-ombre);
 }
 .dedans__phrase h2 { margin: 0; font: 400 28px/1.12 var(--serif); text-wrap: balance; }
 .dedans__phrase p { margin: 7px 0 0; font-size: 14px; }
-.dedans__phrase button {
-  pointer-events: auto; margin-top: 12px; padding: 7px 14px; border: 0; border-radius: 999px;
-  color: inherit; background: var(--ciel-bouton); font: inherit; font-size: 13px; cursor: pointer;
+.dedans button {
+  padding: 7px 14px; border: 0; border-radius: 999px; color: var(--ciel-texte);
+  background: var(--ciel-bouton); font: inherit; font-size: 13px; cursor: pointer;
 }
+.dedans__phrase button { pointer-events: auto; margin-top: 12px; }
+.dedans__decor { position: absolute; right: 16px; top: 16px; }
 
 /* Artistes : une carte par artiste, dans l'ordre d'écoute. La carte d'un
    artiste qui tient plus d'un cinquième de la playlist prend deux colonnes. */

@@ -1162,6 +1162,10 @@ export const commands = {
 	 *  pour un morceau trop court, trop long ou muet).
 	 */
 	forme_lecture: (path: string) => __TAURI_INVOKE<FormeLecture | null>("forme_lecture", { path }),
+	/**  Les décors dont l'image est là. */
+	decors: () => __TAURI_INVOKE<string[]>("decors"),
+	/**  L'image d'un décor, en `data:` URI ; `null` si elle n'est pas là. */
+	decor: (nom: string) => __TAURI_INVOKE<string | null>("decor", { nom }),
 	/**
 	 *  Les stems déjà calculés pour un morceau, s'il y en a.
 	 * 

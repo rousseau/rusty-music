@@ -677,6 +677,9 @@ const fixtures = {
   spectre_transport: { largeur: 4, hauteur: 2, pixels: [0, 50, 100, 150, 200, 250, 30, 60], pixels_ref: null, hd: false },
   // Le pouls du morceau joué (`pouls.js`) : une pulsation franche à 120 BPM.
   grille_lecture: { bpm: 120, phase_s: 0.25, nettete: 2.4 },
+  // Aucune image de décor : le jardin est dessiné (`decors.js`).
+  decors: [],
+  decor: null,
   // Sa forme (`dedans.js`) : A B A C sur 40 s. La tête (12 s) est au retour de A.
   forme_lecture: {
     duree_s: 40,

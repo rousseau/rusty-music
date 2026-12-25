@@ -1454,7 +1454,7 @@ function dessinerParcours(t) {
   $("parcours-dedans").hidden = page !== "dedans";
   if (page) {
     const ou = ouEnEst(ms);
-    if (page === "dedans") dedans(ms[ou.rang].t.path);
+    if (page === "dedans") dedans(ms[ou.rang], parcours.points, parcours.familles);
     else if (page === "artistes") artistes(ms, ou, c);
     else autour(ms, ou);
     majLegende(ms, ou);

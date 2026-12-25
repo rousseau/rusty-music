@@ -207,6 +207,13 @@ téléchargent depuis le mode Bibliothèque → Modèles, ou au premier usage ;
 voir la section « Modèles » plus bas. `RUSTY_MUSIC_MODELS` désigne un autre
 dossier de modèles.
 
+La vue « Dedans » (Écouter → Parcours) dessine le morceau en jardin. Pour lui
+donner des décors, poser des images dans `decors/`, dans le dossier de données :
+`lavis.jpg`, `abysses.jpg`, `givre.jpg`, `exoplanete.jpg`, `papier.jpg`,
+`serre.jpg` (16:9, le sol vers 86 % de la hauteur, 80 % pour les abysses). Elles
+ne sont pas livrées ; sans elles, le jardin est entièrement dessiné. L'interface
+les présente comme des images générées par IA.
+
 ### Mettre à jour
 
 ```bash
