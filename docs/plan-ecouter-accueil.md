@@ -72,7 +72,7 @@ surtitre.
 morceaux, en tête des autres et hors du compte des sept. Score de BACH (Dias,
 2014, <https://doi.org/10.14236/ewic/hci2014.28>) : jours depuis la dernière
 écoute ÷ nombre d'écoutes, le plus grand d'abord. Un mois sans écoute au
-moins, deux morceaux par album au plus (un disque écouté d'un trait remplirait
+moins, un seul morceau par album (un disque écouté d'un trait remplirait
 la rangée), rangée cachée sous quatre morceaux. Un morceau jamais écouté n'a
 pas de score : il reste à R2. R1 garde son ordre, qui dit autre chose : les
 albums *beaucoup* écoutés, puis délaissés. La même liste, à cent morceaux, est

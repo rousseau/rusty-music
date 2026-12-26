@@ -7,7 +7,7 @@
 //! De là viennent quatre listes calculées — récemment écoutés, les plus
 //! écoutés, oubliés, favoris — que l'interface montre en tête de la vue Playlists.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -20,10 +20,6 @@ pub const LONGUEUR_LISTE: usize = 100;
 /// Un morceau écouté il y a moins longtemps n'est pas oublié, si peu écouté
 /// soit-il. Le même mois que le premier palier des albums (`accueil.rs`).
 const OUBLI_JOURS_MIN: i64 = 30;
-/// Morceaux d'un même album au plus parmi les oubliés : un disque écouté une
-/// fois d'un trait donne le même score à toutes ses pistes, et remplirait la
-/// liste à lui seul.
-const OUBLIES_PAR_ALBUM: usize = 2;
 const JOUR: i64 = 86_400;
 
 /// Un morceau délaissé, et ce qui le dit.
@@ -104,7 +100,9 @@ impl Library {
     }
 
     /// Les morceaux délaissés à l'instant `maintenant` (secondes Unix), le plus
-    /// oublié d'abord. Score de BACH (Dias, 2014) : jours depuis la dernière
+    /// oublié d'abord, un seul par album : un disque écouté d'un trait donne le
+    /// même score à toutes ses pistes, et deux pochettes identiques côte à côte
+    /// passent pour un doublon. Score de BACH (Dias, 2014) : jours depuis la dernière
     /// écoute ÷ nombre d'écoutes. Un morceau jamais écouté n'a pas de score :
     /// il n'est pas oublié, il est inconnu (rangée « Jamais écoutés »).
     pub fn morceaux_oublies(&self, maintenant: i64, limite: usize) -> Result<Vec<MorceauOublie>> {
@@ -126,7 +124,7 @@ impl Library {
             };
             Ok((oublie, r.get::<_, Option<String>>("oubli_artiste")?))
         })?;
-        let mut par_album: HashMap<(String, Option<String>), usize> = HashMap::new();
+        let mut albums: HashSet<(String, Option<String>)> = HashSet::new();
         let mut oublies = Vec::new();
         for ligne in lignes {
             if oublies.len() >= limite {
@@ -134,11 +132,9 @@ impl Library {
             }
             let (oublie, artiste) = ligne?;
             if let Some(album) = &oublie.piste.album {
-                let pris = par_album.entry((album.clone(), artiste)).or_default();
-                if *pris >= OUBLIES_PAR_ALBUM {
+                if !albums.insert((album.clone(), artiste)) {
                     continue;
                 }
-                *pris += 1;
             }
             oublies.push(oublie);
         }
@@ -581,10 +577,7 @@ mod tests {
                 .map(|o| o.piste)
                 .collect(),
         );
-        assert_eq!(
-            titres,
-            vec!["titre de /m/1", "titre de /m/2", "titre de /m/autre"]
-        );
+        assert_eq!(titres, vec!["titre de /m/1", "titre de /m/autre"]);
     }
 
     #[test]
