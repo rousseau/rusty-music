@@ -1341,6 +1341,21 @@ pub(crate) struct FormeLecture {
     pub(crate) energie: Vec<u8>,
     /// Les douze notes toutes les demi-secondes, à la suite, 0..255.
     pub(crate) notes: Vec<u8>,
+    /// La clarté du timbre toutes les demi-secondes, du grave (0) à l'aigu (255).
+    pub(crate) clarte: Vec<u8>,
+    /// Les attaques (coups, débuts de notes), dans l'ordre du temps : ce qui
+    /// rythme la toile peinte (`ui/js/atelier.js`).
+    pub(crate) attaques: Vec<AttaqueLecture>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct AttaqueLecture {
+    pub(crate) t_s: f32,
+    /// 0..255, rapportée aux plus fortes attaques du morceau.
+    pub(crate) force: u8,
+    /// Portée par le grave : un temps fort.
+    pub(crate) grave: bool,
 }
 
 /// La forme d'un morceau, calculée quand la vue « Dedans » la demande et gardée
@@ -1383,6 +1398,16 @@ pub(crate) fn forme_lecture(path: String) -> Result<Option<FormeLecture>, String
             .collect(),
         energie: octets(f.energie),
         notes: octets(f.notes),
+        clarte: octets(f.clarte),
+        attaques: f
+            .attaques
+            .into_iter()
+            .map(|a| AttaqueLecture {
+                t_s: a.t_s,
+                force: (a.force * 255.0).round() as u8,
+                grave: a.grave,
+            })
+            .collect(),
     });
     let mut formes = verrou(&FORMES);
     if formes.len() >= GRILLES_GARDEES {

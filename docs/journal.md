@@ -8252,3 +8252,26 @@ qu'on touche s'ouvre entre ses voisins. Ses faux appareils sont laissés de côt
 
 Reste à voir dans l'app installée : la fluidité, et le premier passage, où les
 couleurs arrivent à mesure que les pochettes sont lues.
+
+## Dedans : l'atelier, des toiles peintes par le morceau — 26 déc. 2026
+
+Les ambiances dessinées d'avance (« Ville, la nuit ») ont été jugées trop
+synthétiques : la demande était une scène un peu aléatoire, construite au
+rythme de la musique, « comme du Pollock ou d'autres peintres ».
+
+- **Moteur** : `analysis::forme` rend en plus les attaques (flux spectral,
+  fenêtre de 1 024 points, saut de 256 ; un pic dans le grave, sous 160 Hz,
+  compte pour un temps fort) et la clarté du timbre toutes les demi-secondes.
+  `forme_lecture` les transmet ; rien en base.
+- **Interface** : `js/atelier.js`, neuf manières (coulures, lavis, signes,
+  couteau, croquis, écume, impression, construction, silhouettes). Le hasard
+  est tiré d'une graine propre au morceau et le temps avance par pas fixes
+  d'un trentième de seconde : la même toile revient à chaque écoute, et
+  ouvrir la vue au milieu du morceau la rattrape en quelques images. Les
+  couleurs sont celles de la pochette, ramenées à la manière.
+- **Piège** : les grands gestes (une vague, un arbre, une étude) sont comptés
+  sur la durée du morceau ; au rythme des seuls temps forts, une toile de
+  trois minutes était noyée.
+
+Reste à voir dans l'app installée : le rendu sur de vrais morceaux (les
+réglages viennent de signaux de synthèse), et la fluidité au rattrapage.
