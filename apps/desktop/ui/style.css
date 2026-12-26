@@ -3441,8 +3441,12 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   color: var(--txt); border-color: transparent;
   background: linear-gradient(color-mix(in srgb, var(--panel) 66%, transparent) 0 0), var(--matiere-decor, none) center/cover, var(--panel);
 }
-.parcours[data-matiere] :is(.ciel, .disque) {
+.parcours[data-matiere] .ciel {
   background: linear-gradient(color-mix(in srgb, var(--matiere-fond) 30%, transparent) 0 0), var(--matiere-decor, none) center/cover, var(--matiere-fond);
+}
+/* Pochette : du papier presque nu, le décor s'y devine à peine sous le trait. */
+.parcours[data-matiere] .paysage {
+  background: linear-gradient(color-mix(in srgb, var(--matiere-fond) 88%, transparent) 0 0), var(--matiere-decor, none) center/cover, var(--matiere-fond);
 }
 .parcours__ambiance {
   margin-left: auto; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--rayon);
@@ -3487,10 +3491,10 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .dedans__survol { bottom: 14px; translate: -50% 0; white-space: nowrap; pointer-events: none; }
 
 /* Constellation : les voisins, posés sur le ciel par `constellation.js`. */
-.ciel .dedans__phrase h2, .disque .dedans__phrase h2 { overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-bottom: .12em; }
+.ciel .dedans__phrase h2, .paysage .dedans__phrase h2 { overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-bottom: .12em; }
 .ciel .dedans__phrase button { display: block; }
 .ciel .dedans__phrase { max-width: min(320px, 38cqi); z-index: 1; }
-.disque .dedans__phrase { max-width: min(320px, 27cqi); }
+.paysage .dedans__phrase { max-width: min(320px, 27cqi); }
 .ciel__astre {
   position: absolute; left: 0; top: 0; width: 124px; padding: 0; border: 0; background: none; color: inherit;
   display: flex; flex-direction: column; align-items: center; font: inherit; font-size: 11px; line-height: 1.3; text-align: center;
