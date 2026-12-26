@@ -1152,6 +1152,7 @@ fn main() {
             selection,
             families,
             album_families,
+            etagere_son,
             artist_families,
             search_albums,
             album_ring,

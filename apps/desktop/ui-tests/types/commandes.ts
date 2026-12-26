@@ -821,6 +821,12 @@ export const commands = {
 	 */
 	album_families: () => __TAURI_INVOKE<([string, string | null, number])[]>("album_families"),
 	/**
+	 *  Les albums analysés, rangés de proche en proche selon leur son
+	 *  (`rusty_music_core::etagere`). Ceux qui ne sont pas encore sur la carte
+	 *  n'y sont pas : l'interface les met au bout.
+	 */
+	etagere_son: () => __TAURI_INVOKE<AlbumEtagere_Serialize[]>("etagere_son"),
+	/**
 	 *  La famille sonique dominante de chaque artiste (`mb_album_artist_id`) — le
 	 *  filtre par famille du fil du mode Découvrir (`ui/js/`), qui réutilise la
 	 *  légende des familles du mode Explorer.
@@ -1770,6 +1776,25 @@ export type AlbumAccueil_Serialize = {
 	artist_mbid: string | null,
 	/**  Ce qui distingue l'album dans sa rangée (« il y a 30 ans »), s'il y a lieu. */
 	note: string | null,
+};
+
+/**  Un album sur l'étagère (`ui/js/etagere.js`) et sa place sur la carte du son. */
+export type AlbumEtagere = AlbumEtagere_Serialize | AlbumEtagere_Deserialize;
+
+/**  Un album sur l'étagère (`ui/js/etagere.js`) et sa place sur la carte du son. */
+export type AlbumEtagere_Deserialize = {
+	name: string,
+	artist?: string | null,
+	x: number | null,
+	y: number | null,
+};
+
+/**  Un album sur l'étagère (`ui/js/etagere.js`) et sa place sur la carte du son. */
+export type AlbumEtagere_Serialize = {
+	name: string,
+	artist: string | null,
+	x: number | null,
+	y: number | null,
 };
 
 /**

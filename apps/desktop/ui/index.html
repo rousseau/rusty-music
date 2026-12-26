@@ -457,6 +457,12 @@
           <!-- Albums récemment arrivés, d'après la date de leurs fichiers. -->
           <button class="tri__opt" data-tri="ajoutes"
                   title="Les albums ajoutés le plus récemment à la bibliothèque, d'après la date de leurs fichiers.">Ajoutés</button>
+          <!-- De proche en proche à l'oreille (`etagere_son`). -->
+          <button class="tri__opt" data-tri="son"
+                  title="Chaque album à côté de ceux qui lui ressemblent à l'oreille. Les albums pas encore analysés sont à la fin.">Son</button>
+          <!-- L'étagère (`js/etagere.js`) : la grille d'albums en tranches. -->
+          <button id="etagere" class="tri__opt tri__opt--herbier" type="button" aria-pressed="false" hidden
+                  title="Les albums en tranches, comme sur une étagère : épaisses comme leur nombre de morceaux, aux couleurs de leur pochette.">Étagère</button>
           <!-- L'herbier (`js/herbier.js`) : la grille d'artistes en fleurs. -->
           <button id="herbier" class="tri__opt tri__opt--herbier" type="button" aria-pressed="false" hidden
                   title="Une fleur par artiste : un pétale par album, tourné avec les années, long comme son nombre de morceaux.">Herbier</button>

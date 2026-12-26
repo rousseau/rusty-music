@@ -1,6 +1,6 @@
 import "./socle.js"; // l'ordre d'exécution : voir main.js
 import {
-  $, duree, ecoute, estListePistes, fileAttente, invoke, LIGNE, navigation, pochette, remonter,
+  $, duree, ecoute, enEtagere, estListePistes, fileAttente, invoke, LIGNE, navigation, pochette, remonter,
   signalerErreur, txt, vue,
 } from "./socle.js";
 import {
@@ -8,7 +8,7 @@ import {
   sonderGrapheProgres,
 } from "./lama.js";
 import {
-  activer, favorisChemins, lancerLecture, majIndexActif, ouvrirAlbumsArtiste,
+  activer, favorisChemins, lancerLecture, majIndexActif, ouvrirAlbumsArtiste, premiereLettre,
   pisteSelectionnee, poser, scrollActuel, selectionner,
 } from "./ecouter.js";
 import {
@@ -19,8 +19,10 @@ import { ouvrirParcours } from "./parcours.js";
 import { fleurArtiste } from "./herbier.js";
 import { dessinerFils } from "./fils.js";
 import { dessinerToile } from "./toile.js";
+import { creerEtagere, oublierCouleurs, reperesParArtiste, reperesParValeur } from "./etagere.js";
+import { couleursFamilles } from "./familles.js";
 import {
-  cleAlbum, estRetenu, lignesCourantes,
+  chargerOrdreSon, cleAlbum, estRetenu, lignesCourantes, placesSon,
 } from "./ecouter-familles.js";
 import {
   bruitChemin, preparerGraphe,
@@ -407,6 +409,58 @@ const grilleToile = document.createElement("div");
 grilleToile.className = "toile";
 grilleToile.hidden = true;
 grille.appendChild(grilleToile);
+// L'étagère (`js/etagere.js`) : la grille d'albums en tranches, à la même
+// place. Construite une fois, au premier affichage ; elle garde son défilement
+// et l'album ouvert quand on va voir ailleurs.
+const grilleEtagere = document.createElement("div");
+grilleEtagere.className = "etagere";
+grilleEtagere.hidden = true;
+grille.appendChild(grilleEtagere);
+let etagere = null;
+document.addEventListener("pochettes-videes", oublierCouleurs);
+// Les familles changent de teinte avec le thème : la bande se repeint.
+document.addEventListener("theme", () => {
+  if (etagere && enEtagere()) majEtagere();
+});
+
+function majEtagere() {
+  etagere ??= creerEtagere(grilleEtagere, {
+    cle: cleAlbum,
+    pochette,
+    pistes: (a) => invoke("tracks_of_album", { album: a.name, artist: a.artist ?? null }),
+    lire: lireAlbum,
+    lireDepuis: lirePistesDepuis,
+    ouvrir: activer,
+    ouvrirArtiste: (nom) => ouvrirAlbumsArtiste(nom, null).catch((e) => remonter(e, "ouvrirAlbumsArtiste")),
+    duree,
+    erreur: remonter,
+  });
+  const lignes = lignesCourantes();
+  const teintes = couleursFamilles();
+  const neutre = getComputedStyle(grilleEtagere).getPropertyValue("--line").trim();
+  const places = placesSon();
+  const parLeSon = ecoute.triAlbums === "son" && places !== null;
+  const reperes = {
+    alpha: () => reperesParValeur(lignes, (a) => premiereLettre(a.name)),
+    annee: () => reperesParValeur(lignes, (a) => (a.year ? String(Math.floor(a.year / 10) * 10) : "sans année")),
+    ajoutes: () => reperesParValeur(lignes, (a) => (a.ajoute_le ? String(new Date(a.ajoute_le * 1000).getFullYear()) : "sans date")),
+    son: () => (places ? reperesParArtiste(lignes) : []),
+  }[ecoute.triAlbums];
+  etagere.maj({
+    lignes,
+    estompe: (a) => !estRetenu(a),
+    couleurFamille: (a) => {
+      const c = ecoute.famillesParAlbum?.get(cleAlbum(a));
+      return c == null || c < 0 ? neutre : teintes[c % teintes.length];
+    },
+    positions: places,
+    parLeSon,
+    reperes: reperes?.() ?? [],
+  });
+  // Les albums proches s'affichent aussi sous un autre ordre que « Son ».
+  chargerOrdreSon();
+}
+
 let toileDessinee = null; // { lignes, defaire }
 let liensToile = null;
 
@@ -461,7 +515,9 @@ function cleCarteGrille(item) {
 function dessinerGrille() {
   const fils = vue.quoi === "artistes" && ecoute.fils;
   const toile = vue.quoi === "artistes" && ecoute.toile;
-  grilleSocle.hidden = fils || toile;
+  const rayon = enEtagere();
+  grilleSocle.hidden = fils || toile || rayon;
+  grilleEtagere.hidden = !rayon;
   grilleFils.hidden = !fils;
   grilleToile.hidden = !toile;
   if (toile) {
@@ -470,6 +526,10 @@ function dessinerGrille() {
   }
   toileDessinee?.defaire?.();
   toileDessinee = null;
+  if (rayon) {
+    majEtagere();
+    return;
+  }
   if (fils) {
     // Tous les artistes, filtre compris : la frise estompe, elle ne retire pas.
     const cle = `${ecoute.filtre}`;
@@ -489,6 +549,7 @@ function dessinerGrille() {
     return;
   }
   filsDessines = null;
+  if (vue.quoi === "albums" && ecoute.triAlbums === "son") chargerOrdreSon();
   const lignes = lignesCourantes();
   const n = lignes.length;
   const cols = colonnesGrille();
@@ -845,6 +906,15 @@ async function lireAlbum(item) {
   // playlist (22 déc. 2026), ouvert sur ce qui l'entoure dans la
   // bibliothèque ; un double-clic dans sa liste n'en sort pas.
   await ouvrirParcours(true, "autour");
+}
+
+/// Lit un album à partir d'un de ses morceaux, sans quitter la vue (étagère).
+async function lirePistesDepuis(pistes, rang) {
+  const suite = pistes.slice(rang);
+  selectionner(suite[0]);
+  fileAttente.pistes = suite;
+  tracerRouteSurCarte(suite);
+  await demarrerLecture(() => invoke("play", { paths: suite.map((t) => t.path) }));
 }
 
 const ALCHIMIE_PISTES = 20;
