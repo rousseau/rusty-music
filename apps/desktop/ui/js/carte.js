@@ -290,6 +290,9 @@ const temps = {
   // « frise » (les bandes de familles) ou « fresque » (un fleuve par artiste,
   // `explorer/fleuves.js`) : deux dessins des mêmes albums, mémorisé.
   forme: localStorage.getItem("rusty-music.temps-forme") === "fresque" ? "fresque" : "frise",
+  // Les réglages de la fresque (rail, `#bloc-fresque`) : liens montrés par
+  // album et par côté, liens dans la même famille seulement, présence du fond.
+  fresque: { liens: 3, memeFamille: false, fond: 1, ...JSON.parse(localStorage.getItem("rusty-music.temps-fresque") || "{}") },
   albums: [], // [{id, name, artist, famille, familleSecondaire, annee, sortants}]
   arcs: [], // [{a, b, distance}] — le même fond permanent que l'anneau
   bandes: [], // familles, dans l'ordre calculé par `ordonnerBandes` (haut → bas)

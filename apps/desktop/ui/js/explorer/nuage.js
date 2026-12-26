@@ -30,6 +30,7 @@ import {
 import {
   dessinerTemps, survolerTemps, zoomerTemps,
 } from "./temps.js";
+import { surVoisins } from "./fleuves.js";
 import {
   dessinerAnneau, survolerAnneau, zoomerAnneau,
 } from "./anneau.js";
@@ -923,12 +924,36 @@ window.addEventListener("resize", () => {
   if (!$("carte-vue").hidden) dessinerCarte();
 });
 
-// La grande fresque (`fleuves.js`) : l'autre forme de Temps.
+// La grande fresque (`fleuves.js`) : l'autre forme de Temps, et ses réglages.
+surVoisins(() => {
+  if (modeTemps() && temps.forme === "fresque") dessinerCarte();
+});
+function reglagesFresque() {
+  const f = temps.fresque;
+  $("bloc-fresque").hidden = temps.forme !== "fresque";
+  $("temps-seuil").closest("label").hidden = temps.forme === "fresque";
+  $("fresque-liens").value = String(f.liens);
+  $("fresque-liens-val").textContent = `${f.liens} par album`;
+  $("fresque-fond").value = String(Math.round(f.fond * 100));
+  $("fresque-fond-val").textContent = `${Math.round(f.fond * 100)} %`;
+  $("fresque-famille").checked = !!f.memeFamille;
+}
+function reglerFresque(quoi) {
+  Object.assign(temps.fresque, quoi);
+  localStorage.setItem("rusty-music.temps-fresque", JSON.stringify(temps.fresque));
+  reglagesFresque();
+  if (modeTemps()) dessinerCarte();
+}
+$("fresque-liens").addEventListener("input", (e) => reglerFresque({ liens: Math.max(0, Math.min(6, Number(e.target.value) || 0)) }));
+$("fresque-fond").addEventListener("input", (e) => reglerFresque({ fond: Math.max(0, Math.min(1, Number(e.target.value) / 100)) }));
+$("fresque-famille").addEventListener("change", (e) => reglerFresque({ memeFamille: e.target.checked }));
+reglagesFresque();
 $("outil-fleuves").setAttribute("aria-pressed", String(temps.forme === "fresque"));
 $("outil-fleuves").addEventListener("click", () => {
   temps.forme = temps.forme === "fresque" ? "frise" : "fresque";
   localStorage.setItem("rusty-music.temps-forme", temps.forme);
   $("outil-fleuves").setAttribute("aria-pressed", String(temps.forme === "fresque"));
+  reglagesFresque();
   Object.assign(temps.vue, { k: 1, dx: 0, dy: 0 });
   temps.survole = null;
   temps.survoleCle = null;

@@ -210,6 +210,23 @@
             <input id="temps-seuil" type="range" min="1" max="40" step="1" value="8">
             <output id="temps-seuil-val">8 connexions</output>
           </label>
+          <!-- Les réglages de la forme « Fresque » (`js/explorer/fleuves.js`). -->
+          <div id="bloc-fresque" hidden>
+            <label class="reglette" style="margin-top:14px" title="Combien d'albums proches montrer avant et après chaque album de l'artiste survolé">
+              <span>liens</span>
+              <input id="fresque-liens" type="range" min="0" max="6" step="1" value="3">
+              <output id="fresque-liens-val">3 par album</output>
+            </label>
+            <label class="reglette" style="margin-top:8px" title="La présence des fleuves des autres artistes">
+              <span>fond</span>
+              <input id="fresque-fond" type="range" min="0" max="100" step="5" value="100">
+              <output id="fresque-fond-val">100 %</output>
+            </label>
+            <label class="case" style="margin-top:8px; display:flex; gap:8px; align-items:center; font-size:12px">
+              <input id="fresque-famille" type="checkbox">
+              <span>liens dans la même famille seulement</span>
+            </label>
+          </div>
         </div>
         <!-- Anneau : l'album focal se choisit par la barre de recherche
              principale (#q), pas un champ dédié — une seule barre dans toute

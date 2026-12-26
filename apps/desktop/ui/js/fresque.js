@@ -14,6 +14,9 @@
 //    comme lui ensuite). C'est une parenté de son (`album_ring`), pas une
 //    influence attestée : les influences, elles, ne sont connues que par
 //    artiste ;
+//  - un artiste dont on n'a qu'un album : le fleuve passe par ses morceaux,
+//    dans l'ordre du disque, et dévie de l'un à l'autre de la même façon ;
+//    l'album montre alors plus de parents (`parentsParCote`) ;
 //  - à droite, ce qu'il a fait naître : ceux qu'il a influencés ;
 //  - en bas, la prédelle : ceux qui sonnent comme lui (empreintes sonores).
 // Trait plein et nom cliquable : l'artiste est dans la bibliothèque. Pointillé :
@@ -53,8 +56,35 @@ const etat = {
 };
 let outils = null; // { points, teintes, ouvrirArtiste, ouvrirAlbum } : posés par le Parcours
 
-/// Combien d'albums interrogés, et de parents montrés par album et par côté.
-const ALBUMS_MAX = 16, PARENTS = 2;
+/// Combien d'albums interrogés, et de parents montrés par album et par côté :
+/// moins il y a d'albums, plus chacun a de place pour les siens.
+const ALBUMS_MAX = 16;
+const parentsParCote = () => (etat.albums.length <= 1 ? 5 : etat.albums.length <= 3 ? 3 : 2);
+
+/// Les morceaux de l'album `nom` de l'artiste, dans l'ordre du disque, chacun
+/// avec son `ecart` (-1 à 1) au centre de l'album sur la carte du son.
+function pistesDe(artiste, nom) {
+  const pistes = [];
+  for (const p of outils.points?.values() ?? []) {
+    if ((p.album_artist || p.artist) === artiste && p.album === nom) pistes.push({ id: p.id, titre: p.title || "", no: p.track_no ?? 999, x: p.x, y: p.y, ecart: 0 });
+  }
+  pistes.sort((a, b) => a.no - b.no || a.titre.localeCompare(b.titre));
+  const places = pistes.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)), unite = etendueCarte();
+  if (places.length > 2 && unite > 0) {
+    const cx = places.reduce((t, p) => t + p.x, 0) / places.length, cy = places.reduce((t, p) => t + p.y, 0) / places.length;
+    let xx = 0, yy = 0, xy = 0;
+    for (const p of places) {
+      xx += (p.x - cx) ** 2; yy += (p.y - cy) ** 2; xy += (p.x - cx) * (p.y - cy);
+    }
+    const angle = 0.5 * Math.atan2(2 * xy, xx - yy), ux = Math.cos(angle), uy = Math.sin(angle);
+    // Un huitième de l'étendue de la bibliothèque : l'écart plein, à l'échelle d'un disque.
+    for (const p of places) p.ecart = Math.max(-1, Math.min(1, ((p.x - cx) * ux + (p.y - cy) * uy) / (unite * 0.125)));
+    // Un peu de liant entre voisins : le fleuve ondule, il ne se casse pas.
+    const bruts = pistes.map((p) => p.ecart);
+    pistes.forEach((p, i) => { p.ecart = 0.5 * bruts[i] + 0.25 * (bruts[i - 1] ?? bruts[i]) + 0.25 * (bruts[i + 1] ?? bruts[i]); });
+  }
+  return pistes;
+}
 
 /// Un bruit sans hasard : la même fresque à chaque fois.
 const bruit = (x, k) => Math.sin(x * 1.7 + k * 12.9) * 0.6 + Math.sin(x * 4.3 + k * 7.1) * 0.4;
@@ -127,13 +157,13 @@ async function chargerLiens(m, encore) {
     try {
       const hits = await invoke("search_albums", { query: a.nom, limit: 20 });
       const id = (hits.find((h) => eq(h.name, a.nom) && eq(h.artist, m.artiste)) ?? hits.find((h) => eq(h.name, a.nom)))?.id;
-      if (id != null) vue = await invoke("album_ring", { albumId: String(id), k: 12 });
+      if (id != null) vue = await invoke("album_ring", { albumId: String(id), k: 20 });
     } catch {
       vue = null; // pas d'empreinte pour cet album : il reste sans parents
     }
     if (!encore()) return;
     const autres = (vue?.voisins ?? []).filter((v) => !eq(v.artist, m.artiste)).sort((x, y) => x.distance - y.distance);
-    const cote = (avant) => autres.filter((v) => !!v.avant === avant).slice(0, PARENTS)
+    const cote = (avant) => autres.filter((v) => !!v.avant === avant).slice(0, parentsParCote())
       .map((v) => ({ nom: v.name, artiste: v.artist, annee: v.annee || null, famille: v.famille ?? null, distance: v.distance }));
     etat.liens.set(a.nom, { entrees: cote(true), sorties: cote(false) });
     // L'album en cours se montre tout de suite ; les autres, ensemble.
@@ -278,8 +308,24 @@ function composer(W, H, m) {
   for (let i = 1; i < disques.length; i++) disques[i].x = Math.max(disques[i].x, disques[i - 1].x + pasMin);
   const trop = (disques.at(-1)?.x ?? d) - d;
   if (trop > 0) disques.forEach((k, i) => { k.x -= trop * (i / Math.max(1, disques.length - 1)); });
+  // Un seul album : le fleuve passe par ses morceaux, dans l'ordre du disque.
+  const pistes = disques.length === 1 ? pistesDe(m.artiste, disques[0].nom) : [];
+  const seul = pistes.length >= 3;
+  if (seul) {
+    pistes.forEach((q, i) => {
+      q.px = g + (d - g) * ((i + 0.5) / pistes.length);
+      q.py = yr + q.ecart * ampleur;
+      q.courant = q.id === m.t.id;
+    });
+    // L'album se pose sur le morceau du milieu.
+    const milieu = pistes[Math.floor(pistes.length / 2)];
+    disques[0].x = milieu.px;
+    disques[0].y = milieu.py - 30;
+  }
   // Le fleuve passe par chaque album : il dévie quand le style change.
-  const gues = [[xg, disques[0]?.y ?? yr], ...disques.map((k) => [k.x, k.y]), [xd, disques.at(-1)?.y ?? yr]];
+  const gues = seul
+    ? [[xg, pistes[0].py], ...pistes.map((q) => [q.px, q.py]), [xd, pistes.at(-1).py]]
+    : [[xg, disques[0]?.y ?? yr], ...disques.map((k) => [k.x, k.y]), [xd, disques.at(-1)?.y ?? yr]];
   const fleuve = [];
   for (let i = 0; i < gues.length - 1; i++) {
     const [x0, y0] = gues[i], [x1, y1] = gues[i + 1], n = Math.max(2, Math.round((x1 - x0) / 9));
@@ -341,7 +387,7 @@ function composer(W, H, m) {
   c.font = "11px system-ui, sans-serif";
   const ranger = (k, q, cote, j) => {
     const texteNom = q.artiste, large = Math.min(etroit ? 84 : 118, c.measureText(texteNom).width) + 14;
-    const x = Math.max(xg + large / 2, Math.min(xd - large / 2, k.x + (j - (PARENTS - 1) / 2) * (large * 0.7) + cote * 14));
+    const x = Math.max(xg + large / 2, Math.min(xd - large / 2, k.x + (j - (parentsParCote() - 1) / 2) * (large * (seul ? 1.15 : 0.7)) + cote * 14));
     for (let l = 0; l < nLignes; l++) {
       const prises = (lignes[cote][l] ??= []);
       if (prises.some(([a, b]) => x - large / 2 < b && x + large / 2 > a)) continue;
@@ -392,7 +438,17 @@ function composer(W, H, m) {
   });
   if (voisins.length) legende("Même son", "", 16, H - predelle + 2);
 
-  return { W, H, yr, fleuve, disques, flux, parents, voisins, predelle };
+  if (seul) {
+    legende("Ses morceaux, dans l'ordre du disque", "", xg, yr + ampleur + 34);
+    const q = pistes.find((x) => x.courant);
+    if (q?.titre) {
+      const el = document.createElement("span");
+      el.className = "fresque__legende fresque__legende--milieu fresque__piste";
+      el.textContent = q.titre;
+      poser(el, q.px, q.py + 22);
+    }
+  }
+  return { W, H, yr, fleuve, disques, flux, parents, voisins, predelle, pistes: seul ? pistes : [] };
 }
 
 /* ------------------------------------------------------------ peinture */
@@ -422,6 +478,56 @@ function enduit(W, H, dpr, m) {
   etat.mur = { cle, image };
   return image;
 }
+
+/// Le fleuve : un ruban d'encre qui s'effile aux deux bouts et respire un
+/// peu, teinté d'un album à l'autre par leurs familles (`tons` : [part, ton]),
+/// puis quelques fils plus sombres dans le courant.
+function ruban(pts, large, tons, k, part) {
+  const n = Math.max(2, Math.round((pts.length - 1) * part));
+  const bords = [[], []];
+  for (let i = 0; i <= n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, t = i / (pts.length - 1);
+    const w = large * (0.12 + 0.88 * Math.sin(Math.PI * t) ** 0.55) * (1 + 0.16 * bruit(i * 0.21, k)) * 0.5;
+    bords[0].push([pts[i][0] - (dy / l) * w, pts[i][1] + (dx / l) * w * (1 + 0.2 * bruit(i * 0.4, k + 3))]);
+    bords[1].push([pts[i][0] + (dy / l) * w, pts[i][1] - (dx / l) * w * (1 + 0.2 * bruit(i * 0.33, k + 8))]);
+  }
+  const x0 = pts[0][0], x1 = pts.at(-1)[0], teinte = c.createLinearGradient(x0, 0, x1, 0);
+  for (const [ou, ton] of tons) teinte.addColorStop(Math.max(0, Math.min(1, ou)), voile(ton, 0.6));
+  const tracer = (dec) => {
+    c.beginPath();
+    bords[0].forEach(([x, y], i) => c[i ? "lineTo" : "moveTo"](x, y + dec));
+    for (let i = bords[1].length - 1; i >= 0; i--) c.lineTo(bords[1][i][0], bords[1][i][1] + dec);
+    c.closePath();
+  };
+  // Deux passes décalées : le bord du lavis, puis l'encre.
+  c.globalAlpha = 0.45;
+  c.fillStyle = teinte;
+  tracer(2.5);
+  c.fill();
+  c.globalAlpha = 1;
+  tracer(0);
+  c.fill();
+  c.lineCap = "round";
+  for (let f = 0; f < 4; f++) {
+    const o = (f / 3 - 0.5) * 0.7;
+    c.strokeStyle = voile(tons[f % tons.length][1], 0.5);
+    c.lineWidth = 0.9;
+    c.beginPath();
+    let leve = true;
+    for (let i = 0; i <= n; i++) {
+      if (bruit(i * 0.13, k + f * 9) > 0.55) {
+        leve = true;
+        continue;
+      }
+      const x = entreP(bords[0][i][0], bords[1][i][0], 0.5 + o), y = entreP(bords[0][i][1], bords[1][i][1], 0.5 + o) + bruit(i * 0.5, f) * 0.8;
+      c[leve ? "moveTo" : "lineTo"](x, y);
+      leve = false;
+    }
+    c.stroke();
+  }
+}
+const entreP = (a, b, t) => a + (b - a) * t;
 
 /// Un coup de pinceau le long de `pts`, jusqu'à la part `part` : des poils,
 /// certains secs. `tirets` : l'artiste n'est pas dans la bibliothèque.
@@ -494,8 +600,21 @@ function peindre(m, h) {
   }
   // Le fleuve et ses albums.
   if (pf > 0) {
-    pinceau(p.fleuve, Math.min(28, H * 0.06), m.accent, 900, pf, false, 1);
     const x0 = p.fleuve[0][0], x1 = p.fleuve.at(-1)[0];
+    const hex = (t) => (t?.startsWith("#") && t.length === 7 ? t : m.accent);
+    const tons = p.disques.length ? p.disques.map((d) => [(d.x - x0) / (x1 - x0), hex(teinte(d.famille))]) : [[0, m.accent]];
+    ruban(p.fleuve, Math.min(30, H * 0.065), tons, 900, pf);
+    // Les morceaux d'un album seul : une perle chacun, celui qu'on écoute cerclé.
+    for (const q of p.pistes) {
+      if ((q.px - x0) / (x1 - x0) > pf) continue;
+      c.fillStyle = m.fond;
+      c.beginPath();
+      c.arc(q.px, q.py, q.courant ? 5 : 3.2, 0, TOUR);
+      c.fill();
+      c.strokeStyle = voile(m.texte, q.courant ? 0.95 : 0.6);
+      c.lineWidth = q.courant ? 2 : 1.2;
+      c.stroke();
+    }
     for (const d of p.disques) {
       if ((d.x - x0) / (x1 - x0) > pf) continue;
       const vif = etat.survol === d;
@@ -559,7 +678,7 @@ function fresque(m, matiere, o) {
   }
   const W = vue.clientWidth, H = vue.clientHeight;
   if (W < 10 || H < 10) return;
-  const taille = `${W}x${H}:${txt(m.t.album, "")}`;
+  const taille = `${W}x${H}:${txt(m.t.album, "")}:${etat.albums.length === 1 ? m.t.id : ""}`;
   if (!etat.plan || taille !== etat.taille) {
     etat.taille = taille;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -576,6 +695,7 @@ function fresque(m, matiere, o) {
   if (finie) etat.peinte = quoi;
   cv.dataset.peinte = finie ? "1" : "0";
   cv.dataset.traits = String(p.flux.length + p.disques.length + p.voisins.length + p.parents.length);
+  cv.dataset.pistes = String(p.pistes.length);
 }
 
 export { fresque };

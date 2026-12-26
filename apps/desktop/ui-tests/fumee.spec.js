@@ -667,11 +667,20 @@ test("La grande fresque : Temps gagne une forme « Fresque », un fleuve par art
   await page.mouse.move(r.x + cible.x, r.y + cible.y);
   await expect(page.locator("#carte-info")).toContainText("Second banc");
   await expect.poll(encre).toBeGreaterThan(avant + 200);
+  // Les réglages de la fresque : dans le rail, à la place du seuil des hubs.
+  await expect(page.locator("#bloc-fresque")).toBeVisible();
+  await expect(page.locator("#temps-seuil")).toBeHidden();
+  await page.locator("#fresque-liens").fill("5");
+  await expect(page.locator("#fresque-liens-val")).toHaveText("5 par album");
+  await page.locator("#fresque-famille").check();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("rusty-music.temps-fresque")))).toMatchObject({ liens: 5, memeFamille: true });
   // Le choix est retenu, et le bouton ramène la frise.
   expect(await page.evaluate(() => localStorage.getItem("rusty-music.temps-forme"))).toBe("fresque");
   await bouton.click();
   await expect(bouton).toHaveAttribute("aria-pressed", "false");
   expect((await etat()).forme).toBe("frise");
+  await expect(page.locator("#bloc-fresque")).toBeHidden();
+  await expect(page.locator("#temps-seuil")).toBeVisible();
   await page.click('[data-affichage="points"]');
   await expect(bouton).toBeHidden();
 });
