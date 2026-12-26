@@ -9,8 +9,8 @@
 //    un pan de pâte, une vague, un cube, un arbre ;
 //  - une attaque pose un petit geste : une éclaboussure, une touche, un signe ;
 //  - un passage qui change, ou qui revient, change le climat de la toile.
-// Neuf manières (`MANIERES`), d'après des façons de peindre et non d'après des
-// œuvres : coulures, lavis, signes, couteau, croquis, écume, impression,
+// Six manières (`MANIERES`), d'après des façons de peindre et non d'après des
+// œuvres : coulures, lavis, signes, croquis,
 // construction, silhouettes.
 //
 // Le hasard est semé par le morceau : la même toile revient à chaque écoute, et
@@ -50,8 +50,9 @@ const gauss = () => (r() + r() + r() - 1.5) / 1.5;
 const bruit = (x, k = 0) => (Math.sin(x * 1.3 + k * 7.1) + Math.sin(x * 2.9 + k * 3.3 + 1.7) * 0.6 + Math.sin(x * 6.7 + k * 1.9 + 4.2) * 0.3) / 1.9;
 const hsl = (c, a = 1, dl = 0, ds = 0, dh = 0) => `hsla(${c[0] + dh} ${borne(c[1] + ds, 0, 100)}% ${borne(c[2] + dl, 0, 100)}% / ${a})`;
 
-/// La phrase de « Dedans » est en haut à gauche : les grands gestes l'évitent.
-const phrase = (x, y) => x < W * 0.38 && y < H * 0.42;
+/// La phrase de « Dedans » occupait le haut à gauche ; elle n'existe plus
+/// (26 déc. 2026) et toute la toile est libre.
+const phrase = () => false;
 /// Un point tiré par `f`, hors de la phrase si quelques essais y suffisent.
 function ailleurs(f) {
   let p = f();
@@ -179,7 +180,7 @@ const MANIERES = {
     debut(o) {
       fond(o);
       grain(0.07, 0.7);
-      o.e = { y: H * 0.5, px: null, py: 0, k: r() * 100 };
+      o.e = { x: W * rr(0.2, 0.8), y: H * rr(0.3, 0.7), a: r() * TOUR, px: null, py: 0, k: r() * 100 };
     },
     fuse(x, y, ray, c, force) {
       ctx.globalCompositeOperation = "multiply";
@@ -208,20 +209,35 @@ const MANIERES = {
       ctx.globalCompositeOperation = "source-over";
     },
     geste(o, s, dt) {
-      const e = o.e, a = o.pal, x = abscisse(s.p), cible = H * (0.72 - 0.5 * s.hauteur);
-      e.y += (cible - e.y) * Math.min(1, dt * 0.9);
+      // Le pinceau ne suit plus le temps de gauche à droite : il erre. La
+      // musique le mène : l'énergie le presse, la clarté le tire vers le haut,
+      // un temps fort le fait tourner, un passage qui commence le pose ailleurs.
+      const e = o.e, a = o.pal;
+      if (s.neuf) {
+        [e.x, e.y] = [W * rr(0.12, 0.88), H * rr(0.15, 0.85)];
+        e.a = r() * TOUR;
+        e.px = null;
+      }
+      if (s.fort > 0) e.a += gauss() * (0.5 + 1.3 * s.fort);
+      e.a += (bruit(s.t * 0.55, e.k) * 2.1 + bruit(s.t * 2.2, e.k + 4) * 1.7 * s.energie) * dt;
+      const cible = H * (0.8 - 0.6 * s.hauteur);
+      e.a += Math.sin(Math.atan2(cible - e.y, Math.cos(e.a) * W * 0.25) - e.a) * 0.7 * dt;
+      if (e.x < W * 0.06 || e.x > W * 0.94 || e.y < H * 0.07 || e.y > H * 0.93) e.a += Math.sin(Math.atan2(H / 2 - e.y, W / 2 - e.x) - e.a) * 5 * dt;
+      const v = M * (0.035 + 0.3 * s.energie);
+      e.x += Math.cos(e.a) * v * dt;
+      e.y += Math.sin(e.a) * v * dt;
+      const x = e.x;
       // Un passage qui revient reprend son ton.
       const ton = () => (r() < 0.6 ? a.tons[s.passage.famille % a.tons.length] : tire(a.tons));
       if (s.fort > 0 && r() < 0.5) {
-        const [bx, by] = ailleurs(() => [x + gauss() * W * 0.08, H * rr(0.25, 0.88)]);
-        this.fuse(bx, by, M * (0.07 + 0.13 * s.fort), ton(), 0.3 + s.energie * 0.5);
+        const an = r() * TOUR, d = M * rr(0.05, 0.3);
+        this.fuse(borne(x + Math.cos(an) * d, W * 0.05, W * 0.95), borne(e.y + Math.sin(an) * d, H * 0.06, H * 0.94), M * (0.07 + 0.13 * s.fort), ton(), 0.3 + s.energie * 0.5);
       }
       if (s.attaque > 0) {
-        const [bx, by] = ailleurs(() => [x + gauss() * W * 0.07, e.y + gauss() * H * 0.12]);
-        this.fuse(bx, by, M * (0.025 + 0.09 * s.attaque), ton(), s.attaque);
+        this.fuse(x + gauss() * W * 0.06, e.y + gauss() * H * 0.09, M * (0.025 + 0.09 * s.attaque), ton(), s.attaque);
       }
-      const y = e.y + bruit(s.t * 0.9, e.k) * H * 0.02;
-      if (e.px != null && x > e.px && s.energie > 0.06) {
+      const y = e.y + bruit(s.t * 0.9, e.k) * H * 0.012;
+      if (e.px != null && s.energie > 0.06) {
         ctx.strokeStyle = hsl(a.encre, 0.82);
         ctx.lineCap = "round";
         ctx.lineWidth = M * (0.0009 + 0.006 * s.medium * s.medium) * (1 + gauss() * 0.15);
@@ -328,56 +344,6 @@ const MANIERES = {
     },
   },
 
-  // De la pâte posée au couteau : la terre en pans, le ciel en touches.
-  couteau: {
-    palettes: [
-      { ciel: [205, 22, 72], sol: [215, 30, 30], pans: [[210, 34, 34], [200, 26, 50], [38, 30, 78], [24, 18, 22], [190, 24, 62]], vif: [8, 80, 52], clairs: [[40, 40, 92], [200, 30, 84], [46, 60, 80]] },
-      { ciel: [44, 60, 78], sol: [18, 50, 40], pans: [[18, 62, 46], [34, 70, 56], [8, 50, 30], [48, 60, 70], [150, 22, 34]], vif: [212, 70, 44], clairs: [[46, 80, 88], [30, 70, 80], [0, 0, 97]] },
-      { ciel: [20, 44, 78], sol: [262, 26, 24], pans: [[255, 28, 30], [280, 22, 40], [228, 30, 36], [20, 44, 44], [340, 24, 52]], vif: [28, 92, 56], clairs: [[30, 70, 86], [340, 50, 84], [44, 80, 84]] },
-    ],
-    pan(x, y, w, h, c, rot) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(rot);
-      const n = Math.max(3, (h / (M * 0.012)) | 0), e = h / n;
-      for (let i = 0; i < n; i++) {
-        ctx.fillStyle = hsl(c, 0.97, gauss() * 4.5, gauss() * 6);
-        const g = gauss() * w * 0.035, d = gauss() * w * 0.035;
-        ctx.fillRect(-w / 2 + g, -h / 2 + i * e - 0.5, w - g + d, e + 1);
-      }
-      ctx.fillStyle = "rgba(0,0,0,.16)";
-      ctx.fillRect(-w / 2, h / 2 - 1.5, w, 2);
-      ctx.fillStyle = "rgba(255,255,255,.14)";
-      ctx.fillRect(-w / 2, -h / 2, w, 1.5);
-      ctx.restore();
-    },
-    debut(o) {
-      const a = o.pal, hz = H * rr(0.5, 0.64);
-      o.e = { hz };
-      ctx.fillStyle = hsl(a.ciel);
-      ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = hsl(a.sol);
-      ctx.fillRect(0, hz, W, H);
-      for (let i = 0; i < 26; i++) this.pan(W * r(), hz * r() * 0.98, W * rr(0.25, 0.5), hz * rr(0.12, 0.3), [a.ciel[0] + gauss() * 5, a.ciel[1], a.ciel[2] + gauss() * 5], gauss() * 0.02);
-      for (let i = 0; i < 18; i++) this.pan(W * r(), hz + (H - hz) * (0.1 + r()), W * rr(0.3, 0.6), (H - hz) * rr(0.2, 0.4), [a.sol[0] + gauss() * 5, a.sol[1], a.sol[2] + gauss() * 4], gauss() * 0.015);
-    },
-    geste(o, s) {
-      const a = o.pal, { hz } = o.e;
-      if (s.fort > 0) {
-        // Un pan de terre ; plus le morceau avance, plus on bâtit haut.
-        const vif = s.energie > 0.45 && r() < 0.07, w = W * rr(0.05, 0.13) * (0.6 + s.fort), h = H * rr(0.03, 0.1) * (0.6 + s.fort);
-        const haut = hz - H * 0.2 * s.p * r(), y = haut + (H * 0.96 - haut) * r();
-        const c = vif ? a.vif : r() < 0.6 ? a.pans[s.passage.famille % a.pans.length] : tire(a.pans);
-        this.pan(W * rr(0.04, 0.96), y, w, h, c, gauss() * 0.05);
-      } else if (s.attaque > 0) {
-        // Une touche dans le ciel.
-        const t = M * (0.012 + 0.04 * s.attaque);
-        const [x, y] = ailleurs(() => [W * rr(0.05, 0.95), hz * (1 - s.hauteur * 0.9) * rr(0.6, 1.05)]);
-        if (!phrase(x, y)) this.pan(x, y, t * rr(1, 2.6), t * rr(0.5, 0.9), tire(a.clairs), gauss() * 0.12);
-      }
-    },
-  },
-
   // Une page de carnet : des études à la sanguine, hachurées, annotées.
   croquis: {
     palettes: [
@@ -480,186 +446,6 @@ const MANIERES = {
         ctx.stroke();
       }
       if (u.ray > u.max) e.u = this.etude(e.faites);
-    },
-  },
-
-  // Une estampe de mer : des vagues à griffes d'écume, du fond vers le devant.
-  ecume: {
-    palettes: [
-      { mer: [215, 62, 26], clair: [205, 38, 56], blanc: [44, 40, 95], trait: [220, 50, 14], nuage: [18, 34, 76] },
-      { mer: [190, 50, 24], clair: [180, 30, 54], blanc: [50, 40, 95], trait: [200, 50, 12], nuage: [36, 40, 74] },
-      { mer: [232, 44, 28], clair: [218, 30, 58], blanc: [40, 30, 96], trait: [236, 44, 14], nuage: [350, 28, 78] },
-    ],
-    debut(o) {
-      const a = o.pal, hz = H * rr(0.4, 0.48), sens = r() < 0.5 ? 1 : -1;
-      o.e = { hz, sens, crete: null };
-      fond(o);
-      // Un bandeau de nuage, la mer, une montagne au loin.
-      const d = ctx.createLinearGradient(0, 0, 0, hz);
-      d.addColorStop(0, hsl(a.nuage, 0.85));
-      d.addColorStop(0.5, hsl(a.nuage, 0));
-      ctx.fillStyle = d;
-      ctx.fillRect(0, 0, W, hz);
-      const mx = W * (sens > 0 ? rr(0.6, 0.8) : rr(0.5, 0.7)), mh = H * 0.11, ml = W * 0.1;
-      ctx.fillStyle = hsl(a.mer, 0.85, 14);
-      ctx.beginPath();
-      ctx.moveTo(mx - ml, hz);
-      ctx.quadraticCurveTo(mx - ml * 0.3, hz - mh * 0.5, mx, hz - mh);
-      ctx.quadraticCurveTo(mx + ml * 0.3, hz - mh * 0.5, mx + ml, hz);
-      ctx.fill();
-      ctx.fillStyle = hsl(a.blanc);
-      ctx.beginPath();
-      ctx.moveTo(mx - ml * 0.2, hz - mh * 0.68);
-      ctx.quadraticCurveTo(mx - ml * 0.08, hz - mh * 0.9, mx, hz - mh);
-      ctx.quadraticCurveTo(mx + ml * 0.08, hz - mh * 0.9, mx + ml * 0.2, hz - mh * 0.68);
-      ctx.lineTo(mx + ml * 0.08, hz - mh * 0.76);
-      ctx.lineTo(mx, hz - mh * 0.64);
-      ctx.lineTo(mx - ml * 0.1, hz - mh * 0.76);
-      ctx.fill();
-      ctx.fillStyle = hsl(a.clair);
-      ctx.fillRect(0, hz, W, H - hz);
-      grain(0.07, 0.6);
-    },
-    vague(a, x, y, t, d) {
-      ctx.lineJoin = "round";
-      ctx.fillStyle = hsl(a.mer, 1, gauss() * 3);
-      ctx.strokeStyle = hsl(a.trait);
-      ctx.lineWidth = M * 0.0022;
-      ctx.beginPath();
-      ctx.moveTo(x - 1.9 * t * d, y + 0.5 * t);
-      ctx.quadraticCurveTo(x - 0.9 * t * d, y + 0.25 * t, x - 0.25 * t * d, y - 0.7 * t);
-      ctx.quadraticCurveTo(x + 0.15 * t * d, y - 1.3 * t, x + 0.95 * t * d, y - 0.8 * t);
-      ctx.quadraticCurveTo(x + 0.45 * t * d, y - 0.82 * t, x + 0.28 * t * d, y - 0.35 * t);
-      ctx.quadraticCurveTo(x + 0.5 * t * d, y + 0.25 * t, x + 1.7 * t * d, y + 0.5 * t);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Les rayures du dos de la vague.
-      ctx.strokeStyle = hsl(a.clair, 0.9);
-      ctx.lineWidth = M * 0.0016;
-      for (let i = 1; i <= 3; i++) {
-        const q = i / 4;
-        ctx.beginPath();
-        ctx.moveTo(x - (1.7 - q * 0.5) * t * d, y + 0.45 * t);
-        ctx.quadraticCurveTo(x - (0.8 - q * 0.3) * t * d, y + (0.25 - q * 0.2) * t, x - (0.2 - q * 0.25) * t * d, y - (0.62 - q * 0.5) * t);
-        ctx.stroke();
-      }
-      // L'écume : des boules sur la crête, des griffes au bout.
-      ctx.fillStyle = hsl(a.blanc);
-      ctx.strokeStyle = hsl(a.trait);
-      ctx.lineWidth = M * 0.0014;
-      const n = 9 + ((r() * 4) | 0);
-      for (let i = 0; i <= n; i++) {
-        const u = i / n, v = 1 - u;
-        const cx = v * v * (x - 0.25 * t * d) + 2 * v * u * (x + 0.15 * t * d) + u * u * (x + 0.95 * t * d);
-        const cy = v * v * (y - 0.7 * t) + 2 * v * u * (y - 1.3 * t) + u * u * (y - 0.8 * t);
-        ctx.beginPath();
-        ctx.arc(cx, cy - t * 0.02, t * rr(0.05, 0.09), 0, TOUR);
-        ctx.fill();
-        ctx.stroke();
-      }
-      for (let i = 0; i < 4; i++) {
-        const gx = x + (0.95 - i * 0.14) * t * d, gy = y - (0.8 - i * 0.02) * t;
-        ctx.beginPath();
-        ctx.moveTo(gx, gy);
-        ctx.quadraticCurveTo(gx + 0.12 * t * d, gy + 0.05 * t, gx + 0.1 * t * d, gy + 0.2 * t);
-        ctx.quadraticCurveTo(gx + 0.02 * t * d, gy + 0.1 * t, gx - 0.06 * t * d, gy + 0.06 * t);
-        ctx.fill();
-        ctx.stroke();
-      }
-    },
-    geste(o, s, dt) {
-      const e = o.e, a = o.pal;
-      // Le rang avance avec le morceau : les premières vagues sont au loin.
-      const y = e.hz + (H - e.hz) * (0.06 + 0.9 * s.p), t = M * (0.022 + 0.11 * s.p);
-      if (s.fort > 0 && s.t - (e.derniere ?? -99) > o.duree / 46) {
-        e.derniere = s.t;
-        const x = W * rr(0.04, 0.96), taille = t * (0.6 + 0.9 * s.fort) * (0.7 + s.energie * 0.6);
-        this.vague(a, x, y + gauss() * H * 0.012, taille, e.sens);
-        e.crete = [x + 0.6 * taille * e.sens, y - 1.1 * taille, taille];
-      } else if (s.attaque > 0 && e.crete) {
-        // Les embruns, jetés par la dernière crête.
-        const [cx, cy, taille] = e.crete;
-        ctx.fillStyle = hsl(a.blanc);
-        ctx.strokeStyle = hsl(a.trait);
-        ctx.lineWidth = M * 0.001;
-        for (let i = 0; i < 1 + s.attaque * 3; i++) {
-          const px = cx + (r() * 1.4 - 0.2) * taille * e.sens, py = cy - r() * r() * taille * 1.4;
-          if (phrase(px, py)) continue;
-          ctx.beginPath();
-          ctx.arc(px, py, M * rr(0.0012, 0.004), 0, TOUR);
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
-      if (r() < dt * (3 + 14 * s.energie)) {
-        // Les lignes de l'eau.
-        const x = W * r(), l = t * rr(0.6, 1.8);
-        ctx.strokeStyle = hsl(a.mer, 0.55);
-        ctx.lineWidth = M * 0.0013;
-        ctx.beginPath();
-        ctx.moveTo(x, y + t * 0.5);
-        ctx.quadraticCurveTo(x + l / 2, y + t * 0.5 - t * 0.14, x + l, y + t * 0.5);
-        ctx.stroke();
-      }
-    },
-  },
-
-  // Des touches brèves de couleur rompue : un étang, le ciel dedans.
-  impression: {
-    palettes: [
-      { ciel: [[210, 40, 78], [280, 25, 80], [30, 60, 84]], eau: [[200, 35, 55], [170, 30, 48], [260, 25, 60]], vert: [[130, 35, 32], [100, 40, 42]], eclat: [[20, 90, 68], [340, 60, 78], [50, 90, 85]] },
-      { ciel: [[24, 70, 76], [350, 50, 78], [44, 80, 82]], eau: [[215, 30, 50], [250, 26, 52], [20, 50, 60]], vert: [[160, 30, 28], [200, 30, 34]], eclat: [[18, 95, 58], [36, 95, 66], [0, 0, 96]] },
-      { ciel: [[250, 30, 72], [200, 40, 76], [320, 30, 80]], eau: [[230, 34, 44], [190, 36, 42], [280, 26, 50]], vert: [[140, 34, 26], [80, 36, 38]], eclat: [[320, 60, 80], [50, 80, 84], [180, 50, 80]] },
-    ],
-    touche(x, y, long, ep, an, c) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(an);
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, long / 2, ep / 2, 0, 0, TOUR);
-      ctx.fill();
-      ctx.fillStyle = "rgba(255,255,255,.12)";
-      ctx.beginPath();
-      ctx.ellipse(-long * 0.08, -ep * 0.18, long * 0.32, ep * 0.18, 0, 0, TOUR);
-      ctx.fill();
-      ctx.restore();
-    },
-    debut(o) {
-      fond(o);
-      grain(0.08, 0.6);
-      o.e = { hz: H * rr(0.4, 0.55), k: r() * 100, reste: 0 };
-    },
-    geste(o, s, dt, duree) {
-      const e = o.e, a = o.pal, long = M * 0.034, ep = M * 0.011;
-      // Assez de touches pour couvrir la toile à la fin du morceau, plus quand il pousse.
-      e.reste += ((1.5 * W * H) / (long * ep) / Math.max(30, duree)) * dt * (0.35 + 1.5 * s.energie);
-      const fx = W * (0.5 + 0.42 * bruit(s.t * 0.13, e.k)), fy = H * (0.5 + 0.42 * bruit(s.t * 0.11, e.k + 3));
-      const teinte = ((s.passage.famille * 47) % 50) - 25; // un passage qui revient ramène sa lumière
-      while (e.reste >= 1) {
-        e.reste -= 1;
-        const pres = r() < 0.55, x = pres ? fx + gauss() * W * 0.16 : W * r(), y = pres ? fy + gauss() * H * 0.18 : H * r();
-        if (y < e.hz) this.touche(x, y, long * rr(0.6, 1.2), ep * rr(0.8, 1.4), -0.5 + gauss() * 0.35, hsl(tire(a.ciel), 0.82, gauss() * 5, 0, teinte));
-        else {
-          // L'eau : des touches couchées, et parfois le ciel qui s'y reflète.
-          const c = r() < 0.3 ? tire(a.ciel) : tire(a.eau);
-          this.touche(x, y, long * rr(0.8, 1.6), ep * rr(0.6, 1.1), gauss() * 0.06, hsl(c, 0.82, gauss() * 5 - 4, 0, teinte));
-        }
-      }
-      if (s.fort > 0) {
-        // Un temps fort : des feuilles posées sur l'eau, une fleur.
-        const x = W * rr(0.06, 0.94), y = e.hz + (H - e.hz) * rr(0.15, 0.95), n = 4 + ((s.fort * 6) | 0), l = long * (0.8 + s.fort);
-        for (let i = 0; i < n; i++) this.touche(x + gauss() * l * 1.3, y + gauss() * ep * 1.6, l * rr(0.7, 1.2), ep * rr(0.9, 1.5), gauss() * 0.05, hsl(tire(a.vert), 0.9, gauss() * 5));
-        if (r() < 0.6) this.touche(x + gauss() * l * 0.6, y - ep, l * 0.3, ep * 1.2, gauss(), hsl(tire(a.eclat), 0.95));
-      } else if (s.attaque > 0) {
-        // Une attaque : des éclats de lumière, empilés sur l'eau comme un reflet.
-        const x = fx + gauss() * W * 0.05, c = tire(a.eclat);
-        for (let i = 0; i < 1 + s.attaque * 4; i++) {
-          const y = e.hz + (H - e.hz) * r() * r();
-          this.touche(x + gauss() * long * 0.5, y, long * rr(0.5, 1.1) * (0.6 + s.attaque), ep * 0.8, gauss() * 0.04, hsl(c, 0.9, gauss() * 4));
-        }
-      }
     },
   },
 
@@ -1299,20 +1085,7 @@ const TEINDRE = {
   coulures: (pal, c) => [borner(parClarte(c)[0], [0, 40], [6, 14]), borner(parClarte(c).at(-1), [0, 35], [90, 95]), ...parEclat(c).slice(0, 4).map((x) => borner(x, [30, 80], [30, 58]))],
   lavis: (pal, c) => ({ encre: borner(parClarte(c)[0], [10, 40], [12, 20]), tons: parEclat(c).slice(0, 4).map((x) => borner(x, [25, 62], [52, 72])) }),
   signes: (pal, c) => ({ encre: pal.encre, tons: parEclat(c).slice(0, 4).map((x) => borner(x, [55, 92], [38, 58])) }),
-  couteau: (pal, c) => ({
-    ciel: borner(parClarte(c).at(-1), [12, 50], [72, 82]), sol: borner(parClarte(c)[0], [15, 45], [20, 32]),
-    pans: c.slice(0, 5).map((x) => borner(x, [15, 70], [22, 74])), vif: borner(parEclat(c)[0], [70, 92], [46, 58]),
-    clairs: parEclat(c).slice(0, 3).map((x) => borner(x, [30, 80], [80, 92])),
-  }),
   croquis: (pal, c) => ({ trait: borner(parEclat(c)[0], [35, 60], [24, 34]), fin: pal.fin }),
-  ecume: (pal, c) => {
-    const h = parEclat(c)[0][0];
-    return { ...pal, mer: [h, 55, 26], clair: [h, 34, 56], trait: [h, 45, 13], nuage: borner(parEclat(c)[1] ?? pal.nuage, [25, 45], [72, 80]) };
-  },
-  impression: (pal, c) => ({
-    ciel: c.slice(0, 3).map((x) => borner(x, [20, 65], [74, 86])), eau: c.slice(0, 3).map((x) => borner(x, [20, 45], [42, 60])),
-    vert: parClarte(c).slice(0, 2).map((x) => borner(x, [25, 45], [24, 40])), eclat: parEclat(c).slice(0, 3).map((x) => borner(x, [60, 95], [62, 86])),
-  }),
   construction: (pal, c) => {
     const h = c[0][0];
     return { clair: [h, 18, 90], moyen: [h, 12, 70], sombre: [h, 14, 45], trait: [h, 18, 11] };
@@ -1335,7 +1108,7 @@ function repeindre(pal, f) {
 /// morceau tourne leur palette (le cycle des quintes, un douzième de tour par
 /// quinte : deux tonalités voisines donnent deux toiles voisines). Les autres
 /// tiennent à leurs tons (la mer, la sanguine, l'encre).
-const LIBRES = new Set(["coulures", "lavis", "signes", "couteau", "impression"]);
+const LIBRES = new Set(["coulures", "lavis", "signes"]);
 
 /// La palette du morceau : celle de la manière, teinte par la pochette ou
 /// tournée par la tonalité, et assombrie en mineur.
