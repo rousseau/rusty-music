@@ -24,6 +24,8 @@ const RATTRAPAGE = 320; // pas au plus par image : dix secondes de musique
 
 // La toile en cours : posée par `creerPeintre` avant chaque geste.
 let ctx = null, W = 0, H = 0, M = 0, hasard = 1;
+/// De combien la main tremble, de 0 à 1 : le timbre du morceau (`portrait.js`).
+let tremble = 0;
 
 function r() {
   hasard |= 0;
@@ -67,16 +69,19 @@ function tache(x, y, ray, c) {
   ctx.beginPath();
   const n = 22, a = r() * TOUR, b = r() * TOUR;
   for (let i = 0; i <= n; i++) {
-    const an = (i / n) * TOUR, q = ray * (1 + 0.16 * Math.sin(2 * an + a) + 0.1 * Math.sin(5 * an + b));
+    const an = (i / n) * TOUR, q = ray * (1 + (0.16 + 0.14 * tremble) * Math.sin(2 * an + a) + (0.1 + 0.12 * tremble) * Math.sin(5 * an + b));
     ctx[i ? "lineTo" : "moveTo"](x + Math.cos(an) * q, y + Math.sin(an) * q);
   }
   ctx.fill();
 }
 
+/// Un trait ; un timbre bruité le fait dévier un peu.
 function trait(x0, y0, x1, y1) {
+  const t = tremble * M * 0.0035;
   ctx.beginPath();
   ctx.moveTo(x0, y0);
-  ctx.lineTo(x1, y1);
+  if (t > 0) ctx.lineTo(x1 + gauss() * t, y1 + gauss() * t);
+  else ctx.lineTo(x1, y1);
   ctx.stroke();
 }
 
@@ -947,6 +952,43 @@ const TEINDRE = {
   silhouettes: (pal, c) => ({ ...pal, astre: borner(parEclat(c)[0], [60, 90], [40, 54]) }),
 };
 
+/* ------------------------------------------------------------ le portrait */
+
+/// Applique `f` à chaque couleur `[teinte, saturation, clarté]` d'une palette,
+/// quelle que soit sa forme.
+function repeindre(pal, f) {
+  if (Array.isArray(pal)) return pal.length === 3 && pal.every((x) => typeof x === "number") ? f(pal) : pal.map((x) => repeindre(x, f));
+  if (pal && typeof pal === "object") return Object.fromEntries(Object.entries(pal).map(([k, v]) => [k, repeindre(v, f)]));
+  return pal;
+}
+
+/// Les manières dont la couleur est libre : sans pochette, la tonalité du
+/// morceau tourne leur palette (le cycle des quintes, un douzième de tour par
+/// quinte : deux tonalités voisines donnent deux toiles voisines). Les autres
+/// tiennent à leurs tons (la mer, la sanguine, l'encre).
+const LIBRES = new Set(["coulures", "lavis", "signes", "couteau", "impression"]);
+
+/// La palette du morceau : celle de la manière, teinte par la pochette ou
+/// tournée par la tonalité, et assombrie en mineur.
+function accorder(id, pal, pochette, portrait) {
+  if (pochette) pal = TEINDRE[id](pal, pochette);
+  else if (portrait?.note != null && LIBRES.has(id)) {
+    const tour = ((portrait.note * 7) % 12) * 30;
+    pal = repeindre(pal, ([h, s, l]) => (s < 16 ? [h, s, l] : [(h + tour) % 360, s, l]));
+  }
+  if (portrait?.mineur) pal = repeindre(pal, ([h, s, l]) => [h, s * 0.86, l > 80 ? l - 3 : l * 0.9]);
+  return pal;
+}
+
+/// La patine : plus le morceau est ancien, plus le papier a jauni et pris du grain.
+function patiner(annee) {
+  const age = annee ? borne((2000 - annee) / 50) : 0;
+  if (age <= 0) return;
+  ctx.fillStyle = `rgba(150,110,60,${0.15 * age})`;
+  ctx.fillRect(0, 0, W, H);
+  grain(0.06 * age, 0.7);
+}
+
 /* ------------------------------------------------------------ l'écoute */
 
 /// Ce que la peinture lit de la forme, prêt à être interrogé pas à pas.
@@ -999,14 +1041,17 @@ function creerPeintre(cv) {
       t, p: t / forme.duree_s, energie, medium: energie, hauteur, passage, neuf, fort, attaque: fort > 0 ? 0 : attaque,
       grave: p.fort[1] * Math.exp(-(t - p.fort[0]) * 6),
       aigu: borne(hauteur * energie * 0.5 + p.attaque[1] * Math.exp(-(t - p.attaque[0]) * 5) * 0.6),
-    }, PAS_S, forme.duree_s);
+    }, PAS_S * p.allure, forme.duree_s);
     p.T += PAS_S;
   }
 
-  return function peindre({ id, forme, passages, graine, fond: couleur, t, taille: [w, h, dpr], pochette = null }) {
+  // `portrait` (`portrait.js`), facultatif : ce que l'application sait du
+  // morceau hors de sa forme. Quand il se complète, la toile est reprise.
+  return function peindre({ id, forme, passages, graine, fond: couleur, t, taille: [w, h, dpr], pochette = null, portrait = null }) {
     const m = MANIERES[id], large = Math.round(w * dpr), haut = Math.round(h * dpr);
-    const cle = `${id}:${graine}:${forme.duree_s}:${large}x${haut}:${pochette ? "pochette" : ""}`;
+    const cle = `${id}:${graine}:${forme.duree_s}:${large}x${haut}:${pochette ? "pochette" : ""}:${portrait?.signe ?? ""}`;
     ctx = g;
+    tremble = portrait?.nervosite ?? 0;
     if (cle !== p.cle || t < p.T - 0.5) {
       cv.width = large;
       cv.height = haut;
@@ -1014,12 +1059,14 @@ function creerPeintre(cv) {
       hasard = (graine * 2654435761) >>> 0 || 1;
       Object.assign(p, { cle, T: 0, lu: preparer(forme), i: 0, passage: -1, fort: [-9, 0], attaque: [-9, 0] });
       p.o = { fond: couleur, pal: null, e: null, duree: forme.duree_s };
-      p.o.pal = m.palettes[graine % m.palettes.length];
-      if (pochette) p.o.pal = TEINDRE[id](p.o.pal, pochette);
+      p.o.pal = accorder(id, m.palettes[graine % m.palettes.length], pochette, portrait);
+      // Le tempo presse ou retient la main, entre trois quarts et quatre tiers de son allure.
+      p.allure = portrait?.bpm ? Math.max(0.75, Math.min(1.35, portrait.bpm / 110)) : 1;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
       m.debut(p.o);
+      patiner(portrait?.annee);
     } else {
       [W, H, M] = [large, haut, Math.min(large, haut)];
       hasard = p.hasard;

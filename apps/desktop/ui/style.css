@@ -3486,6 +3486,12 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .parcours__scene[hidden], .parcours__scene [hidden] { display: none; }
 .parcours__scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .dedans canvas { cursor: pointer; }
+/* Le cartel de la toile peinte : ce qu'elle lit du morceau (`js/portrait.js`). */
+.dedans__cartel {
+  position: absolute; right: 16px; bottom: 10px; margin: 0; font: italic 12px Georgia, serif; opacity: .72; pointer-events: none;
+  text-shadow: 0 0 3px var(--matiere-fond), 0 0 3px var(--matiere-fond), 0 0 7px var(--matiere-fond);
+}
+.dedans__cartel:empty { display: none; }
 .dedans__phrase { position: absolute; left: 5cqi; top: 26px; max-width: min(360px, 90cqi); pointer-events: none; }
 .dedans__phrase h2 { margin: 0; font: var(--matiere-titre); text-wrap: balance; }
 .dedans__phrase p { margin: 8px 0 0; font-size: 14px; }
@@ -3548,11 +3554,14 @@ button.fresque__nom:focus-visible { outline: 2px solid var(--matiere-accent); ou
 .fresque__nom--gauche { translate: -100% -50%; }
 .fresque__legende { font-size: 11px; opacity: .5; pointer-events: none; }
 .fresque__legende--droite { translate: -100% -50%; }
+.fresque__legende--milieu { translate: -50% -50%; }
+button.fresque__parent { translate: -50% -50%; text-align: center; font: 11px/1.2 system-ui, sans-serif; opacity: .86; }
+button.fresque__parent:hover { opacity: 1; }
 .fresque__voisin { translate: -50% 0; text-align: center; }
 button.fresque__album { translate: -50% -50%; width: 24px; height: 24px; overflow: visible; font: 11.5px/1.2 system-ui, sans-serif; color: transparent; text-shadow: none; }
 .fresque__album--haut, .fresque__album--bas { color: transparent; }
 .fresque__album--haut::after, .fresque__album--bas::after {
-  content: attr(title); position: absolute; left: 50%; translate: -50% 0; max-width: 128px; overflow: hidden; text-overflow: ellipsis;
+  content: attr(data-titre); position: absolute; left: 50%; translate: -50% 0; max-width: 128px; overflow: hidden; text-overflow: ellipsis;
   color: var(--matiere-texte); opacity: .82; text-shadow: 0 0 3px var(--matiere-fond), 0 0 3px var(--matiere-fond), 0 0 7px var(--matiere-fond);
 }
 .fresque__album--haut::after { bottom: 30px; }

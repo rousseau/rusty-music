@@ -307,6 +307,11 @@ arrière la repeint jusqu'à la tête de lecture. Les couleurs viennent de la
 pochette quand il y en a une, dans la manière choisie. Ce sont ces manières
 que l'application choisit d'elle-même ; les neuf matières d'avant restent au
 menu. Des styles de peinture, jamais la copie d'une œuvre.
+Le **portrait** du morceau (`js/portrait.js`) s'y ajoute : la tonalité tourne
+la palette (sans pochette), le mode mineur l'assombrit, le tempo presse la
+main, le timbre la fait trembler, l'année patine le papier ; un cartel en bas
+à droite dit ce qui a été lu. La graine vient de la musique, pas du nom du
+fichier.
 
 **Décision du 26 décembre 2026 : la fresque** (`js/fresque.js`), sixième
 affichage du Parcours, à côté de Constellation : l'univers de l'artiste en
@@ -316,6 +321,12 @@ peint une fois, à l'arrivée de chaque partie (1,4 s), puis plus rien ne se
 redessine tant que rien ne change ; d'un coup avec `prefers-reduced-motion`.
 Trait plein et nom cliquable : dans la bibliothèque ; pointillé : ailleurs
 (Règle 2 : estompé, jamais masqué). Les couleurs sont celles de l'ambiance.
+Complétée le même jour : chaque album a ses entrées (au-dessus : les albums
+d'autres artistes qui sonnaient déjà comme lui) et ses sorties (au-dessous),
+tirées des empreintes et nommées comme telles, pas comme des influences ; le
+fleuve s'écarte de sa ligne quand un album s'écarte du reste de la
+discographie sur la carte du son. Le bord d'un disque et le trait d'un parent
+portent la couleur de leur famille (Règle 3).
 
 **Décision du 25 décembre 2026 : le trait** (`js/trait.js`). Quand rien n'est
 chargé dans le transport, la bande vide du spectre montre un trait, et de loin

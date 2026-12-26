@@ -8304,3 +8304,22 @@ Piège trouvé en chemin : dans Autour, l'arbre des influences (`racines.js`)
 changeait sa propre hauteur depuis son `ResizeObserver`, ce que le navigateur
 signale comme une boucle dès qu'il y a des influences. Il ne réagit plus
 qu'à une largeur neuve, à l'image suivante.
+
+## Fresque par album, portrait du morceau — 26 déc. 2026
+
+Deux retours le jour même. Sur la fresque : « un artiste n'a pas une
+discographie monolithique », chaque album doit avoir ses entrées et ses
+sorties, et le style peut dévier. Sur les dessins : ils doivent naître du
+morceau, de sa pochette, de son artiste, de ses métadonnées.
+
+- **Fresque** : les influences (Wikidata, liens MusicBrainz) ne sont connues
+  que par artiste, jamais par album. Ce qui existe par album, ce sont les
+  empreintes : `album_ring` donne ses voisins de son sortis avant et après.
+  Ils sont montrés comme « sonnaient déjà ainsi » et « sonneront ainsi », pas
+  comme des influences. L'écart de style est la place du centre de l'album
+  sur la carte, le long de l'axe où la discographie s'étale le plus, rapporté
+  à un quart de l'étendue de la bibliothèque. Limite : l'année peut être celle
+  d'une réédition.
+- **Portrait** (`js/portrait.js`) : tempo, énergie, année, popularité (la
+  carte), tonalité et timbre (commande `descripteurs`), chacun facultatif. Les
+  toiles de Dedans le lisent ; rien n'est demandé au réseau.
