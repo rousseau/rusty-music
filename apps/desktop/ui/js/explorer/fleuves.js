@@ -19,15 +19,22 @@
 //  - Le temps n'a pas une largeur constante : une décennie prend d'autant
 //    plus de place qu'elle compte d'albums (`TASSE`), sinon les années
 //    pleines s'écrasent et les années vides occupent le mur.
-//  - Entrées et sorties viennent des liens de plus proche voisinage déjà
-//    chargés pour la frise (`temps.arcs`, `reseau_albums`) : des parentés de
-//    son, pas des influences attestées.
+//  - Entrées et sorties sont les vrais voisins de son de chaque album de
+//    l'artiste allumé (`album_ring`, demandés au survol et gardés) : des
+//    parentés de son, pas des influences attestées. Le temps qu'ils
+//    arrivent, ou sans empreinte, ce sont les liens de la frise
+//    (`temps.arcs` : un seul voisin par album). Plus l'album ressemble, plus
+//    le trait est épais.
+//  - Trois réglages dans le rail (`temps.fresque`) : le nombre de liens par
+//    album, « même famille seulement », et la présence du fond. Les familles
+//    isolées dans la légende estompent les autres, comme sur la frise.
 //  - Rien ne bouge de soi-même (Règle 5) : le survol allume, c'est tout.
 //
 // Le zoom, le glisser, le survol et le clic restent ceux de la frise
 // (`temps.js`, `nuage.js`) : ce module remplit `temps.puces` et
 // `temps.disposition` comme elle. Le zoom ne joue ici que sur le temps.
 import { carte, ctx, temps } from "../carte.js";
+import { invoke } from "../socle.js";
 import { couleursFamilles } from "../familles.js";
 
 const TOUR = 2 * Math.PI;
@@ -38,6 +45,23 @@ const bruit = (x, k) => Math.sin(x * 1.7 + k * 12.9) * 0.6 + Math.sin(x * 4.3 + 
 function voile(hex, a) {
   const n = parseInt((hex || "#9A9284").replace("#", ""), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+/// Les voisins de son d'un album, demandés une fois : id → liste, ou
+/// `null` pendant la demande, ou `false` sans empreinte.
+const voisins = new Map();
+let redessiner = () => {};
+/// `nuage.js` donne de quoi redessiner quand des voisins arrivent.
+function surVoisins(f) {
+  redessiner = f;
+}
+function demanderVoisins(id) {
+  if (voisins.has(id)) return;
+  voisins.set(id, null);
+  invoke("album_ring", { albumId: String(id), k: 14 })
+    .then((v) => voisins.set(id, (v?.voisins ?? []).map((q) => ({ id: q.id, avant: !!q.avant, distance: q.distance ?? 1 }))))
+    .catch(() => voisins.set(id, false))
+    .finally(() => redessiner());
 }
 
 let plan = null; // { de, points, albums, parArtiste, liens, bandes, u }
@@ -166,18 +190,19 @@ function preparer() {
       liens.get(d).push({ autre, sens, distance: arc.distance ?? 0 });
     }
   }
-  plan = { de: temps.albums, points: carte.points.length, albums, parArtiste, liens, bandes, u, bord };
+  plan = { de: temps.albums, points: carte.points.length, albums, parArtiste, liens, bandes, u, bord, parId };
   return plan;
 }
 
-/// Un coup de pinceau le long de `pts` : des poils, certains secs.
+/// Un coup de pinceau le long de `pts` : des poils. Seul un trait large a
+/// des poils secs : sur un trait fin, les trous se liraient comme un pointillé.
 function pinceau(pts, large, ton, k, tirets = false) {
   const poils = Math.max(2, Math.round(large / 2.2));
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.setLineDash(tirets ? [4, 6] : []);
   for (let p = 0; p < poils; p++) {
-    const o = (p / (poils - 1) - 0.5) * large, sec = bruit(p * 3.1, k) > 0.45;
+    const o = (p / (poils - 1) - 0.5) * large, sec = large > 5 && bruit(p * 3.1, k) > 0.45;
     ctx.strokeStyle = voile(ton, 0.36 + 0.4 * Math.abs(bruit(p * 1.3, k + 2)));
     ctx.lineWidth = Math.max(1, (large / poils) * 1.5);
     ctx.beginPath();
@@ -203,7 +228,7 @@ function pinceau(pts, large, ton, k, tirets = false) {
 function dessinerFleuves(r, encre, accent) {
   const p = preparer(), teintes = couleursFamilles();
   const ton = (a) => (a.album.famille != null && a.album.famille >= 0 ? teintes[a.album.famille % teintes.length] : null) ?? accent;
-  const xDeb = 20, xFin = r.width - 30, yHaut = 34, yBas = r.height - 30, hauteur = Math.max(1, yBas - yHaut);
+  const xDeb = 20, xFin = r.width - 30, yHaut = 34, yBas = r.height - 70, hauteur = Math.max(1, yBas - yHaut);
   const minA = temps.minAnnee, nAnnees = Math.max(1, temps.maxAnnee + 1 - minA);
   const xPasBase = (xFin - xDeb) / nAnnees, xPas = xPasBase * temps.vue.k;
   const total = nAnnees * xPas, dispo = xFin - xDeb;
@@ -278,14 +303,15 @@ function dessinerFleuves(r, encre, accent) {
   };
 
   // Tous les fleuves, pâles ; plus pâles encore quand l'un d'eux est allumé.
-  const fond = allume ? 0.35 : 1;
+  const reglages = temps.fresque, isole = (a) => carte.isolees.size > 0 && !carte.isolees.has(a.album.famille);
+  const fond = (allume ? 0.3 : 1) * reglages.fond;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const l of p.parArtiste.values()) {
     if (l.length < 2 || l === allume) continue;
     const x0 = X(l[0]), x1 = X(l.at(-1));
     if (x1 < xDeb - 20 || x0 > xFin + 20) continue;
-    ctx.strokeStyle = voile(ton(l[0]), (serre ? 0.5 : 0.28) * fond);
+    ctx.strokeStyle = voile(ton(l[0]), (serre ? 0.5 : 0.28) * fond * (isole(l[0]) ? 0.25 : 1));
     ctx.lineWidth = serre ? 2.2 : 1.2;
     ctx.beginPath();
     cours(l).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
@@ -297,7 +323,7 @@ function dessinerFleuves(r, encre, accent) {
     if (x < xDeb - 6 || x > xFin + 6) continue;
     const y = Y(a);
     temps.puces.push({ x, y, album: a.album });
-    ctx.fillStyle = voile(ton(a), (serre ? 0.9 : 0.62) * fond);
+    ctx.fillStyle = voile(ton(a), (serre ? 0.9 : 0.62) * Math.max(fond, allume ? 0.12 : 0.3) * (isole(a) ? 0.25 : 1));
     ctx.beginPath();
     ctx.arc(x, y, serre ? 3.2 : 1.9, 0, TOUR);
     ctx.fill();
@@ -335,16 +361,22 @@ function dessinerFleuves(r, encre, accent) {
     ctx.fillStyle = voile(teinteDe(b), allume ? 0.5 : 0.95);
     ctx.fillText(nom, XT(mieux), y);
   });
-  ctx.fillStyle = voile(encre, 0.45);
+  ctx.fillStyle = voile(encre, 0.5);
   ctx.textAlign = "left";
   ctx.font = "10.5px system-ui";
-  ctx.fillText("une bande par famille · dans la bande, les albums rangés par leur son", xDeb, yHaut - 18);
+  // La légende : ce que dit le mur, puis, un artiste allumé, ce que disent ses traits.
+  ctx.fillText(allume
+    ? "trait large : ses albums, d'année en année · plein : sonnait déjà ainsi · pointillé : sonnera ainsi · plus épais : plus proche"
+    : "une bande par famille · dans la bande, les albums rangés par leur son · survoler un album pour suivre son artiste", xDeb, yHaut - 18);
   if (!allume) {
     ctx.restore();
     return;
   }
 
   // Le fleuve allumé : ses entrées (trait plein), ses sorties (pointillé).
+  // Un voile de papier d'abord, pour qu'il se détache du fond.
+  ctx.fillStyle = voile(fondPapier, 0.35);
+  ctx.fillRect(xDeb - 6, yHaut - 4, xFin - xDeb + 40, hauteur + 8);
   const papier = fondPapier;
   const noms = [];
   const lien = (a, b) => {
@@ -355,13 +387,22 @@ function dessinerFleuves(r, encre, accent) {
     }
     return pts;
   };
-  for (const d of allume) {
-    const tous = (p.liens.get(d) ?? []).sort((a, b) => a.distance - b.distance);
+  // Les liens de chaque album : ses vrais voisins de son s'ils sont arrivés,
+  // sinon ceux de la frise. Les plus proches d'abord, et les plus épais.
+  const parId = p.parId, moi = (vu.album.artist || "").trim().toLowerCase();
+  for (const d of allume.slice(0, 24)) {
+    demanderVoisins(d.album.id);
+    const recus = voisins.get(d.album.id);
+    const tous = (recus
+      ? recus.map((q) => ({ autre: parId.get(q.id), sens: q.avant ? -1 : 1, distance: q.distance })).filter((q) => q.autre && (q.autre.album.artist || "").trim().toLowerCase() !== moi)
+      : p.liens.get(d) ?? []).filter((q) => !reglages.memeFamille || q.autre.album.famille === d.album.famille)
+      .sort((a, b) => a.distance - b.distance);
     for (const sens of [-1, 1]) {
-      for (const l of tous.filter((x) => x.sens === sens).slice(0, 3)) {
-        pinceau(sens < 0 ? lien(l.autre, d) : lien(d, l.autre), 2.2, ton(l.autre), l.autre.k, sens > 0);
+      tous.filter((x) => x.sens === sens).slice(0, reglages.liens).forEach((l, rang) => {
+        const large = 3.6 - rang * (2.4 / Math.max(1, reglages.liens - 1 || 1));
+        pinceau(sens < 0 ? lien(l.autre, d) : lien(d, l.autre), Math.max(1.2, large), ton(l.autre), l.autre.k, sens > 0);
         noms.push([l.autre, sens]);
-      }
+      });
     }
   }
   if (allume.length > 1) pinceau(cours(allume), 9, ton(vu), vu.k + 900);
@@ -369,7 +410,12 @@ function dessinerFleuves(r, encre, accent) {
   const ecrire = (s, x, y, { taille = 11, alignement = "left", gras = false, a = 0.9, large = 150 } = {}) => {
     ctx.font = `${gras ? "600 " : ""}${taille}px system-ui`;
     while (s.length > 4 && ctx.measureText(s).width > large) s = `${s.slice(0, -2).trimEnd()}…`;
-    const w = ctx.measureText(s).width + 8, gx = alignement === "right" ? x - w : alignement === "center" ? x - w / 2 : x;
+    const w = ctx.measureText(s).width + 8;
+    // Près d'un bord, le nom se retourne ou se recale : jamais coupé.
+    if (alignement === "left" && x + w > xFin + 26) [alignement, x] = ["right", x - 14];
+    else if (alignement === "right" && x - w < xDeb) [alignement, x] = ["left", x + 14];
+    else if (alignement === "center") x = Math.max(xDeb + w / 2, Math.min(xFin + 26 - w / 2, x));
+    const gx = alignement === "right" ? x - w : alignement === "center" ? x - w / 2 : x;
     if (pris.some(([px, py, pw]) => Math.abs(py - y) < 13 && gx < px + pw && gx + w > px)) return;
     pris.push([gx, y, w]);
     ctx.textAlign = alignement;
@@ -399,11 +445,12 @@ function dessinerFleuves(r, encre, accent) {
     ctx.fill();
     ecrire(q.album.artist, X(q) + sens * 7, Y(q), { alignement: sens < 0 ? "right" : "left", a: 0.8, large: 130 });
   }
+  // Son nom, à droite au-dessus du mur, hors de la légende.
   ctx.font = "italic 20px Georgia, serif";
-  ctx.textAlign = "center";
+  ctx.textAlign = "right";
   ctx.fillStyle = voile(encre, 0.95);
-  ctx.fillText(vu.album.artist, (xDeb + xFin) / 2, yHaut - 16);
+  ctx.fillText(vu.album.artist, xFin - 250, yHaut - 16);
   ctx.restore();
 }
 
-export { dessinerFleuves };
+export { dessinerFleuves, surVoisins };

@@ -8373,3 +8373,24 @@ drapeaux ; énergie : hauteur des tours et part des escaliers ; clarté :
 flèche ou dôme. Le papier porte un ciel taillé de lignes et un sol de
 carreaux qui, au loin, se défont en oiseaux. Vu au cloud sur des formes de
 synthèse, pas sur de vrais morceaux.
+
+## Fresques plus lisibles — 26 déc. 2026
+
+Retours sur de vrais artistes. **Parcours › Fresque** : avec un seul album
+(House of Pain), le fleuve traversait le mur pour un point. Il passe
+maintenant par les morceaux de l'album, dans l'ordre du disque, et dévie de
+l'un à l'autre selon leur place sur la carte ; l'album montre jusqu'à cinq
+parents de son par côté (trois pour deux ou trois albums, deux au-delà). Le
+fleuve n'est plus une bande de poils : un ruban d'encre effilé, teinté par
+les familles des albums.
+
+**Explorer › Temps, fresque** : les liens venaient de `reseau_albums`, qui ne
+garde qu'un plus proche voisin par album, d'où des liens rares et étranges
+(Primus). Au survol, la fresque demande les vrais voisins de chaque album de
+l'artiste (`album_ring`, k = 14, gardés) ; les liens de la frise servent en
+attendant. L'épaisseur d'un lien dit son rang de ressemblance, un trait fin
+n'a plus de trous (ils se lisaient comme un pointillé), un voile détache
+l'artiste allumé, la légende dit ce que sont les traits, les noms ne sont
+plus coupés au bord. Réglages dans le rail : liens par album (0 à 6), fond
+(0 à 100 %), même famille seulement ; les familles isolées dans la légende
+estompent les autres. Vu au cloud sur des données de synthèse seulement.
