@@ -3617,17 +3617,22 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect.poll(async () => (await appels(page, "set_queue")).length).toBe(detour + 1);
   await page.click("#ciel-retour");
   await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
-  // Pochette : un clic sur le disque va à cet instant, à côté ne fait rien.
+  // Pochette : un clic sur le trait va à cet instant, à côté ne fait rien.
   await page.click('[data-parcours="pochette"]');
-  await expect(page.locator("#disque-canevas")).toBeVisible();
-  await expect(page.locator("#disque-titre")).toHaveText(PISTES[0].album);
+  await expect(page.locator("#ligne-canevas")).toBeVisible();
+  await expect(page.locator("#ligne-titre")).toHaveText(PISTES[0].album);
   await page.waitForTimeout(200);
-  const nSauts = async () => (await appels(page, "seek")).length, avantDisque = await nSauts();
-  const toile = await page.locator("#disque-canevas").boundingBox();
-  await page.mouse.click(toile.x + 12, toile.y + toile.height - 12);
-  expect(await nSauts()).toBe(avantDisque);
-  await page.mouse.click(toile.x + toile.width * 0.5, toile.y + toile.height * 0.72);
-  await expect.poll(nSauts).toBe(avantDisque + 1);
+  const nSauts = async () => (await appels(page, "seek")).length, avantTrait = await nSauts();
+  const toile = await page.locator("#ligne-canevas").boundingBox();
+  await page.mouse.click(toile.x + toile.width * 0.2, toile.y + 6);
+  expect(await nSauts()).toBe(avantTrait);
+  // Le trait entre par le bord gauche, à la hauteur que la pochette lui donne.
+  const curseur = () => page.locator("#ligne-canevas").evaluate((el) => el.style.cursor);
+  for (let y = 0.02; y < 1 && (await curseur()) !== "pointer"; y += 0.04) await page.mouse.move(toile.x + 8, toile.y + toile.height * y);
+  expect(await curseur()).toBe("pointer");
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(nSauts).toBe(avantTrait + 1);
 
   // Artistes : des cartes, et ▶ lit.
   await page.click('[data-parcours="artistes"]');
