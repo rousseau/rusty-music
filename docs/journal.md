@@ -8252,3 +8252,18 @@ qu'on touche s'ouvre entre ses voisins. Ses faux appareils sont laissés de côt
 
 Reste à voir dans l'app installée : la fluidité, et le premier passage, où les
 couleurs arrivent à mesure que les pochettes sont lues.
+
+## Doublons : une graphie par nom, un oublié par album — 26 déc. 2026
+
+- **Graphies** : la base regroupait par texte exact ; une apostrophe courbe ou
+  droite faisait deux artistes et coupait leurs albums. Après chaque scan et
+  chaque lot de la surveillance, `Library::reunir_graphies` donne aux noms qui
+  ne diffèrent que par la casse, les apostrophes, guillemets et tirets, « & » /
+  « and » ou les espaces la graphie la plus portée. Accents, ponctuation et
+  parenthèses restent distinctifs. Rien n'est écrit dans les fichiers ;
+  `scan --force` repart de leurs tags. Pas de migration.
+- **Morceaux oubliés** : un seul morceau par album au lieu de deux, dont les
+  pochettes voisines passaient pour des doublons.
+
+Limite : deux copies d'un même album dans deux dossiers ne sont pas dédoublées ;
+réunies sous un nom, elles montrent chaque morceau deux fois.
