@@ -8207,7 +8207,7 @@ ou longue, et la même chanson chez un autre artiste.
   rapprochent rien. Un album enregistré en public rend ses morceaux « live ».
 - **Doublons** : un remaster, un best of ou une copie portent le même
   enregistrement, donc n'apparaissent pas (identifiant MusicBrainz, sinon
-  durée à 3 s près, sinon empreinte sonore). Deux concerts de même durée
+  durée à 3 s près et empreinte sonore). Deux concerts de même durée
   restent deux versions, sauf même disque ou même son.
 - **Reprises** : même titre n'est pas même chanson. Si une adresse de contact
   est posée, `versions_confirmees` compare les œuvres (*works*) MusicBrainz :
@@ -8215,7 +8215,19 @@ ou longue, et la même chanson chez un autre artiste.
   titre » sinon. Les reprises d'un autre titre arrivent par la même voie. Seuls
   des identifiants d'enregistrement partent ; réponses en mémoire, rien en base.
 
-Limites : les règles de titres sont éprouvées sur des exemples, pas encore sur
-la vraie bibliothèque ; MusicBrainz n'a pas pu être interrogé pendant le
-développement (format repris de sa documentation). Un enregistrement sans
-identifiant ou sans œuvre notée reste « même titre ».
+Éprouvé le 26 déc. sur une copie de la bibliothèque (27 044 morceaux, 6 déc.) :
+
+- 950 chansons ont au moins une autre version du même artiste ; sur un
+  échantillon relu à la main, les rapprochements sont justes. Environ
+  40 ms par morceau.
+- Deux seuils sur l'empreinte viennent de là : sous 0,03, le même
+  enregistrement malgré quelques secondes d'écart ; au-dessus de 0,1, deux
+  enregistrements malgré la même durée (des lives que rien n'annonçait).
+- Un même titre d'un ou deux mots chez un autre artiste (« Home » : onze
+  chansons) n'est presque jamais une reprise : il ne se montre que confirmé.
+
+Limites : à partir de trois mots, environ la moitié des mêmes titres relus sont
+de vraies reprises, d'où « même titre » tant que MusicBrainz n'a rien dit.
+MusicBrainz n'a pas pu être interrogé pendant le développement (format repris
+de sa documentation) ; 93 % des morceaux portent l'identifiant qu'il faut. Un
+live que ni le titre ni l'album n'annoncent s'affiche « autre enregistrement ».

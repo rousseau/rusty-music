@@ -4,6 +4,7 @@
 
 use super::*;
 use rusty_music_core::db::{Oeuvres, Version};
+use rusty_music_core::versions::titre_court;
 
 #[derive(Clone, Default, serde::Serialize)]
 #[cfg_attr(test, derive(specta::Type))]
@@ -478,7 +479,18 @@ pub(crate) fn artist_links(
 #[tauri::command(async)]
 #[cfg_attr(test, specta::specta)]
 pub(crate) fn autres_versions(etat: State<Etat>, id: i64) -> Result<Vec<Version>, String> {
-    lire_versions(&etat, id, &Oeuvres::default())
+    lire_versions(&etat, id, &Oeuvres::default()).map(montrables)
+}
+
+/// Un même titre très court chez un autre artiste (« Home ») est presque
+/// toujours une autre chanson : il ne se montre que confirmé.
+fn montrables(versions: Vec<Version>) -> Vec<Version> {
+    versions
+        .into_iter()
+        .filter(|v| {
+            v.meme_artiste || v.confirmee || !titre_court(v.piste.title.as_deref().unwrap_or(""))
+        })
+        .collect()
 }
 
 /// Sur sa propre connexion : le balayage des titres ne retient pas l'écoute.
@@ -523,9 +535,9 @@ pub(crate) fn versions_confirmees(
     if !contact.contains('@') {
         return Err("MusicBrainz demande une adresse de contact valable.".into());
     }
-    let locales = autres_versions(etat.clone(), id)?;
+    let locales = lire_versions(&etat, id, &Oeuvres::default())?;
     let Some(depart) = verrou(&etat.lib).enregistrement(id).map_err(echec)? else {
-        return Ok(locales); // sans identifiant, rien à demander
+        return Ok(montrables(locales)); // sans identifiant, rien à demander
     };
     let a_verifier: Vec<String> = locales
         .iter()
@@ -548,7 +560,7 @@ pub(crate) fn versions_confirmees(
         },
     )?;
     drop(garde);
-    lire_versions(&etat, id, &oeuvres)
+    lire_versions(&etat, id, &oeuvres).map(montrables)
 }
 
 /// Une réponse déjà en mémoire, ou demandée puis retenue.

@@ -204,9 +204,16 @@ pub fn album_live(album: &str) -> bool {
         .windows(2)
         .any(|p| p[0] == "live" && matches!(p[1], "at" | "from"));
     let concert = !w.contains(&"live") && vaut_live(&w);
+    // « Beograd Live », « Untel Live: … », et l'album qui s'appelle « Live ».
+    let debut = mots(album.split(':').next().unwrap_or(""));
+    let en_fin = debut.last().is_some_and(|m| m == "live")
+        && (debut.len() < 2
+            || !["to", "we", "you", "i", "they", "and", "will", "can", "long"]
+                .contains(&debut[debut.len() - 2].as_str()));
     let (_, parties) = parentheses(album);
     let fin = album.rsplit_once([':', '-', '–', '—']).map(|(_, f)| f);
     en_tete
+        || en_fin
         || lieu
         || concert
         || w.contains(&"unplugged")
@@ -414,12 +421,17 @@ pub struct Comparaison<'a> {
 const DUREE_EGALE_MS: i64 = 3_000;
 /// Un silence de fin ou un fondu plus court sur un best of.
 const DUREE_VOISINE_MS: i64 = 15_000;
-/// Indiscernables à l'oreille du modèle (`SEUIL_DOUBLON_D2`, mesuré sur la
-/// bibliothèque réelle).
+/// Indiscernables à l'oreille du modèle (`SEUIL_DOUBLON_D2`).
 const SON_EGAL_D2: f32 = 1e-3;
-/// Plus proches que 99 % des morceaux ne le sont de leur plus proche voisin
-/// (même mesure).
-const SON_VOISIN_D2: f32 = 5.9e-3;
+// Les deux seuils suivants viennent d'une base réelle de 27 044 morceaux
+// (26 déc. 2026). Deux fichiers au même identifiant d'enregistrement sont à
+// moins de 0,098 dans 95 cas sur 100 ; un live et sa version studio, à plus de
+// 0,043 dans 95 cas sur 100.
+/// En dessous, le même enregistrement malgré quelques secondes d'écart.
+const SON_PROCHE_D2: f32 = 0.03;
+/// Au-dessus, deux enregistrements, même de durée égale : souvent un live que
+/// rien n'annonce.
+const SON_DIFFERENT_D2: f32 = 0.1;
 
 /// Doublon, remaster ou reprise sur une compilation : pas une autre version.
 pub fn meme_enregistrement(c: &Comparaison) -> bool {
@@ -438,15 +450,24 @@ pub fn meme_enregistrement(c: &Comparaison) -> bool {
         _ => 0,
     };
     let son = |seuil: f32| c.distance2.is_some_and(|d| d < seuil);
-    if son(SON_EGAL_D2) && ecart <= DUREE_VOISINE_MS {
+    if !c.meme_artiste {
+        return son(SON_EGAL_D2) && ecart <= DUREE_VOISINE_MS;
+    }
+    if son(SON_PROCHE_D2) && ecart <= DUREE_VOISINE_MS {
         return true;
     }
-    if ecart > DUREE_EGALE_MS || !c.meme_artiste {
-        return false;
-    }
     // Deux concerts peuvent durer autant à la seconde près : il faut en plus
-    // le même disque, ou le même son.
-    !c.natures.0.contains(&Nature::Live) || c.meme_album || son(SON_VOISIN_D2)
+    // le même disque.
+    ecart <= DUREE_EGALE_MS
+        && c.distance2.is_none_or(|d| d <= SON_DIFFERENT_D2)
+        && (!c.natures.0.contains(&Nature::Live) || c.meme_album)
+}
+
+/// Un titre d'un ou deux mots : « Home », « Only You ». Chez un autre artiste,
+/// c'est presque toujours une autre chanson.
+pub fn titre_court(titre: &str) -> bool {
+    let (dehors, _) = parentheses(titre);
+    mots(&dehors).len() <= 2
 }
 
 #[cfg(test)]
@@ -543,6 +564,14 @@ mod tests {
     }
 
     #[test]
+    fn un_titre_court_se_compte_sans_ses_mentions() {
+        for t in ["Home", "Only You", "Home (Live at Leeds)"] {
+            assert!(titre_court(t), "« {t} »");
+        }
+        assert!(!titre_court("The Bonny Light Horseman"));
+    }
+
+    #[test]
     fn un_album_live_se_lit_dans_son_titre() {
         for t in [
             "Live at Leeds",
@@ -551,10 +580,19 @@ mod tests {
             "Untel - Live 1975",
             "MTV Unplugged",
             "Untel en concert",
+            "Live",
+            "Beograd Live",
+            "Untel Live: Coffret",
         ] {
             assert!(album_live(t), "« {t} »");
         }
-        for t in ["Alive", "Live Through This", "How to Live", "Olive"] {
+        for t in [
+            "Alive",
+            "Live Through This",
+            "How to Live",
+            "Olive",
+            "The Way We Live",
+        ] {
             assert!(!album_live(t), "« {t} »");
         }
     }
@@ -589,8 +627,13 @@ mod tests {
         };
         assert!(!meme_enregistrement(&long));
         assert!(meme_enregistrement(&Comparaison {
-            distance2: Some(5e-4),
+            distance2: Some(0.02),
             ..long
+        }));
+        // La même durée, mais un autre son : un live que rien n'annonce.
+        assert!(!meme_enregistrement(&Comparaison {
+            distance2: Some(0.4),
+            ..base
         }));
         // Live contre studio, à durée égale : deux versions.
         assert!(!meme_enregistrement(&Comparaison {
@@ -608,7 +651,7 @@ mod tests {
             ..concerts
         }));
         assert!(meme_enregistrement(&Comparaison {
-            distance2: Some(3e-3),
+            distance2: Some(0.01),
             ..concerts
         }));
         // Un autre artiste, à durée égale : une reprise est possible.
