@@ -296,6 +296,18 @@ Et pour **la toile** (`js/toile.js`) : la même grille en réseau d'influences
 (Wikidata, demandé au clic) ; les points glissent une fois à leur place, puis
 seul le survol change l'image (la lignée s'allume).
 
+**Décision du 26 décembre 2026 : l'atelier** (`js/atelier.js`). Dans
+Parcours › Dedans, neuf ambiances sont des toiles peintes au fil du morceau
+(coulures, lavis, signes, couteau, croquis, écume, impression, construction,
+silhouettes), à la place d'un décor dessiné d'avance, jugé trop synthétique.
+Rien n'y bouge de soi : chaque geste répond au son (une attaque, un temps
+fort, l'énergie, la clarté, le passage en cours), et la toile ne montre que
+ce qui a été joué. Elle est rejouable : même morceau, même toile ; revenir en
+arrière la repeint jusqu'à la tête de lecture. Les couleurs viennent de la
+pochette quand il y en a une, dans la manière choisie. Ce sont ces manières
+que l'application choisit d'elle-même ; les neuf matières d'avant restent au
+menu. Des styles de peinture, jamais la copie d'une œuvre.
+
 **Décision du 26 décembre 2026 : la fresque** (`js/fresque.js`), sixième
 affichage du Parcours, à côté de Constellation : l'univers de l'artiste en
 cours, peint. Ses influences à gauche (Wikidata), ses albums en fleuve au
