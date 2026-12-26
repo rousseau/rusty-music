@@ -100,12 +100,8 @@ function recaler(c, { min, max, chroma }) {
   return versRgb({ L, C: Math.min(c.C, chroma), h: c.h });
 }
 
-/// Les deux couleurs de fond d'une pochette (`data:` URI), recalées pour le
-/// thème affiché, et la couleur du trait (l'anneau de progression, le spectre :
-/// la teinte dominante, plus vive et assez claire — ou sombre — pour se
-/// détacher des deux fonds) : `{ haut, bas, trait }` en `rgb(…)`, ou `null`
-/// sans image lisible.
-async function couleursPochette(src) {
+/// Les pixels d'une copie 48 × 48 d'une image, ou `null` si elle ne se lit pas.
+async function pixelsPochette(src) {
   if (!src) return null;
   const img = new Image();
   img.src = src;
@@ -118,7 +114,18 @@ async function couleursPochette(src) {
   cnv.width = cnv.height = 48;
   const ctx = cnv.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, 48, 48);
-  const { premiere, seconde } = couleursDePixels(ctx.getImageData(0, 0, 48, 48).data);
+  return ctx.getImageData(0, 0, 48, 48).data;
+}
+
+/// Les deux couleurs de fond d'une pochette (`data:` URI), recalées pour le
+/// thème affiché, et la couleur du trait (l'anneau de progression, le spectre :
+/// la teinte dominante, plus vive et assez claire — ou sombre — pour se
+/// détacher des deux fonds) : `{ haut, bas, trait }` en `rgb(…)`, ou `null`
+/// sans image lisible.
+async function couleursPochette(src) {
+  const pixels = await pixelsPochette(src);
+  if (!pixels) return null;
+  const { premiere, seconde } = couleursDePixels(pixels);
   const bornes = bornesDuTheme();
   // Le trait reprend la teinte de la couleur dominante et pousse son chroma :
   // une pochette grise donne un trait gris, pas l'accent de l'application.
@@ -126,6 +133,25 @@ async function couleursPochette(src) {
   return { haut: recaler(premiere, bornes), bas: recaler(seconde, bornes), trait };
 }
 
+/// Le fond et l'encre d'une tranche d'album (`etagere.js`) : la couleur
+/// dominante, telle quelle ou presque — un disque a la même tranche dans les
+/// deux thèmes —, et une encre de même teinte. Les clartés moyennes, où ni le
+/// clair ni le sombre ne se lit, sont écartées : l'encre tient 4,5:1 sur toutes
+/// les teintes (`scripts/contraste-interface.py`).
+function paireTranche({ L, C, h }) {
+  const sombre = L < 0.62;
+  return [
+    versRgb({ L: sombre ? Math.min(L, 0.48) : Math.max(L, 0.74), C: Math.min(C, 0.13), h }),
+    versRgb({ L: sombre ? 0.96 : 0.2, C: 0.02, h }),
+  ];
+}
+
+/// `[fond, encre]` d'après une pochette, ou `null` sans image lisible.
+async function couleursTranche(src) {
+  const pixels = await pixelsPochette(src);
+  return pixels && paireTranche(couleursDePixels(pixels).premiere);
+}
+
 export {
-  couleursDePixels, couleursPochette,
+  couleursDePixels, couleursPochette, couleursTranche, paireTranche,
 };

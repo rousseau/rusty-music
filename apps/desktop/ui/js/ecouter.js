@@ -19,7 +19,7 @@ import { tracerRouteSurCarte } from "./explorer/chemins.js";
 import { chargerFamilles } from "./familles.js";
 import {
   estRetenu, grilleDeTri, indexAlphaUtile, indexAnneesUtile, lignesCourantes, majBarreTri,
-  majBlocFamillesEcoute, rafraichirGrille, rebrasserAlea, SENS_ORIGINE, sensDe, sensTri,
+  majBlocFamillesEcoute, oublierOrdreSon, placesSon, rafraichirGrille, rebrasserAlea, SENS_ORIGINE, sensDe, sensTri,
   triCourant,
 } from "./ecouter-familles.js";
 import {
@@ -455,6 +455,19 @@ document.getElementById("herbier").addEventListener("click", () => choisirGrille
 document.getElementById("fils").addEventListener("click", () => choisirGrilleArtistes("fils"));
 document.getElementById("toile").addEventListener("click", () => choisirGrilleArtistes("toile"));
 
+// L'étagère : la grille d'albums en tranches (`js/etagere.js`). On y entre par
+// le son, l'ordre qui lui donne son sens ; les autres restent à un clic.
+document.getElementById("etagere").addEventListener("click", () => {
+  ecoute.etagere = !ecoute.etagere;
+  localStorage.setItem("rusty-music.etagere", ecoute.etagere ? "1" : "0");
+  if (ecoute.etagere) choisirTriAlbums("son");
+  else {
+    majBarreTri();
+    majIndexLateraux();
+    rafraichirGrille();
+  }
+});
+
 /// Change l'ordre de la grille d'albums. Un clic sur « Aléatoire » rebrasse à
 /// chaque fois, même s'il est déjà actif ; un clic sur A–Z, Année ou Ajoutés
 /// déjà actif inverse son sens. Le repère alphabétique n'a de sens que pour
@@ -462,6 +475,10 @@ document.getElementById("toile").addEventListener("click", () => choisirGrilleAr
 function choisirTriAlbums(tri) {
   const etat = sensTri[grilleDeTri()];
   if (tri === "alea") rebrasserAlea(vue.lignes);
+  // Un seul sens : l'étagère n'a ni début ni fin qui voudrait dire quelque chose.
+  else if (tri === "son") {
+    if (placesSon()?.size === 0) oublierOrdreSon(); // un échec, ou rien d'analysé alors : on redemande
+  }
   // Un clic sur l'ordre déjà actif l'inverse ; l'atteindre depuis un autre le
   // remet au sens d'origine.
   else if (tri === triCourant()) etat[tri] = -sensDe(tri);
@@ -1465,6 +1482,6 @@ export {
   activer, alerteTransportActive, construireIndexAlpha, construireIndexAnnees,
   dernierArtisteOuvert, favorisChemins, inspecter, inspecterAlbum, inspectionCourante, lancerLecture,
   majAutourArtiste, majIndexActif, majMinuteur, masquerAutourArtiste, mesuresDuTransport,
-  ouvrirAlbumsArtiste, pisteSelectionnee, poser, qualiteDuTransport, rafraichirMinuteur,
+  ouvrirAlbumsArtiste, pisteSelectionnee, poser, premiereLettre, qualiteDuTransport, rafraichirMinuteur,
   scrollActuel, selectionner, signalerPistesIgnorees, signalerSortieMuette, texteCompte,
 };

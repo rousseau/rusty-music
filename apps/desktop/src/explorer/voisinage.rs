@@ -250,6 +250,37 @@ pub(crate) fn album_families(
         .map_err(echec)
 }
 
+/// Un album sur l'étagère (`ui/js/etagere.js`) et sa place sur la carte du son.
+#[derive(serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct AlbumEtagere {
+    name: String,
+    artist: Option<String>,
+    x: f32,
+    y: f32,
+}
+
+/// Les albums analysés, rangés de proche en proche selon leur son
+/// (`rusty_music_core::etagere`). Ceux qui ne sont pas encore sur la carte
+/// n'y sont pas : l'interface les met au bout.
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn etagere_son(etat: State<Etat>) -> Result<Vec<AlbumEtagere>, String> {
+    // Le verrou est rendu avant le calcul de l'ordre : l'écoute n'attend pas.
+    let albums = verrou(&etat.lib)
+        .positions_des_albums(rusty_music_analysis::passe::MODELE)
+        .map_err(echec)?;
+    let points: Vec<(f32, f32)> = albums.iter().map(|a| a.2).collect();
+    let ordre = rusty_music_core::etagere::ordonner(&points);
+    Ok(ordre
+        .into_iter()
+        .map(|i| {
+            let (name, artist, (x, y)) = albums[i].clone();
+            AlbumEtagere { name, artist, x, y }
+        })
+        .collect())
+}
+
 /// La famille sonique dominante de chaque artiste (`mb_album_artist_id`) — le
 /// filtre par famille du fil du mode Découvrir (`ui/js/`), qui réutilise la
 /// légende des familles du mode Explorer.

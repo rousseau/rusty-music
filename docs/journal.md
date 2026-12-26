@@ -8219,3 +8219,24 @@ Limites : les règles de titres sont éprouvées sur des exemples, pas encore su
 la vraie bibliothèque ; MusicBrainz n'a pas pu être interrogé pendant le
 développement (format repris de sa documentation). Un enregistrement sans
 identifiant ou sans œuvre notée reste « même titre ».
+
+## Écouter : l'étagère, les albums rangés par le son — 25 déc. 2026
+
+L'idée vient de [MASS](https://github.com/MrEcosse/MASS) (AGPL-3.0,
+idée seulement, aucun code repris) : les albums en tranches de disques, celui
+qu'on touche s'ouvre entre ses voisins. Ses faux appareils sont laissés de côté.
+
+- **Moteur** : `core::etagere` range les albums sur une ligne (plus proche
+  voisin, 2-opt, Or-opt) d'après leur place sur la carte du son, celle du
+  morceau le plus central (`Library::positions_des_albums`). Commande
+  `etagere_son`, rien en base.
+- **Interface** : ordre « Son » et bouton « Étagère » dans la barre de la
+  grille d'albums (`js/etagere.js`). Couleurs tirées des pochettes, retenues
+  dans `localStorage` ; épaisseur selon le nombre de morceaux ; bande du bas en
+  couleurs de familles, avec des repères propres à chaque ordre.
+- **Mesuré** sur une copie de la bibliothèque (2 100 albums, base du 6 déc.,
+  maquette) : le voisin d'étagère est en médiane le 2ᵉ plus proche sur la
+  carte, contre le 373ᵉ par ordre alphabétique d'artiste.
+
+Reste à voir dans l'app installée : la fluidité, et le premier passage, où les
+couleurs arrivent à mesure que les pochettes sont lues.
