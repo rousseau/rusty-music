@@ -330,12 +330,16 @@ portent la couleur de leur famille (Règle 3).
 
 **Décision du 26 décembre 2026 : la grande fresque** (`js/explorer/fleuves.js`).
 Explorer › Temps garde sa frise par familles et gagne une seconde forme,
-bouton « Fresque » : le temps de gauche à droite, le son de haut en bas, un
-fleuve par artiste qui passe par ses albums et dévie quand son style change.
-Rien ne bouge de soi-même. Survoler un album allume le fleuve de son artiste,
-avec les entrées de chaque album (trait plein, albums plus anciens d'autres
-artistes) et ses sorties (pointillé, albums plus récents) ; le reste s'estompe
-sans disparaître (Règle 2). Ces liens sont des parentés de son, jamais nommées
+bouton « Fresque » : le temps de gauche à droite, **le style de haut en bas**
+(une bande par famille, dans l'ordre de la frise ; dans la bande, les albums
+rangés par leur son), un fleuve par artiste qui passe par ses albums et change
+de bande quand son style change. L'épaisseur d'une bande n'est pas constante :
+à chaque époque, une famille prend la place de ses albums d'alors. Le temps
+non plus : une décennie pleine s'étale, une décennie vide se resserre. Rien ne
+bouge de soi-même. Survoler un album allume le fleuve de son artiste, avec les
+entrées de chaque album (trait plein, albums plus anciens d'autres artistes)
+et ses sorties (pointillé, albums plus récents) ; le reste s'estompe sans
+disparaître (Règle 2). Ces liens sont des parentés de son, jamais nommées
 « influences ». Zoom, glisser et clic sont ceux de la frise ; le choix de la
 forme est retenu.
 
