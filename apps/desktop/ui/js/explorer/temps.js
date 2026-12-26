@@ -10,6 +10,7 @@ import {
 import { lecture } from "../etat-lecture.js";
 import { dessinerCarte } from "./nuage.js";
 import { couleursFamilles } from "../familles.js";
+import { dessinerFleuves } from "./fleuves.js";
 
 // Les tuiles vectorielles remplacent le nuage et la nappe de densité
 // dessinés à la main (§ plus haut, `regenerer-tuiles`) : le pavage par
@@ -76,6 +77,12 @@ function dessinerTemps(r, encre, accent) {
     ctx.textAlign = "center";
     ctx.fillText("Aucune date exploitable pour l'instant.", r.width / 2, r.height / 2);
     ctx.globalAlpha = 1;
+    return;
+  }
+
+  // La forme « Fresque » (`fleuves.js`) : mêmes données, un fleuve par artiste.
+  if (temps.forme === "fresque") {
+    dessinerFleuves(r, encre, accent);
     return;
   }
 

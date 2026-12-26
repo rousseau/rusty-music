@@ -628,6 +628,54 @@ test("La nuée : « Par famille » range les points du nuage en fleurs, et y rev
   expect(await position()).toEqual(parSon);
 });
 
+test("La grande fresque : Temps gagne une forme « Fresque », un fleuve par artiste, entrées et sorties au survol", async ({ page }) => {
+  await page.evaluate(() => {
+    const f = window.__FIXTURES__;
+    // Un lien de son entre le second album des Essais et celui de l'Orchestre.
+    f.reseau_albums = { ...f.reseau_albums, arcs: [{ a: "2", b: "3", distance: 0.2 }] };
+  });
+  await page.click('button.mode[data-mode="explorer"]');
+  const bouton = page.locator("#outil-fleuves");
+  await expect(bouton).toBeHidden();
+  await page.click('[data-affichage="temps"]');
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  const encre = () => page.evaluate(() => {
+    const c = document.getElementById("carte");
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++;
+    return n;
+  });
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  const etat = async () => page.evaluate(async () => {
+    const { temps } = await import("./js/carte.js");
+    return { forme: temps.forme, puces: temps.puces.map((p) => ({ x: p.x, y: p.y, nom: p.album.name })) };
+  });
+  await expect.poll(async () => (await etat()).puces.length).toBe(3);
+  const { forme, puces } = await etat();
+  expect(forme).toBe("fresque");
+  // Le temps va de gauche à droite.
+  const x = (nom) => puces.find((p) => p.nom === nom).x;
+  expect(x("Premier banc")).toBeLessThan(x("Second banc"));
+  expect(x("Second banc")).toBeLessThan(x("Fumée"));
+  // Survoler un album allume le fleuve de son artiste : plus d'encre, et sa fiche.
+  const avant = await encre();
+  const cible = puces.find((p) => p.nom === "Second banc");
+  const r = await page.locator("#carte").boundingBox();
+  await page.mouse.move(r.x + cible.x, r.y + cible.y);
+  await expect(page.locator("#carte-info")).toContainText("Second banc");
+  await expect.poll(encre).toBeGreaterThan(avant + 200);
+  // Le choix est retenu, et le bouton ramène la frise.
+  expect(await page.evaluate(() => localStorage.getItem("rusty-music.temps-forme"))).toBe("fresque");
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  expect((await etat()).forme).toBe("frise");
+  await page.click('[data-affichage="points"]');
+  await expect(bouton).toBeHidden();
+});
+
 test("I3 : l'aide de la carte dit « clic : choisir », le clic ne lit pas", async ({ page }) => {
   await page.click('button.mode[data-mode="explorer"]');
   for (const affichage of ["points", "carte"]) {

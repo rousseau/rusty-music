@@ -923,6 +923,18 @@ window.addEventListener("resize", () => {
   if (!$("carte-vue").hidden) dessinerCarte();
 });
 
+// La grande fresque (`fleuves.js`) : l'autre forme de Temps.
+$("outil-fleuves").setAttribute("aria-pressed", String(temps.forme === "fresque"));
+$("outil-fleuves").addEventListener("click", () => {
+  temps.forme = temps.forme === "fresque" ? "frise" : "fresque";
+  localStorage.setItem("rusty-music.temps-forme", temps.forme);
+  $("outil-fleuves").setAttribute("aria-pressed", String(temps.forme === "fresque"));
+  Object.assign(temps.vue, { k: 1, dx: 0, dy: 0 });
+  temps.survole = null;
+  temps.survoleCle = null;
+  $("carte-info").hidden = true;
+  dessinerCarte();
+});
 $("outil-forme").addEventListener("click", () => {
   const famille = carte.forme !== "famille";
   $("outil-forme").setAttribute("aria-pressed", String(famille));
