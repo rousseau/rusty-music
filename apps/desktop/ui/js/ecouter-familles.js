@@ -151,10 +151,10 @@ function majBarreTri() {
   etagere.hidden = !etagerePossible();
   etagere.setAttribute("aria-pressed", String(ecoute.etagere));
   etagere.classList.toggle("tri__opt--actif", ecoute.etagere);
-  const herbier = document.getElementById("herbier");
-  herbier.hidden = vue.quoi !== "artistes";
-  herbier.setAttribute("aria-pressed", String(ecoute.herbier));
-  herbier.classList.toggle("tri__opt--actif", ecoute.herbier);
+  const musee = document.getElementById("musee");
+  musee.hidden = vue.quoi !== "artistes";
+  musee.setAttribute("aria-pressed", String(ecoute.musee));
+  musee.classList.toggle("tri__opt--actif", ecoute.musee);
   // Les fils du temps rangent les artistes par premier album : A–Z et
   // Aléatoire n'y disent rien, ils se retirent.
   const fils = document.getElementById("fils");

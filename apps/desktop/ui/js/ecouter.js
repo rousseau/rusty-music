@@ -436,22 +436,22 @@ document.querySelectorAll("[data-tri]").forEach((b) =>
   b.addEventListener("click", () => choisirTriAlbums(b.dataset.tri)),
 );
 
-// L'herbier, les fils du temps et la toile : la grille d'artistes en fleurs,
+// Le musée, les fils du temps et la toile : la grille d'artistes en créatures,
 // en frise, en réseau d'influences, ou en mosaïques de pochettes. L'un ou l'autre : choisir l'un éteint l'autre.
 function choisirGrilleArtistes(quoi) {
   const actif = !ecoute[quoi];
-  ecoute.herbier = false;
+  ecoute.musee = false;
   ecoute.fils = false;
   ecoute.toile = false;
   ecoute[quoi] = actif;
-  localStorage.setItem("rusty-music.herbier", ecoute.herbier ? "1" : "0");
+  localStorage.setItem("rusty-music.musee", ecoute.musee ? "1" : "0");
   localStorage.setItem("rusty-music.fils", ecoute.fils ? "1" : "0");
   majBarreTri();
   majIndexLateraux();
   grille.scrollTop = 0;
   rafraichirGrille();
 }
-document.getElementById("herbier").addEventListener("click", () => choisirGrilleArtistes("herbier"));
+document.getElementById("musee").addEventListener("click", () => choisirGrilleArtistes("musee"));
 document.getElementById("fils").addEventListener("click", () => choisirGrilleArtistes("fils"));
 document.getElementById("toile").addEventListener("click", () => choisirGrilleArtistes("toile"));
 

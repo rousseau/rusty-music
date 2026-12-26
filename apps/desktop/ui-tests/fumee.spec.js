@@ -3618,21 +3618,34 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
 
-test("L'herbier : la grille d'artistes en fleurs, un pétale par album, et retour aux mosaïques", async ({ page }) => {
+test("Le musée : la grille d'artistes en créatures, un appendice par album, et retour aux mosaïques", async ({ page }) => {
   await page.click('[data-vuelib="artistes"]');
-  const bouton = page.locator("#herbier");
+  const bouton = page.locator("#musee");
   await expect(bouton).toBeVisible();
   await expect(bouton).toHaveAttribute("aria-pressed", "false");
   await bouton.click();
   await expect(bouton).toHaveAttribute("aria-pressed", "true");
-  // « Les Essais » a deux albums dans la collection fictive : deux pétales.
-  const essais = page.locator(".album--artiste", { hasText: "Les Essais" });
-  await expect(essais.locator(".herbier__petale")).toHaveCount(2);
-  await expect(essais.locator(".herbier__petale title").first()).toHaveText(/Premier banc · 1999/);
-  // Le choix est retenu, et le bouton ne se montre que pour les artistes.
-  expect(await page.evaluate(() => localStorage.getItem("rusty-music.herbier"))).toBe("1");
+  // « Les Essais » a deux albums dans la collection fictive, de la famille 0 :
+  // un hérisson à deux piquants, de la couleur de sa famille, et il a des yeux.
+  const essais = page.locator(".album--artiste", { hasText: "Les Essais" }).locator(".musee");
+  await expect(essais).toHaveAttribute("data-espece", "hérisson");
+  await expect(essais).toHaveAttribute("data-appendices", "2");
+  await expect(essais.locator("path.musee__ombree")).toHaveCount(2);
+  await expect(essais.locator("title")).toHaveText(/Les Essais · hérisson à 2 piquants · 1999/);
+  expect(await essais.locator(".musee__pupille").count()).toBeGreaterThan(0);
+  // La même créature à chaque visite : le dessin ne dépend que de l'artiste.
+  const dessin = await essais.innerHTML();
   await bouton.click();
-  await expect(page.locator(".herbier")).toHaveCount(0);
+  await bouton.click();
+  expect(await essais.innerHTML()).toBe(dessin);
+  // Les pupilles suivent le pointeur.
+  await essais.hover();
+  await page.mouse.move(400, 300);
+  await expect(essais.locator(".musee__pupille").first()).toHaveAttribute("transform", /translate/);
+  // Le choix est retenu, et le bouton ne se montre que pour les artistes.
+  expect(await page.evaluate(() => localStorage.getItem("rusty-music.musee"))).toBe("1");
+  await bouton.click();
+  await expect(page.locator(".musee")).toHaveCount(0);
   await versAlbums(page);
   await expect(bouton).toBeHidden();
 });
@@ -3699,12 +3712,12 @@ test("Les fils du temps : la grille d'artistes en frise, un fil par artiste, une
   await expect(page.locator(".fils__nom").first()).toHaveText("Les Essais");
   const essais = page.locator(".fils__rang", { hasText: "Les Essais" });
   await expect(essais.locator(".fils__perle")).toHaveCount(2);
-  // A–Z et Aléatoire n'y disent rien ; l'herbier l'éteint.
+  // A–Z et Aléatoire n'y disent rien ; le musée les éteint.
   await expect(page.locator('[data-tri="alpha"]')).toBeHidden();
-  await page.click("#herbier");
+  await page.click("#musee");
   await expect(bouton).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".fils")).toBeHidden();
-  await expect(page.locator(".herbier").first()).toBeVisible();
+  await expect(page.locator(".musee").first()).toBeVisible();
   await expect(page.locator('[data-tri="alpha"]')).toBeVisible();
   // Un clic sur un fil ouvre l'artiste, comme sa tuile.
   await bouton.click();

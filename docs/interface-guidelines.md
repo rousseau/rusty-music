@@ -282,11 +282,14 @@ chaque point jusqu'à sa place, une fois, en une seconde environ ; rien ne
 bouge ensuite. Avec `prefers-reduced-motion`, la forme change d'un coup. La
 Règle 4 tient : c'est un geste explicite qui range, jamais une sélection.
 
-**Décision du 25 décembre 2026 : l'herbier** (`js/herbier.js`). La grille
-d'artistes d'Écouter peut montrer une fleur par artiste (un pétale par album)
-au lieu de la mosaïque de pochettes. Image fixe : seule l'éclosion bouge, une
-fois, quand la tuile arrive, et pas du tout avec `prefers-reduced-motion`.
-Même décision pour **les fils du temps** (`js/fils.js`) : la même grille en
+**Décision du 26 décembre 2026 : le petit musée** (`js/musee.js`), qui
+remplace l'herbier du 25 (jugé peu esthétique). La grille d'artistes d'Écouter
+peut montrer une créature par artiste au lieu de la mosaïque de pochettes : la
+famille donne l'espèce et la couleur, chaque album un appendice. Exception à
+« seul le morceau qui joue bouge », bornée : les yeux clignent, les pupilles
+suivent le pointeur, la créature saute une fois au survol ; rien d'autre, et
+rien du tout avec `prefers-reduced-motion`.
+Décision du 25 pour **les fils du temps** (`js/fils.js`) : la même grille en
 frise, un fil par artiste tendu de son premier à son dernier album, une perle
 par album ; le fil se tend une fois à l'arrivée, rien d'autre ne bouge.
 Et pour **la toile** (`js/toile.js`) : la même grille en réseau d'influences
