@@ -142,6 +142,19 @@ function courbe(pts, avant, apres) {
   return S;
 }
 
+/// Une ville tirée à la règle serait froide : les droites flottent un peu, les
+/// angles s'arrondissent. Les bouts ne bougent pas, les tronçons se suivent.
+function alaMain(S, g) {
+  const n = S.length - 1, R = 1;
+  return S.map(([x, y], i) => {
+    const r = Math.min(R, i, n - i), tenu = Math.min(1, i / 12, (n - i) / 12);
+    let sx = 0, sy = 0;
+    for (let k = i - r; k <= i + r; k++) [sx, sy] = [sx + S[k][0], sy + S[k][1]];
+    const flotte = (d) => (Math.sin(x * 0.045 + y * 0.06 + g + d) + 0.6 * Math.sin(x * 0.11 - y * 0.13 + g * 2 + d)) * 1.2 * tenu;
+    return [sx / (2 * r + 1) + flotte(0), sy / (2 * r + 1) + flotte(2)];
+  });
+}
+
 /// Un nombre par morceau : deux morceaux ne tirent pas les mêmes hasards.
 const graineDe = (texte) => {
   let n = 7;
@@ -247,7 +260,7 @@ function tracer(W, H, forme, m, graine) {
   // Le trait échantillonné ; dans un tronçon, la plume va d'un pas égal.
   const P = [];
   for (const { pts, avant, apres, a, b } of T) {
-    const S = courbe(pts, avant, apres), cumul = [0];
+    const S = lieu.droit && pts !== eau ? alaMain(courbe(pts, avant, apres), graine) : courbe(pts, avant, apres), cumul = [0];
     for (let i = 1; i < S.length; i++) cumul.push(cumul[i - 1] + Math.hypot(S[i][0] - S[i - 1][0], S[i][1] - S[i - 1][1]));
     S.forEach(([px, py], i) => (i || !P.length) && P.push({ x: px, y: py, f: entre(a, b, cumul[i] / (cumul.at(-1) || 1)) }));
   }
