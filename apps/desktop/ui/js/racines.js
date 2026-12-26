@@ -125,7 +125,15 @@ function arbreInfluences(nom, haut, bas) {
     premiere = false;
   }
 
-  new ResizeObserver(poser).observe(el);
+  // `poser` change la hauteur de l'élément observé : seule une largeur neuve
+  // compte, et la pose attend l'image suivante (sinon le navigateur signale
+  // une boucle d'observation).
+  let largeur = -1;
+  new ResizeObserver(() => {
+    if (el.clientWidth === largeur) return;
+    largeur = el.clientWidth;
+    requestAnimationFrame(poser);
+  }).observe(el);
   // Hors de vue, la sève s'arrête.
   new IntersectionObserver(([vu]) => {
     if (vu.isIntersecting) dessin.unpauseAnimations();

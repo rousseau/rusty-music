@@ -3528,6 +3528,40 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .ciel__astre:focus-visible { outline: 2px solid var(--matiere-accent); outline-offset: 4px; }
 .ciel__astre--centre { cursor: default; z-index: 1; font-size: 12px; }
 
+/* Fresque (`js/fresque.js`) : la peinture sur le canevas, les noms par-dessus. */
+.fresque .dedans__phrase { left: 50%; top: 14px; translate: -50% 0; text-align: center; max-width: min(520px, 60cqi); }
+.fresque .dedans__phrase h2 { font-size: clamp(22px, 3.4cqi, 34px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: .1em; }
+.fresque .dedans__phrase p { margin-top: 2px; font-size: 12px; opacity: .7; }
+.fresque__nom, .fresque__legende {
+  position: absolute; margin: 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; translate: 0 -50%;
+  text-shadow: 0 0 3px var(--matiere-fond), 0 0 3px var(--matiere-fond), 0 0 7px var(--matiere-fond);
+}
+button.fresque__nom { cursor: pointer; font: italic 13px Georgia, serif; }
+button.fresque__nom:hover { color: var(--matiere-accent); }
+button.fresque__nom:focus-visible { outline: 2px solid var(--matiere-accent); outline-offset: 2px; }
+.fresque__nom--ailleurs { opacity: .62; font-size: 11.5px; }
+.fresque__nom--gauche { translate: -100% -50%; }
+.fresque__legende { font-size: 11px; opacity: .5; pointer-events: none; }
+.fresque__legende--droite { translate: -100% -50%; }
+.fresque__voisin { translate: -50% 0; text-align: center; }
+button.fresque__album { translate: -50% -50%; width: 24px; height: 24px; overflow: visible; font: 11.5px/1.2 system-ui, sans-serif; color: transparent; text-shadow: none; }
+.fresque__album--haut, .fresque__album--bas { color: transparent; }
+.fresque__album--haut::after, .fresque__album--bas::after {
+  content: attr(title); position: absolute; left: 50%; translate: -50% 0; max-width: 128px; overflow: hidden; text-overflow: ellipsis;
+  color: var(--matiere-texte); opacity: .82; text-shadow: 0 0 3px var(--matiere-fond), 0 0 3px var(--matiere-fond), 0 0 7px var(--matiere-fond);
+}
+.fresque__album--haut::after { bottom: 30px; }
+.fresque__album--bas::after { top: 30px; }
+.fresque__album--haut[data-annee]::before, .fresque__album--bas[data-annee]::before {
+  content: attr(data-annee); position: absolute; left: 50%; translate: -50% 0; font-size: 10px; color: var(--matiere-texte); opacity: .5;
+}
+.fresque__album--haut::before { bottom: 44px; }
+.fresque__album--bas::before { top: 44px; }
+.fresque__album--courant::after { opacity: 1; font-weight: 600; }
+.fresque--etroit .fresque__nom { font-size: 10.5px; }
+.fresque--etroit .dedans__phrase h2 { font-size: 20px; }
+
 .parcours-artistes__aussi { grid-column: 1 / -1; margin-top: 10px; }
 
 /* Artistes : une carte par artiste, dans l'ordre d'écoute. La carte d'un

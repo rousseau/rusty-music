@@ -18,6 +18,8 @@ import "./accueil.js"; // l'ordre d'exécution : voir main.js
 // On n'y change la file qu'après le morceau en cours.
 //  - Constellation (`constellation.js`) : le morceau au centre, ce qui lui
 //    ressemble autour ; un clic met un voisin au centre.
+//  - Fresque (`fresque.js`) : l'univers de l'artiste, peint : ses influences,
+//    ses albums, ses héritiers, ses voisins de son.
 //  - Artistes : une carte par artiste dans l'ordre d'écoute ; ▶ lit, ×
 //    retire ses morceaux à venir, ▾ les montre un par un, on glisse une carte
 //    pour le faire passer avant un autre.
@@ -45,13 +47,14 @@ import { accorderTransport, demarrerLecture, dessinerFile, spectreCourant } from
 import { deplacerLecture } from "./etabli-stems.js";
 import { constellation } from "./constellation.js";
 import { dedans } from "./dedans.js";
+import { fresque } from "./fresque.js";
 import { empreinte, instantDisque, viser } from "./empreinte.js";
 import { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe } from "./matieres.js";
 import { arbreInfluences } from "./racines.js";
 import { versions } from "./versions.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
-const AFFICHAGES = ["dedans", "constellation", "artistes", "pochette", "autour"];
+const AFFICHAGES = ["dedans", "constellation", "fresque", "artistes", "pochette", "autour"];
 const memorise = localStorage.getItem(CLE_AFFICHAGE);
 
 const parcours = {
@@ -65,7 +68,7 @@ const parcours = {
 
 const vueEl = $("parcours-vue");
 const PAGES = {
-  dedans: $("parcours-dedans"), constellation: $("parcours-ciel"), artistes: $("parcours-artistes"),
+  dedans: $("parcours-dedans"), constellation: $("parcours-ciel"), fresque: $("parcours-fresque"), artistes: $("parcours-artistes"),
   pochette: $("parcours-disque"), autour: $("parcours-autour"),
 };
 const reduit = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -938,7 +941,13 @@ function dessinerParcours() {
   const m = ms[ou.rang];
   if (page === "dedans") dedans(m.t, matiere, image(m.t.path));
   else if (page === "pochette") disque(m, ou, matiere);
-  else if (page === "constellation") constellation(m.t, matiere, { points: parcours.points, familles: parcours.familles, inserer, signaler });
+  else if (page === "fresque") {
+    fresque(m, matiere, {
+      points: parcours.points,
+      ouvrirArtiste: (nom, mbid) => ouvrirAlbumsArtiste(nom, mbid),
+      ouvrirAlbum: (album, artist) => ouvrirAlbumDePiste({ album, artist }),
+    });
+  } else if (page === "constellation") constellation(m.t, matiere, { points: parcours.points, familles: parcours.familles, inserer, signaler });
 }
 
 let legendePour = "";

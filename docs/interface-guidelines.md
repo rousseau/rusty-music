@@ -308,6 +308,15 @@ pochette quand il y en a une, dans la manière choisie. Ce sont ces manières
 que l'application choisit d'elle-même ; les neuf matières d'avant restent au
 menu. Des styles de peinture, jamais la copie d'une œuvre.
 
+**Décision du 26 décembre 2026 : la fresque** (`js/fresque.js`), sixième
+affichage du Parcours, à côté de Constellation : l'univers de l'artiste en
+cours, peint. Ses influences à gauche (Wikidata), ses albums en fleuve au
+milieu, ceux qu'il a influencés à droite, ses voisins de son en bas. Elle se
+peint une fois, à l'arrivée de chaque partie (1,4 s), puis plus rien ne se
+redessine tant que rien ne change ; d'un coup avec `prefers-reduced-motion`.
+Trait plein et nom cliquable : dans la bibliothèque ; pointillé : ailleurs
+(Règle 2 : estompé, jamais masqué). Les couleurs sont celles de l'ambiance.
+
 **Décision du 25 décembre 2026 : le trait** (`js/trait.js`). Quand rien n'est
 chargé dans le transport, la bande vide du spectre montre un trait, et de loin
 en loin (45 s à 2 min 30) un petit personnage d'un seul trait s'y lève pour
