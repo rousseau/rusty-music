@@ -14,6 +14,8 @@
 //    est la musique ; les plantes sont dans `plantes.js`.
 //  - Quatre ambiances remplacent le jardin par un autre monde, qui dit la même
 //    chose : ville, abysses, mer, papiers (`mondes.js`).
+//  - Neuf ambiances ne dessinent rien d'avance : le morceau peint une toile
+//    (`atelier.js`), avec les couleurs de sa pochette.
 //  - Une phrase à la fois : trop expliquer gâche l'écoute.
 // Clic : aller à ce passage. « Réentendre la première fois » joue le premier
 // passage semblable, puis revient à celui-ci.
@@ -26,6 +28,7 @@
 // qu'à l'appel de `dedans` par la boucle du Parcours.
 import { $, fileAttente, invoke, remonter } from "./socle.js";
 import { lecture, transport } from "./etat-lecture.js";
+import { couleursPochette, creerPeintre } from "./atelier.js";
 import { deplacerLecture } from "./etabli-stems.js";
 import { presse } from "./matieres.js";
 import { MONDES } from "./mondes.js";
@@ -37,6 +40,9 @@ const MARGE = 0.03; // du jardin, à gauche et à droite, en part de sa largeur
 const TOUR = 2 * Math.PI;
 
 const cv = $("dedans-jardin");
+// La toile des ambiances peintes (`atelier.js`) : à la place du jardin.
+const toile = $("dedans-toile");
+let peintre = null;
 const reduit = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const etat = {
@@ -47,6 +53,7 @@ const etat = {
   jeton: 0,
   graine: 0, // tirée du morceau : ses fleurs ne sont pas celles du voisin
   plantes: null, // { cle, liste, esquisse } : semées une fois par taille et par matière
+  pochette: null, // l'image de la pochette du morceau, quand elle est lue
   survol: null, // abscisse de la souris
   compare: null, // { de, a, duree, retour, sautA } ; `sautA` : quand on y est allé, Infinity en route
   cle: "",
@@ -180,9 +187,11 @@ function ouvrirAtelier() {
 /// La taille de la vue, `[largeur, hauteur, densité]` ; `null` si elle est
 /// cachée. La matière est douce : au-delà de 1,5 pixel par point, rien à voir.
 function taille() {
-  const r = cv.getBoundingClientRect();
+  // Celui des deux canevas qui est montré : le jardin, ou la toile peinte.
+  const r = (cv.hidden ? toile : cv).getBoundingClientRect();
   if (r.width < 10 || r.height < 10) return null;
   const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+  if (cv.hidden) return [r.width, r.height, dpr];
   const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
   if (cv.width !== w || cv.height !== h) {
     for (const c of [cv, scene, crayon]) {
@@ -342,6 +351,11 @@ function dessinerJardin(t, m) {
   const [W, H, dpr] = z, ici = passageA(t), v = volume(t);
   // Pendant qu'on réentend la première fois, ce qui est venu reste.
   const venu = etat.compare ? Math.max(t, etat.compare.a.debut_s) : t;
+  if (m.peinture) {
+    peintre ??= creerPeintre(toile);
+    peintre({ id: m.peinture, forme: etat.forme, passages: etat.passages, graine: etat.graine, fond: m.fond, t: venu, taille: z, pochette: couleursPochette(etat.pochette) });
+    return;
+  }
   const vue = { H, dpr, venu, ici, v, h, trait: false };
   atelier ??= ouvrirAtelier();
   if (!atelier.tirer) return composer(atelier.g2d, m.fond, m.encres, W, m, vue, t);
@@ -363,7 +377,7 @@ function dessinerJardin(t, m) {
 /// monte. Les couleurs et la police sont posées par le Parcours.
 function changer(m) {
   if (m === etat.matiere) return;
-  if (etat.matiere && !reduit.matches) cv.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease-out" });
+  if (etat.matiere && !reduit.matches) (m.peinture ? toile : cv).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease-out" });
   Object.assign(etat, { matiere: m, peinte: 0, cle: "" });
 }
 
@@ -372,7 +386,7 @@ function majSurvol() {
   const bulle = $("dedans-survol");
   bulle.hidden = etat.survol === null || !etat.forme;
   if (bulle.hidden) return;
-  const W = cv.clientWidth, x = borne(etat.survol, W * MARGE, W * (1 - MARGE)), t = instantA(x, W), a = accordA(t);
+  const W = (etat.matiere?.peinture ? toile : cv).clientWidth, x = borne(etat.survol, W * MARGE, W * (1 - MARGE)), t = instantA(x, W), a = accordA(t);
   bulle.textContent = a ? `${mmss(t)} · ${NOTES[a.fondamentale]} ${a.mineur ? "mineur" : "majeur"} (estimé)` : mmss(t);
   bulle.style.left = `${borne(x, bulle.offsetWidth / 2 + 6, W - bulle.offsetWidth / 2 - 6)}px`;
 }
@@ -398,7 +412,8 @@ function majPhrase(t) {
   const cle = p ? `${etat.jeton}:${p.i}:${etat.compare?.retour ?? ""}` : etat.attente;
   if (cle === etat.cle) return;
   etat.cle = cle;
-  cv.hidden = !p;
+  cv.hidden = !p || !!etat.matiere?.peinture;
+  toile.hidden = !p || !etat.matiere?.peinture;
   [$("dedans-titre").textContent, $("dedans-ligne").textContent] = p ? dire(p) : ["", etat.attente];
   $("dedans-comparer").hidden = !etat.compare && !(p?.n > 0);
   $("dedans-comparer").textContent = etat.compare ? "Arrêter" : "Réentendre la première fois";
@@ -411,16 +426,18 @@ const proteger = (f) => (e) => Promise.resolve(f(e)).catch((err) => {
   remonter(err, "dedans");
 });
 
-cv.addEventListener("pointermove", (e) => {
-  etat.survol = e.clientX - cv.getBoundingClientRect().left;
-});
-cv.addEventListener("pointerleave", () => { etat.survol = null; });
-cv.addEventListener("click", proteger(async (e) => {
-  if (!etat.forme) return;
-  const r = cv.getBoundingClientRect();
-  etat.compare = null;
-  await aller(passageA(instantA(e.clientX - r.left, r.width)).debut_s);
-}));
+for (const c of [cv, toile]) {
+  c.addEventListener("pointermove", (e) => {
+    etat.survol = e.clientX - c.getBoundingClientRect().left;
+  });
+  c.addEventListener("pointerleave", () => { etat.survol = null; });
+  c.addEventListener("click", proteger(async (e) => {
+    if (!etat.forme) return;
+    const r = c.getBoundingClientRect();
+    etat.compare = null;
+    await aller(passageA(instantA(e.clientX - r.left, r.width)).debut_s);
+  }));
+}
 $("dedans-comparer").addEventListener("click", proteger(async () => {
   if (etat.compare) etat.compare = null;
   else if (etat.forme) await comparer(passageA(position()));
@@ -428,8 +445,11 @@ $("dedans-comparer").addEventListener("click", proteger(async () => {
 
 /// Dessine la vue pour le morceau `piste`, dans la matière `m` ; appelée à
 /// chaque image par la boucle du Parcours, tant que la vue est ouverte.
-function dedans(piste, m) {
+/// `pochette` : son image, si elle est lue (les toiles peintes y prennent
+/// leurs couleurs).
+function dedans(piste, m, pochette = null) {
   if (piste.path !== etat.chemin) charger(piste.path);
+  etat.pochette = pochette;
   changer(m);
   const t = position();
   if (etat.forme) suivreComparaison(t);
