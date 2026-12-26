@@ -23,11 +23,13 @@ import "./accueil.js"; // l'ordre d'exécution : voir main.js
 //  - Artistes : une carte par artiste dans l'ordre d'écoute ; ▶ lit, ×
 //    retire ses morceaux à venir, ▾ les montre un par un, on glisse une carte
 //    pour le faire passer avant un autre.
-//  - Pochette (`empreinte.js`) : le son grave la pochette en disque.
+//  - Pochette (`ligne.js`) : la pochette redessinée d'un seul trait, à la main
+//    de la musique, au fil du morceau.
 //
 // Abandonnés : le ruban, qui redisait la file (22 déc.), puis la courbe
 // d'énergie à dessiner, plate sur un album calme (24 déc.), la route sur la
-// carte et la pochette peinte par touches, trop immobiles (25 déc.).
+// carte et la pochette peinte par touches, trop immobiles (25 déc.), la
+// pochette gravée en disque, qui redisait celui de l'inspecteur (26 déc.).
 //
 // Toutes prennent l'ambiance de l'album (`matieres.js`).
 //
@@ -48,7 +50,7 @@ import { deplacerLecture } from "./etabli-stems.js";
 import { constellation } from "./constellation.js";
 import { dedans } from "./dedans.js";
 import { fresque } from "./fresque.js";
-import { empreinte, instantDisque, viser } from "./empreinte.js";
+import { instantLigne, ligne, viser } from "./ligne.js";
 import { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe } from "./matieres.js";
 import { arbreInfluences } from "./racines.js";
 import { versions } from "./versions.js";
@@ -69,7 +71,7 @@ const parcours = {
 const vueEl = $("parcours-vue");
 const PAGES = {
   dedans: $("parcours-dedans"), constellation: $("parcours-ciel"), fresque: $("parcours-fresque"), artistes: $("parcours-artistes"),
-  pochette: $("parcours-disque"), autour: $("parcours-autour"),
+  pochette: $("parcours-ligne"), autour: $("parcours-autour"),
 };
 const reduit = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -140,9 +142,10 @@ function image(path) {
   if (parcours.images.has(path)) return parcours.images.get(path);
   parcours.images.set(path, null);
   pochette(path).then((src) => {
-    if (!src) return;
+    if (!src) return parcours.images.set(path, false);
     const img = new Image();
     img.onload = () => parcours.images.set(path, img);
+    img.onerror = () => parcours.images.set(path, false);
     img.src = src;
   });
   return null;
@@ -854,13 +857,35 @@ async function construireAutour(m) {
   }
 }
 
-/* ---- Pochette : le disque que le son grave (`empreinte.js`) ---- */
+/* ---- Pochette : redessinée d'un seul trait (`ligne.js`) ---- */
 
-const cv = $("disque-canevas");
+const cv = $("ligne-canevas");
 
-function disque(m, ou, matiere) {
-  $("disque-titre").textContent = txt(m.t.album, txt(m.t.title, "(sans titre)"));
-  $("disque-ligne").textContent = [m.artiste, m.annee].filter(Boolean).join(" · ");
+/// Sans pochette, c'est le nom de l'artiste que la plume dessine.
+let enseigne = { cle: "", toile: null };
+function nomEnImage(nom, matiere) {
+  const cle = `${nom}:${matiere.id}`;
+  if (enseigne.cle === cle) return enseigne.toile;
+  const T = 480, toile = document.createElement("canvas"), g = toile.getContext("2d"), police = getComputedStyle($("ligne-titre")).fontFamily;
+  toile.width = toile.height = T;
+  g.fillStyle = matiere.fond;
+  g.fillRect(0, 0, T, T);
+  g.fillStyle = matiere.accent;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  const mots = nom.split(/\s+/).slice(0, 5), pas = Math.min(150, (T * 0.94) / mots.length);
+  mots.forEach((mot, i) => {
+    g.font = `${pas}px ${police}`;
+    g.font = `${Math.min(pas, (pas * T * 0.92) / g.measureText(mot).width)}px ${police}`;
+    g.fillText(mot, T / 2, T / 2 + (i - (mots.length - 1) / 2) * pas);
+  });
+  enseigne = { cle, toile };
+  return toile;
+}
+
+function trait(m, ou, matiere) {
+  $("ligne-titre").textContent = txt(m.t.album, txt(m.t.title, "(sans titre)"));
+  $("ligne-artiste").textContent = [m.artiste, m.annee].filter(Boolean).join(" · ");
   const r = cv.getBoundingClientRect();
   if (r.width < 10 || r.height < 10) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -872,16 +897,18 @@ function disque(m, ou, matiere) {
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, r.width, r.height);
-  // Entre deux relevés du lecteur, la position s'extrapole : le disque tourne sans à-coup.
+  // Entre deux relevés du lecteur, la position s'extrapole : la plume avance sans à-coup.
   const avance = transport.veutJouer && lecture.lueA !== undefined ? Math.max(0, performance.now() - lecture.lueA) / 1000 : 0;
-  empreinte(g, r.width, r.height, {
-    piste: m.t, f: (ou.dans + avance) / m.duree, img: image(m.t.path), spectre: spectreCourant, m: matiere, calme: reduit.matches,
+  const img = image(m.t.path);
+  ligne(g, r.width, r.height, {
+    piste: m.t, f: (ou.dans + avance) / m.duree, img: img === false ? nomEnImage(m.artiste, matiere) : img, spectre: spectreCourant,
+    bpm: m.p?.bpm, vif: m.p?.energy ?? 0.5, m: matiere, calme: reduit.matches, joue: transport.veutJouer,
   });
 }
 
 const partSous = (e) => {
   const r = cv.getBoundingClientRect();
-  return instantDisque(e.clientX - r.left, e.clientY - r.top);
+  return instantLigne(e.clientX - r.left, e.clientY - r.top);
 };
 cv.addEventListener("pointermove", (e) => {
   const f = partSous(e);
@@ -939,11 +966,12 @@ function dessinerParcours() {
   else if (page === "autour") autour(ms, ou);
   if (!matiere) return; // la carte arrive
   const m = ms[ou.rang];
-  if (page === "dedans") dedans(m.t, matiere, image(m.t.path));
-  else if (page === "pochette") disque(m, ou, matiere);
+  if (page === "dedans") dedans(m.t, matiere, image(m.t.path) || null, m.p);
+  else if (page === "pochette") trait(m, ou, matiere);
   else if (page === "fresque") {
     fresque(m, matiere, {
       points: parcours.points,
+      teintes: couleurs().teintes,
       ouvrirArtiste: (nom, mbid) => ouvrirAlbumsArtiste(nom, mbid),
       ouvrirAlbum: (album, artist) => ouvrirAlbumDePiste({ album, artist }),
     });

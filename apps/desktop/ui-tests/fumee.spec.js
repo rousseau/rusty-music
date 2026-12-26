@@ -3665,17 +3665,22 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect.poll(async () => (await appels(page, "set_queue")).length).toBe(detour + 1);
   await page.click("#ciel-retour");
   await expect(page.locator("#ciel-titre")).toHaveText(PISTES[0].title);
-  // Pochette : un clic sur le disque va à cet instant, à côté ne fait rien.
+  // Pochette : un clic sur le trait va à cet instant, à côté ne fait rien.
   await page.click('[data-parcours="pochette"]');
-  await expect(page.locator("#disque-canevas")).toBeVisible();
-  await expect(page.locator("#disque-titre")).toHaveText(PISTES[0].album);
+  await expect(page.locator("#ligne-canevas")).toBeVisible();
+  await expect(page.locator("#ligne-titre")).toHaveText(PISTES[0].album);
   await page.waitForTimeout(200);
-  const nSauts = async () => (await appels(page, "seek")).length, avantDisque = await nSauts();
-  const toile = await page.locator("#disque-canevas").boundingBox();
-  await page.mouse.click(toile.x + 12, toile.y + toile.height - 12);
-  expect(await nSauts()).toBe(avantDisque);
-  await page.mouse.click(toile.x + toile.width * 0.5, toile.y + toile.height * 0.72);
-  await expect.poll(nSauts).toBe(avantDisque + 1);
+  const nSauts = async () => (await appels(page, "seek")).length, avantTrait = await nSauts();
+  const toile = await page.locator("#ligne-canevas").boundingBox();
+  await page.mouse.click(toile.x + toile.width * 0.2, toile.y + 6);
+  expect(await nSauts()).toBe(avantTrait);
+  // Le trait entre par le bord gauche, à la hauteur que la pochette lui donne.
+  const curseur = () => page.locator("#ligne-canevas").evaluate((el) => el.style.cursor);
+  for (let y = 0.02; y < 1 && (await curseur()) !== "pointer"; y += 0.04) await page.mouse.move(toile.x + 8, toile.y + toile.height * y);
+  expect(await curseur()).toBe("pointer");
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(nSauts).toBe(avantTrait + 1);
 
   // Artistes : des cartes, et ▶ lit.
   await page.click('[data-parcours="artistes"]');
@@ -3929,6 +3934,7 @@ test("La fresque : l'univers de l'artiste en cours, ses albums en fleuve, ses in
       { sens: "a_influence", nom: "Les Suivants", mbid: null },
     ] };
     window.__FIXTURES__.artistes_proches = [["Orchestre Témoin", 0.93]];
+    window.__FIXTURES__.search_albums = [{ id: 1, name: "Premier banc", artist: "Les Essais" }, { id: 2, name: "Second banc", artist: "Les Essais" }];
   });
   await lireUnAlbum(page);
   await page.click('[data-vuelib="parcours"]');
@@ -3946,13 +3952,58 @@ test("La fresque : l'univers de l'artiste en cours, ses albums en fleuve, ses in
   await expect(vue.locator("span.fresque__nom--gauche")).toHaveText("Les Anciens");
   await expect(vue.locator("span.fresque__nom--droite")).toHaveText("Les Suivants");
   await expect(vue.locator(".fresque__voisin")).toHaveText("Orchestre Témoin");
+  // Chaque album a ses parents de son : ici le même anneau pour les deux, un
+  // album d'avant (entrée) et un d'après (sortie), ceux de l'artiste écartés.
+  await expect(vue.locator('.fresque__parent[data-album="Premier banc"]')).toHaveText(["Orchestre Témoin"]);
+  await expect(vue.locator(".fresque__parent").first()).toHaveAttribute("title", /sonne comme Premier banc, après lui/);
+  // Le fleuve dévie avec le style : les deux albums ne sont pas au même endroit
+  // de la carte, leurs écarts s'opposent.
+  const ecarts = await vue.locator(".fresque__album").evaluateAll((l) => l.map((e) => Number(e.dataset.ecart)));
+  expect(ecarts[0] * ecarts[1]).toBeLessThanOrEqual(0);
   // Peinte une fois, puis plus rien ne se redessine.
   const toile = page.locator("#fresque-canevas");
   await expect(toile).toHaveAttribute("data-peinte", "1");
-  await expect(toile).toHaveAttribute("data-traits", "6");
+  await expect(toile).toHaveAttribute("data-traits", "8");
   // Un voisin de son ouvre ses albums.
   await vue.locator(".fresque__voisin").click();
   await expect(page.locator("#grille")).toBeVisible();
   await expect(page.locator("#fil-titre")).toContainText("Orchestre Témoin");
+  expect(await erreursJs(page, erreurs)).toEqual([]);
+});
+
+test("Le portrait du morceau : tonalité, tempo, année et timbre, lus par les toiles peintes", async ({ page }) => {
+  const lu = await page.evaluate(async () => {
+    window.__FIXTURES__.descripteurs = { bpm: 80, tonalite: "F# min", energie: 0.6, zcr: 0.07, centroide_moy: 3077, centroide_ecart: 0, rolloff_moy: 0, rolloff_ecart: 0, flatness_moy: 0.16, flatness_ecart: 0 };
+    const { lireTonalite, portrait } = await import("/js/portrait.js");
+    const o = portrait({ id: 4242, year: 1968 }, { bpm: 82, energy: 0.5, year: 1971 });
+    const avant = { ...o };
+    await new Promise((f) => setTimeout(f, 50));
+    return { avant, apres: { ...o }, bemol: lireTonalite("Bb maj"), rien: lireTonalite("") };
+  });
+  // Tout de suite ce que la carte en sait ; la tonalité et le timbre un instant après.
+  expect(lu.avant).toMatchObject({ bpm: 82, annee: 1971, note: null, cartel: "82 bpm · 1971" });
+  expect(lu.apres).toMatchObject({ bpm: 82, note: 6, mineur: true, cartel: "fa♯ mineur · 82 bpm · 1971" });
+  expect(lu.apres.nervosite).toBeGreaterThan(0.4);
+  expect(lu.apres.signe).not.toBe(lu.avant.signe);
+  expect(lu.bemol).toEqual({ note: 10, mineur: false });
+  expect(lu.rien).toBeNull();
+  // La toile en dépend : même morceau, autre tonalité, autre image ; même portrait, même image.
+  const empreinte = (portrait) => page.evaluate(async (pt) => {
+    const { creerPeintre } = await import("/js/atelier.js");
+    const cv = document.createElement("canvas");
+    const forme = { duree_s: 60, energie: Array(120).fill(180), clarte: Array(120).fill(128), notes: [],
+      attaques: Array.from({ length: 120 }, (_, i) => ({ t_s: i / 2, force: 200, grave: i % 2 === 0 })) };
+    creerPeintre(cv)({ id: "coulures", forme, passages: [{ i: 0, famille: 0, debut_s: 0, fin_s: 60 }], graine: 7, fond: "#e8e0d0", t: 40, taille: [300, 200, 1], pochette: null, portrait: pt });
+    const d = cv.getContext("2d").getImageData(0, 0, 300, 200).data;
+    let h = 0;
+    for (let i = 0; i < d.length; i += 4) h = (h * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) >>> 0;
+    return h;
+  }, portrait);
+  const base = { bpm: 110, note: 0, mineur: false, annee: 2020, nervosite: 0, signe: "a" };
+  const image = await empreinte(base);
+  expect(await empreinte(base)).toBe(image);
+  for (const autre of [{ note: 7 }, { mineur: true }, { annee: 1960 }, { nervosite: 0.9 }, { bpm: 70 }]) {
+    expect(await empreinte({ ...base, ...autre, signe: JSON.stringify(autre) }), JSON.stringify(autre)).not.toBe(image);
+  }
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });

@@ -29,6 +29,7 @@
 import { $, fileAttente, invoke, remonter } from "./socle.js";
 import { lecture, transport } from "./etat-lecture.js";
 import { couleursPochette, creerPeintre } from "./atelier.js";
+import { portrait } from "./portrait.js";
 import { deplacerLecture } from "./etabli-stems.js";
 import { presse } from "./matieres.js";
 import { MONDES } from "./mondes.js";
@@ -43,6 +44,7 @@ const cv = $("dedans-jardin");
 // La toile des ambiances peintes (`atelier.js`) : à la place du jardin.
 const toile = $("dedans-toile");
 let peintre = null;
+const cartelEl = $("dedans-cartel");
 const reduit = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const etat = {
@@ -85,6 +87,11 @@ async function charger(chemin) {
     return;
   }
   etat.forme = forme;
+  // La graine vient de la musique elle-même, pas du nom du fichier : deux
+  // copies du même morceau donnent la même image, deux morceaux jamais.
+  let graine = Math.round((forme.duree_s ?? 0) * 10) + (forme.attaques?.length ?? 0) * 131;
+  for (const [i, e] of (forme.energie ?? []).entries()) graine = (graine * 31 + e * (1 + (i % 7))) % 999983;
+  etat.graine = graine || etat.graine;
   etat.passages = decrire(forme);
 }
 
@@ -353,7 +360,7 @@ function dessinerJardin(t, m) {
   const venu = etat.compare ? Math.max(t, etat.compare.a.debut_s) : t;
   if (m.peinture) {
     peintre ??= creerPeintre(toile);
-    peintre({ id: m.peinture, forme: etat.forme, passages: etat.passages, graine: etat.graine, fond: m.fond, t: venu, taille: z, pochette: couleursPochette(etat.pochette) });
+    peintre({ id: m.peinture, forme: etat.forme, passages: etat.passages, graine: etat.graine, fond: m.fond, t: venu, taille: z, pochette: couleursPochette(etat.pochette), portrait: etat.portrait });
     return;
   }
   const vue = { H, dpr, venu, ici, v, h, trait: false };
@@ -447,9 +454,12 @@ $("dedans-comparer").addEventListener("click", proteger(async () => {
 /// chaque image par la boucle du Parcours, tant que la vue est ouverte.
 /// `pochette` : son image, si elle est lue (les toiles peintes y prennent
 /// leurs couleurs).
-function dedans(piste, m, pochette = null) {
+function dedans(piste, m, pochette = null, point = null) {
   if (piste.path !== etat.chemin) charger(piste.path);
   etat.pochette = pochette;
+  etat.portrait = portrait(piste, point);
+  const cartel = m.peinture ? etat.portrait.cartel : "";
+  if (cartelEl.textContent !== cartel) cartelEl.textContent = cartel;
   changer(m);
   const t = position();
   if (etat.forme) suivreComparaison(t);

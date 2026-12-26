@@ -8253,6 +8253,21 @@ qu'on touche s'ouvre entre ses voisins. Ses faux appareils sont laissés de côt
 Reste à voir dans l'app installée : la fluidité, et le premier passage, où les
 couleurs arrivent à mesure que les pochettes sont lues.
 
+## Doublons : une graphie par nom, un oublié par album — 26 déc. 2026
+
+- **Graphies** : la base regroupait par texte exact ; une apostrophe courbe ou
+  droite faisait deux artistes et coupait leurs albums. Après chaque scan et
+  chaque lot de la surveillance, `Library::reunir_graphies` donne aux noms qui
+  ne diffèrent que par la casse, les apostrophes, guillemets et tirets, « & » /
+  « and » ou les espaces la graphie la plus portée. Accents, ponctuation et
+  parenthèses restent distinctifs. Rien n'est écrit dans les fichiers ;
+  `scan --force` repart de leurs tags. Pas de migration.
+- **Morceaux oubliés** : un seul morceau par album au lieu de deux, dont les
+  pochettes voisines passaient pour des doublons.
+
+Limite : deux copies d'un même album dans deux dossiers ne sont pas dédoublées ;
+réunies sous un nom, elles montrent chaque morceau deux fois.
+
 ## Dedans : l'atelier, des toiles peintes par le morceau — 26 déc. 2026
 
 Les ambiances dessinées d'avance (« Ville, la nuit ») ont été jugées trop
@@ -8311,3 +8326,22 @@ Essayé au cloud sur 2 023 albums datés tirés d'une copie de la bibliothèque
 (positions d'albums, voisinages recalculés pour l'essai), pas encore dans
 l'app installée. Limite connue : l'année est celle des tags, donc une
 réédition se place à sa date de réédition.
+
+## Fresque par album, portrait du morceau — 26 déc. 2026
+
+Deux retours le jour même. Sur la fresque : « un artiste n'a pas une
+discographie monolithique », chaque album doit avoir ses entrées et ses
+sorties, et le style peut dévier. Sur les dessins : ils doivent naître du
+morceau, de sa pochette, de son artiste, de ses métadonnées.
+
+- **Fresque** : les influences (Wikidata, liens MusicBrainz) ne sont connues
+  que par artiste, jamais par album. Ce qui existe par album, ce sont les
+  empreintes : `album_ring` donne ses voisins de son sortis avant et après.
+  Ils sont montrés comme « sonnaient déjà ainsi » et « sonneront ainsi », pas
+  comme des influences. L'écart de style est la place du centre de l'album
+  sur la carte, le long de l'axe où la discographie s'étale le plus, rapporté
+  à un quart de l'étendue de la bibliothèque. Limite : l'année peut être celle
+  d'une réédition.
+- **Portrait** (`js/portrait.js`) : tempo, énergie, année, popularité (la
+  carte), tonalité et timbre (commande `descripteurs`), chacun facultatif. Les
+  toiles de Dedans le lisent ; rien n'est demandé au réseau.

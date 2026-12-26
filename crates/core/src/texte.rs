@@ -33,6 +33,29 @@ pub fn normaliser_titre(titre: &str) -> String {
         .collect()
 }
 
+/// Ce que deux graphies d'un même nom ont en commun : la casse, la forme des
+/// apostrophes, guillemets et traits d'union, « & » ou « and » et les espaces
+/// n'y comptent pas.
+///
+/// Volontairement plus stricte que [`normaliser_titre`] : elle sert à confondre
+/// deux albums, pas à en chercher un. Accents, ponctuation et parenthèses
+/// restent distinctifs (« In Utero » et « In Utero (super deluxe) »).
+pub fn cle_graphie(nom: &str) -> String {
+    let mut s = String::with_capacity(nom.len());
+    for c in nom.chars() {
+        match c {
+            '’' | '‘' | 'ʼ' | '`' | '´' => s.push('\''),
+            '“' | '”' => s.push('"'),
+            '‐' | '‑' | '–' | '—' => s.push('-'),
+            c => s.extend(c.to_lowercase()),
+        }
+    }
+    s.split_whitespace()
+        .map(|m| if m == "&" { "and" } else { m })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Rabat les lettres accentuées les plus courantes sur leur base.
 ///
 /// Écrit à la main plutôt qu'avec une bibliothèque de normalisation Unicode :
@@ -49,5 +72,30 @@ pub fn sans_accent(c: char) -> char {
         'ñ' | 'Ñ' => 'n',
         'ý' | 'ÿ' | 'Ý' => 'y',
         autre => autre,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cle_graphie;
+
+    #[test]
+    fn la_cle_ne_confond_que_des_graphies() {
+        for (a, b) in [
+            ("Le Peuple de l’Herbe", "Le Peuple de l'Herbe"),
+            ("‐M‐", "-M-"),
+            ("Renegades Of Jazz", "Renegades of Jazz"),
+            ("Lemonade & Brownies", "Lemonade  and Brownies "),
+        ] {
+            assert_eq!(cle_graphie(a), cle_graphie(b));
+        }
+        for (a, b) in [
+            ("In Utero", "In Utero (super deluxe)"),
+            ("Volume 2", "Volume 3"),
+            ("Mano", "Maño"),
+            ("R&B", "RandB"),
+        ] {
+            assert_ne!(cle_graphie(a), cle_graphie(b));
+        }
     }
 }

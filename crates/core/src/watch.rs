@@ -170,6 +170,9 @@ fn flush(lib: &Library, pending: &mut Attente) -> Changements {
             Err(e) => warn!(path = %path.display(), error = %e, "suppression impossible"),
         }
     }
+    if let Err(e) = lib.reunir_graphies() {
+        warn!(error = %e, "graphies non réunies");
+    }
     changements
 }
 
