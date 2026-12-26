@@ -3838,3 +3838,41 @@ test("Le trait : il tient compagnie sur l'écran « séparer », et s'efface à 
   await page.click('button.mode[data-mode="ecoute"]');
   await expect(trait).toBeHidden();
 });
+
+test("La fresque : l'univers de l'artiste en cours, ses albums en fleuve, ses influences et ses voisins de son", async ({ page }) => {
+  await page.evaluate(() => {
+    for (const p of window.__DONNEES__.PISTES) if (p.artist === "Les Essais") p.artist_mbid = "mbid-essais";
+    window.__FIXTURES__.artists = [{ name: "Orchestre Témoin", mbid: "mbid-temoin", albums: 1, tracks: 2 }];
+    window.__FIXTURES__.influences_artiste = { qid: "Q1", liste: [
+      { sens: "influence_par", nom: "Les Anciens", mbid: "mbid-anciens" },
+      { sens: "influence_par", nom: "Témoin (Wikidata)", mbid: "mbid-temoin" },
+      { sens: "a_influence", nom: "Les Suivants", mbid: null },
+    ] };
+    window.__FIXTURES__.artistes_proches = [["Orchestre Témoin", 0.93]];
+  });
+  await lireUnAlbum(page);
+  await page.click('[data-vuelib="parcours"]');
+  await page.click('[data-parcours="fresque"]');
+  const vue = page.locator("#parcours-fresque");
+  await expect(vue).toBeVisible();
+  await expect(page.locator("#fresque-titre")).toHaveText("Les Essais");
+  await expect(page.locator("#fresque-ligne")).toContainText("1999 – 2004 · 2 albums chez toi");
+  // Le fleuve : un disque par album, celui qu'on écoute marqué.
+  await expect(vue.locator(".fresque__album")).toHaveCount(2);
+  await expect(vue.locator(".fresque__album--courant")).toHaveText("Premier banc");
+  // D'où il vient : l'artiste de la bibliothèque sous son nom d'ici, en bouton ;
+  // l'autre en simple nom. Ce qu'il a fait naître, à droite.
+  await expect(vue.locator("button.fresque__nom--gauche")).toHaveText("Orchestre Témoin");
+  await expect(vue.locator("span.fresque__nom--gauche")).toHaveText("Les Anciens");
+  await expect(vue.locator("span.fresque__nom--droite")).toHaveText("Les Suivants");
+  await expect(vue.locator(".fresque__voisin")).toHaveText("Orchestre Témoin");
+  // Peinte une fois, puis plus rien ne se redessine.
+  const toile = page.locator("#fresque-canevas");
+  await expect(toile).toHaveAttribute("data-peinte", "1");
+  await expect(toile).toHaveAttribute("data-traits", "6");
+  // Un voisin de son ouvre ses albums.
+  await vue.locator(".fresque__voisin").click();
+  await expect(page.locator("#grille")).toBeVisible();
+  await expect(page.locator("#fil-titre")).toContainText("Orchestre Témoin");
+  expect(await erreursJs(page, erreurs)).toEqual([]);
+});
