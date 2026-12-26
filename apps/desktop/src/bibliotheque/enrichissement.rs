@@ -3,6 +3,8 @@
 //! critiques, Last.fm, liens d'artiste, passe « Compléter ».
 
 use super::*;
+use rusty_music_core::db::{Oeuvres, Version};
+use rusty_music_core::versions::titre_court;
 
 #[derive(Clone, Default, serde::Serialize)]
 #[cfg_attr(test, derive(specta::Type))]
@@ -468,6 +470,183 @@ pub(crate) fn artist_links(
     lib.enregistrer_liens_artiste(&mbid, &liens)
         .map_err(echec)?;
     lib.liens_artiste(&mbid).map_err(echec)
+}
+
+/// Les autres versions d'un morceau dans la bibliothèque (live, acoustique,
+/// remix, démo, même titre chez un autre artiste) — « Autour », au centre du
+/// Parcours. En local seulement ; [`versions_confirmees`] demande ensuite à
+/// MusicBrainz lesquelles sont bien la même chanson.
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn autres_versions(etat: State<Etat>, id: i64) -> Result<Vec<Version>, String> {
+    lire_versions(&etat, id, &Oeuvres::default()).map(montrables)
+}
+
+/// Un même titre très court chez un autre artiste (« Home ») est presque
+/// toujours une autre chanson : il ne se montre que confirmé.
+fn montrables(versions: Vec<Version>) -> Vec<Version> {
+    versions
+        .into_iter()
+        .filter(|v| {
+            v.meme_artiste || v.confirmee || !titre_court(v.piste.title.as_deref().unwrap_or(""))
+        })
+        .collect()
+}
+
+/// Sur sa propre connexion : le balayage des titres ne retient pas l'écoute.
+fn lire_versions(etat: &Etat, id: i64, oeuvres: &Oeuvres) -> Result<Vec<Version>, String> {
+    Library::open(&etat.db)
+        .and_then(|lib| lib.autres_versions(id, rusty_music_analysis::passe::MODELE, oeuvres))
+        .map_err(echec)
+}
+
+/// Morceaux de même titre dont on demande l'œuvre, au plus : une seconde
+/// chacun.
+const HOMONYMES_VERIFIES: usize = 8;
+
+/// Ce que MusicBrainz a déjà répondu, pour la session.
+#[derive(Default)]
+struct MemoireOeuvres {
+    /// Enregistrement → œuvres.
+    oeuvres: HashMap<String, Vec<String>>,
+    /// Œuvre → enregistrements.
+    enregistrements: HashMap<String, Vec<String>>,
+}
+
+/// [`autres_versions`], relue avec les œuvres MusicBrainz : les reprises sont
+/// confirmées, les homonymes écartés, et les reprises d'un autre titre
+/// ajoutées.
+///
+/// **À la demande, en mémoire, pas en base**, comme [`influences_artiste`].
+/// Seuls des identifiants d'enregistrement partent sur le réseau. Une dizaine
+/// de requêtes au plus, une par seconde, l'une après l'autre : le verrou est
+/// tenu tout du long.
+#[tauri::command(async)]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn versions_confirmees(
+    etat: State<Etat>,
+    id: i64,
+    contact: String,
+) -> Result<Vec<Version>, String> {
+    use rusty_music_enrichissement::musicbrainz::Client;
+    static MEMOIRE: Mutex<Option<MemoireOeuvres>> = Mutex::new(None);
+
+    let contact = contact.trim();
+    if !contact.contains('@') {
+        return Err("MusicBrainz demande une adresse de contact valable.".into());
+    }
+    let locales = lire_versions(&etat, id, &Oeuvres::default())?;
+    let Some(depart) = verrou(&etat.lib).enregistrement(id).map_err(echec)? else {
+        return Ok(montrables(locales)); // sans identifiant, rien à demander
+    };
+    let a_verifier: Vec<String> = locales
+        .iter()
+        .filter(|v| !v.meme_artiste)
+        .filter_map(|v| v.enregistrement.clone())
+        .take(HOMONYMES_VERIFIES)
+        .collect();
+
+    let mut garde = verrou(&MEMOIRE);
+    let memoire = garde.get_or_insert_default();
+    let client = Client::new(contact);
+    let oeuvres = croiser_oeuvres(
+        &depart,
+        &a_verifier,
+        |r| demander(&mut memoire.oeuvres, r, || client.oeuvres_enregistrement(r)),
+        |o| {
+            demander(&mut memoire.enregistrements, o, || {
+                client.enregistrements_oeuvre(o)
+            })
+        },
+    )?;
+    drop(garde);
+    lire_versions(&etat, id, &oeuvres).map(montrables)
+}
+
+/// Une réponse déjà en mémoire, ou demandée puis retenue.
+fn demander<E: std::fmt::Display>(
+    memoire: &mut HashMap<String, Vec<String>>,
+    cle: &str,
+    lire: impl FnOnce() -> Result<Vec<String>, E>,
+) -> Result<Vec<String>, String> {
+    if let Some(v) = memoire.get(cle) {
+        return Ok(v.clone());
+    }
+    let v = lire().map_err(|e| e.to_string())?;
+    memoire.insert(cle.to_string(), v.clone());
+    Ok(v)
+}
+
+/// Range les enregistrements : même œuvre que `depart`, ou une autre. Celui
+/// dont MusicBrainz ne connaît pas l'œuvre reste sans réponse.
+fn croiser_oeuvres(
+    depart: &str,
+    a_verifier: &[String],
+    mut oeuvres_de: impl FnMut(&str) -> Result<Vec<String>, String>,
+    mut enregistrements_de: impl FnMut(&str) -> Result<Vec<String>, String>,
+) -> Result<Oeuvres, String> {
+    let mut dit = Oeuvres::default();
+    let siennes = oeuvres_de(depart)?;
+    if siennes.is_empty() {
+        return Ok(dit);
+    }
+    for r in a_verifier {
+        let autres = oeuvres_de(r)?;
+        if autres.iter().any(|o| siennes.contains(o)) {
+            dit.meme.insert(r.clone());
+        } else if !autres.is_empty() {
+            dit.autre.insert(r.clone());
+        }
+    }
+    // Un pot-pourri joue plusieurs œuvres : ses reprises ne sont pas les
+    // versions de ce morceau.
+    if let [seule] = &siennes[..] {
+        dit.meme.extend(enregistrements_de(seule)?);
+    }
+    Ok(dit)
+}
+
+#[cfg(test)]
+mod tests_versions {
+    use super::*;
+
+    #[test]
+    fn les_oeuvres_confirment_ecartent_ou_se_taisent() {
+        let oeuvres = |r: &str| {
+            Ok(match r {
+                "ici" | "reprise" => vec!["w1".to_string()],
+                "homonyme" => vec!["w2".to_string()],
+                _ => vec![],
+            })
+        };
+        let a_verifier = ["reprise", "homonyme", "inconnu"].map(String::from);
+        let dit = croiser_oeuvres("ici", &a_verifier, oeuvres, |o| {
+            assert_eq!(o, "w1");
+            Ok(vec!["ici".into(), "autre-titre".into()])
+        })
+        .unwrap();
+        for r in ["reprise", "autre-titre"] {
+            assert!(dit.meme.contains(r));
+        }
+        assert!(dit.autre.contains("homonyme"));
+        assert!(!dit.meme.contains("inconnu") && !dit.autre.contains("inconnu"));
+
+        // Sans œuvre connue pour le morceau, rien n'est demandé de plus.
+        let dit = croiser_oeuvres("inconnu", &a_verifier, oeuvres, |_| unreachable!()).unwrap();
+        assert!(dit.meme.is_empty() && dit.autre.is_empty());
+    }
+
+    #[test]
+    fn une_reponse_nest_demandee_quune_fois() {
+        let mut memoire = HashMap::new();
+        let lire = || Ok::<_, String>(vec!["w".to_string()]);
+        assert_eq!(demander(&mut memoire, "r", lire).unwrap(), ["w"]);
+        let jamais = || -> Result<Vec<String>, String> { unreachable!() };
+        assert_eq!(demander(&mut memoire, "r", jamais).unwrap(), ["w"]);
+        // Un échec n'est pas retenu.
+        assert!(demander(&mut memoire, "x", || Err("hors ligne")).is_err());
+        assert_eq!(demander(&mut memoire, "x", lire).unwrap(), ["w"]);
+    }
 }
 
 /// Artistes dont les influences restent en mémoire : une écoute d'une soirée.

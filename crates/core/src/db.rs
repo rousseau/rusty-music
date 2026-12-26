@@ -26,6 +26,7 @@ mod pratique;
 mod schema;
 #[cfg(test)]
 mod tests;
+mod versions;
 
 // Les types de chaque domaine restent nommés `db::…` hors du module.
 pub use self::analyse::*;
@@ -41,6 +42,7 @@ pub use self::passes::*;
 pub use self::pistes::*;
 pub use self::pratique::*;
 use self::schema::preparer;
+pub use self::versions::*;
 
 pub struct Library {
     pub conn: Connection,

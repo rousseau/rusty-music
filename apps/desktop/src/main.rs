@@ -1042,6 +1042,8 @@ fn main() {
             popularites,
             artist_links,
             influences_artiste,
+            autres_versions,
+            versions_confirmees,
             toile_influences,
             start_decouvrir,
             decouvrir_state,

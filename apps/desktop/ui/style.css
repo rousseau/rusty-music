@@ -3610,6 +3610,14 @@ button.parcours-autour__artiste:hover { border-color: var(--accent); }
 .parcours-autour__source--lien:hover { color: var(--accent); }
 .parcours-autour__sens { align-self: center; min-width: 140px; color: var(--mut); font-size: 12px; font-style: italic; }
 .parcours-autour__section > .parcours-autour__rangee + .parcours-autour__rangee { margin-top: 8px; }
+/* Les autres versions du morceau (`js/versions.js`). */
+.parcours-version { flex: none; width: 132px; }
+.parcours-version .parcours-autour__pochette { width: 132px; height: 132px; }
+.parcours-version--incertaine .parcours-autour__pochette { opacity: .6; }
+.parcours-version--incertaine:hover .parcours-autour__pochette { opacity: 1; }
+.parcours-version__nature { margin-top: 3px; font-size: 11px; color: var(--accent); }
+.parcours-version--incertaine .parcours-version__nature { color: var(--mut); }
+.parcours-versions__tout { margin-top: 8px; }
 .parcours-autour__note { margin: 0; color: var(--mut); font-size: 12px; }
 
 /* Les racines (`js/racines.js`) : les influences en arbre, dans Autour. Les
