@@ -1,159 +1,194 @@
-// « Pochette » : un paysage dessiné d'un seul trait, qui se forme avec le
-// morceau (26 déc. 2026). Un affichage du Parcours (`parcours.js`).
+// « Pochette » : la pochette redessinée d'un seul trait par la musique (26 déc.
+// 2026). Un affichage du Parcours (`parcours.js`).
 //
-// La plume ne se lève jamais, et sa pointe est l'instant qu'on entend. Elle
-// part du bord gauche et tire la crête : un relief par grand passage, haut où le son
-// est fort ; un passage qui revient ramène le même relief. Le plus fort est le
-// sommet, devant une tache de la couleur de la pochette. Arrivée à droite,
-// elle revient par le sol et ouvre, au pied du sommet, une rivière (en ville,
-// une rue ; en mer, un reflet) : c'est la fin du morceau. Chaque morceau
-// laisse donc un dessin qui n'est qu'à lui.
+// La plume ne se lève jamais, et sa pointe est l'instant qu'on entend.
+//  - Ce qu'elle dessine vient de la pochette : ses contours, reliés entre eux
+//    au plus court. Chaque contour est parcouru deux fois, à l'encre à l'aller,
+//    dans les couleurs de la pochette au retour.
+//  - Comment elle le dessine vient du son : fort, le trait s'épaissit et le
+//    retour hachure la forme à grands gestes ; doux, il ne fait que la doubler.
+//    Un geste par temps (le tempo) ; aigu, il se casse, grave, il s'arrondit. Un
+//    passage qui revient ramène le même geste.
+// Deux morceaux d'un même album donnent donc deux dessins de la même image.
 //
 // Au survol, la suite du trait se devine ; un clic sur le trait va à cet
 // instant.
 //
-// Les passages viennent de `forme_lecture`, comme pour « Dedans ». Hors de la
-// chaîne d'exécution (`main.js`), comme `dedans.js`.
+// Passages et énergie viennent de `forme_lecture`, comme pour « Dedans », le
+// timbre du spectrogramme de la barre de lecture. Hors de la chaîne d'exécution
+// (`main.js`), comme `dedans.js`.
 import { invoke, remonter } from "./socle.js";
-import { alea, borne, doux, entre } from "./plantes.js";
+import { alea, borne, entre } from "./plantes.js";
 
-const CRETE = 0.78; // part du morceau que dure la crête ; le reste est le sol et la rivière
-const RELIEFS = 7; // au plus, sommet compris : au-delà, la crête se tasse et griffonne
+const COTE = 300; // la pochette est lue à cette taille, en pixels
+const ENCRE = 31; // longueur de contours gardée, en côtés de pochette
+const GRAIN = 14; // un gradient plus faible est du grain de photo
 const PRISE = 24; // à cette distance du trait, en pixels, on le vise encore
+const FREMIT = 70; // points derrière la plume qui vibrent encore
 
 const etat = {
   chemin: null, forme: null, attend: false,
-  cle: "", dessin: null, // le trait complet, pour une taille et une ambiance
-  teinte: "", teinteDe: null, teinteM: null,
+  lue: null, // ce qu'on a tiré de la pochette : { img, contours, relief… }
+  cle: "", dessin: null, // le trait complet, pour une taille, une ambiance et un son
+  toile: null, pose: 0, // le trait déjà sec, et jusqu'où
   plume: 0, vue: 0, // où en est la plume, et quand on l'a vue pour la dernière fois
   survol: null, presence: 0,
 };
 
-/* ------------------------------------------------------------ les reliefs */
+/* ---------------------------------------------------- lire la pochette */
 
-// Un relief est une suite de points : en largeur, 0 et 1 sont les bords de sa
-// place (il peut en déborder, pour passer devant son voisin) ; en hauteur, 1
-// est son sommet. Un troisième terme vrai fait un angle vif. Il finit au-dessus
-// du sol : la plume enchaîne. `r(k)` : ses hasards, de 0 à 1.
+/// Un flou gaussien court, sur un canal.
+function flouter(v, n) {
+  const N = [0.06, 0.24, 0.4, 0.24, 0.06], a = new Float32Array(v.length), b = new Float32Array(v.length);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let s = 0;
+    for (let k = -2; k <= 2; k++) s += N[k + 2] * v[y * n + borne(x + k, 0, n - 1)];
+    a[y * n + x] = s;
+  }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let s = 0;
+    for (let k = -2; k <= 2; k++) s += N[k + 2] * a[borne(y + k, 0, n - 1) * n + x];
+    b[y * n + x] = s;
+  }
+  return b;
+}
 
-const colline = (r) => {
-  const s = entre(0.42, 0.56, r(1));
-  return [[s * 0.5, 0.6], [s * 0.82, 0.94], [s, 1], [s + 0.13, 0.92], [s + 0.28, 0.6], [1, entre(0.2, 0.36, r(2))]];
-};
-/// La descente se noue en bas, puis repart devant.
-const nouee = (r) => {
-  const s = entre(0.36, 0.44, r(1)), l = entre(0.14, 0.2, r(2)), y = entre(0.04, 0.14, r(3));
-  return [[s * 0.5, 0.58], [s * 0.82, 0.94], [s, 1], [s + 0.13, 0.92], [s + 0.31, 0.62], [0.95, y + 0.26], [0.965, y + 0.1], [0.965 - l * 0.4, y], [0.965 - l, y + 0.1], [0.965 - l * 0.8, y + 0.28], [0.98, y + 0.4]];
-};
-/// Le haut s'enroule avant de redescendre.
-const crochet = (r) => {
-  const s = entre(0.4, 0.5, r(1)), y = entre(0.5, 0.62, r(2));
-  return [[s * 0.45, 0.5], [s * 0.8, 0.9], [s + 0.04, 1], [s + 0.17, 0.9], [s + 0.18, y + 0.1], [s + 0.09, y], [s + 0.015, y + 0.08], [s + 0.07, y + 0.22], [s + 0.24, y + 0.16], [s + 0.38, 0.36], [1, 0.22]];
-};
-/// Deux bosses, la seconde passe devant la première.
-const double = (r) => {
-  const c = entre(0.55, 0.78, r(1));
-  return [[0.12, 0.55], [0.27, 0.96], [0.35, 1], [0.44, 0.88], [0.53, 0.5], [0.52, 0.2], [0.42, 0.1], [0.36, 0.24], [0.46, c * 0.72], [0.62, c], [0.74, c * 0.94], [0.88, c * 0.5], [1, 0.2]];
-};
-/// Le sommet : un épaulement qui se replie, puis l'arête, puis le long versant.
-const epaule = (r) => {
-  const s = entre(0.46, 0.54, r(1)), e = entre(0.52, 0.72, r(2));
-  return [[0.1, 0.3], [0.19, e * 0.86], [0.26, e], [0.325, e * 0.9], [0.34, e * 0.62], [0.29, e * 0.44], [0.235, e * 0.5], [0.24, e * 0.7], [0.33, e * 1.06], [s, 1, true],
-    [s + 0.07, 0.83], [s + 0.13, 0.74], [s + 0.17, 0.6], [s + 0.27, 0.36], [s + 0.38, 0.15], [1, 0.07]];
-};
-/// Le même massif, vu de l'autre versant.
-const versant = (r) => epaule(r).map(([u, v, vif]) => [1 - u, v, vif]).reverse();
-/// Deux cimes, un col entre elles où la plume fait un tour.
-const cimes = (r) => {
-  const c = entre(0.62, 0.8, r(1));
-  return [[0.1, 0.2], [0.2, 0.5], [0.26, 0.58], [0.38, 1, true], [0.45, 0.8], [0.52, 0.52], [0.53, 0.36], [0.47, 0.28], [0.41, 0.36], [0.45, 0.5], [0.56, 0.58], [0.68, c, true],
-    [0.75, c * 0.72], [0.8, c * 0.6], [0.9, 0.2], [1, 0.07]];
-};
-const SOMMETS = [epaule, versant, cimes];
-const sommet = (r) => SOMMETS[Math.floor(r(11) * SOMMETS.length)](r);
-/// Une vague : sa crête s'enroule, puis le creux.
-const vague = (r) => {
-  const d = entre(-0.05, 0.04, r(1));
-  return [[0.2, 0.16], [0.37 + d, 0.5], [0.5 + d, 0.86], [0.64 + d, 1], [0.79 + d, 0.94], [0.86 + d, 0.75], [0.79 + d, 0.6], [0.69 + d, 0.64], [0.7 + d, 0.77], [0.78 + d, 0.76], [0.75 + d, 0.5], [0.78 + d, 0.22], [0.9, 0.08], [1, 0.1]];
-};
-/// Une houle qui roule sans se briser.
-const houle = (r) => {
-  const c = entre(0.7, 0.95, r(1));
-  return [[0.13, 0.55], [0.26, 1], [0.38, 0.92], [0.42, 0.55], [0.34, 0.3], [0.27, 0.42], [0.36, 0.62], [0.52, 0.3], [0.62, 0.5], [0.72, c], [0.83, c * 0.8], [0.9, 0.35], [1, 0.12]];
-};
-/// Des toits serrés, comme on longe une rue.
-const toits = (r) => {
-  const P = [], h = [0, 1, 2].map((k) => entre(0.5, 1, r(k + 3))), l = [0, entre(0.28, 0.4, r(1)), entre(0.6, 0.72, r(2)), 1];
-  for (let k = 0; k < 3; k++) P.push([l[k], h[k] * 0.72, true], [(l[k] + l[k + 1]) / 2, h[k], true], [l[k + 1], h[k] * 0.72, true]);
-  return P;
-};
-const immeubles = (r) => {
-  const a = entre(0.36, 0.5, r(1)), b = entre(0.72, 0.8, r(2)), h = entre(0.5, 0.72, r(3));
-  return [[0, 0.86, true], [a * 0.3, 0.86, true], [a * 0.3, 1, true], [a * 0.7, 1, true], [a * 0.7, 0.86, true], [a, 0.86, true], [a, h, true], [b, h, true], [b, h * 0.72, true], [1, h * 0.72, true]];
-};
-const dome = (r) => {
-  const h = entre(0.42, 0.52, r(1));
-  return [[0, h, true], [0.18, h, true], [0.2, h + 0.18], [0.36, h + 0.34], [0.48, 0.86, true], [0.5, 1, true], [0.52, 0.86, true], [0.64, h + 0.34], [0.8, h + 0.18], [0.82, h, true], [1, h, true]];
-};
-/// Le sommet d'une ville : une tour à étages, une boucle pour l'horloge.
-const tour = () =>
-  [[0, 0.3, true], [0.24, 0.3, true], [0.24, 0.46, true], [0.33, 0.46, true], [0.33, 0.74, true], [0.29, 0.74, true], [0.5, 1, true], [0.71, 0.74, true], [0.67, 0.74, true],
-    [0.67, 0.66], [0.58, 0.67], [0.46, 0.685], [0.41, 0.64], [0.46, 0.585], [0.56, 0.59], [0.585, 0.64], [0.54, 0.685], [0.6, 0.67], [0.67, 0.6], [0.67, 0.46, true], [0.76, 0.46, true], [0.76, 0.3, true], [1, 0.3, true]];
-
-// Un lieu par ambiance (`monde`) : ses reliefs et son sommet. `ampleur` : la
-// largeur de la place du sommet, en part de sa hauteur.
-const LIEUX = {
-  montagne: { reliefs: [nouee, colline, crochet, double], sommet, ampleur: 1.35 },
-  ville: { reliefs: [toits, immeubles, dome], sommet: tour, ampleur: 0.62, droit: true },
-  mer: { reliefs: [vague, houle, vague, colline], sommet: vague, ampleur: 1.5, reflet: true },
-};
-const lieuDe = (m) => LIEUX[{ ville: "ville", papiers: "ville", mer: "mer", abysses: "mer" }[m.monde] ?? "montagne"];
-
-/* -------------------------------------------------------------- le trait */
-
-/// Une courbe souple par les points, un tous les 3 pixels environ. Un point
-/// marqué coupe la courbe : l'angle y reste vif. `avant` et `apres` : les points
-/// voisins, pour que deux tronçons se suivent sans cassure.
-function courbe(pts, avant, apres) {
-  const S = [];
-  let debut = 0;
-  for (let i = 1; i < pts.length; i++) {
-    if (!pts[i][2] && i < pts.length - 1) continue;
-    const Q = pts.slice(debut, i + 1);
-    for (let k = 0; k < Q.length - 1; k++) {
-      const p1 = Q[k], p2 = Q[k + 1], p0 = Q[k - 1] ?? (debut || Q[0][2] ? p1 : avant ?? p1), p3 = Q[k + 2] ?? (i < pts.length - 1 || p2[2] ? p2 : apres ?? p2);
-      const d = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]), n = Math.max(1, Math.ceil(d / 3));
-      // Tangentes bornées par la longueur du tronçon : pas de dépassement.
-      const tan = (a, b, da, db) => {
-        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, f = Math.min(d, (da + db) / 2) / l;
-        return [(b[0] - a[0]) * f, (b[1] - a[1]) * f];
-      };
-      const da = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || d, db = Math.hypot(p3[0] - p2[0], p3[1] - p2[1]) || d;
-      const t1 = tan(p0, p2, da, d), t2 = tan(p1, p3, d, db);
-      for (let j = 0; j < n; j++) {
-        const u = j / n, u2 = u * u, u3 = u2 * u;
-        const a = 2 * u3 - 3 * u2 + 1, b = u3 - 2 * u2 + u, c = 3 * u2 - 2 * u3, e = u3 - u2;
-        S.push([a * p1[0] + b * t1[0] + c * p2[0] + e * t2[0], a * p1[1] + b * t1[1] + c * p2[1] + e * t2[1]]);
+/// Les contours de l'image (gradient, amincis, puis suivis), du plus marqué au
+/// moins marqué, et sa saillance : ce qui n'a pas la couleur du bord.
+function lire(img) {
+  const n = COTE, c = document.createElement("canvas");
+  c.width = c.height = n;
+  const g = c.getContext("2d", { willReadFrequently: true }), t = Math.min(img.width, img.height);
+  g.drawImage(img, (img.width - t) / 2, (img.height - t) / 2, t, t, 0, 0, n, n);
+  const px = g.getImageData(0, 0, n, n).data;
+  const canaux = [0, 1, 2].map((k) => flouter(flouter(Float32Array.from({ length: n * n }, (_, i) => px[i * 4 + k]), n), n));
+  // Le gradient : le plus fort des trois canaux.
+  const force = new Float32Array(n * n), sens = new Uint8Array(n * n);
+  for (let y = 3; y < n - 3; y++) for (let x = 3; x < n - 3; x++) {
+    const i = y * n + x;
+    for (const v of canaux) {
+      const dx = v[i + 1] - v[i - 1] + (v[i + 1 - n] - v[i - 1 - n] + v[i + 1 + n] - v[i - 1 + n]) / 2;
+      const dy = v[i + n] - v[i - n] + (v[i + n - 1] - v[i - n - 1] + v[i + n + 1] - v[i - n + 1]) / 2, f = Math.hypot(dx, dy);
+      if (f > force[i]) {
+        force[i] = f;
+        sens[i] = Math.round((Math.atan2(dy, dx) / Math.PI) * 4 + 8) % 4;
       }
     }
-    debut = i;
   }
-  S.push(pts.at(-1).slice(0, 2));
-  return S;
+  const pas = [1, n + 1, n, n - 1], crete = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) if (force[i] && force[i] >= force[i - pas[sens[i]]] && force[i] > force[i + pas[sens[i]]]) crete[i] = force[i];
+  // Les seuils suivent l'image, au-dessus du grain ; une pochette pâle, qui n'a
+  // presque rien au-dessus, garde ce qu'elle a.
+  const tri = crete.filter((v) => v > 0).sort(), plus = tri[Math.floor(tri.length * 0.77)] ?? 0;
+  const francs = tri.filter((v) => v > GRAIN).length, haut = francs > 5 * n ? Math.max(GRAIN, plus) : Math.max(4, tri.at(-5 * n) ?? 0, plus), bas = haut * 0.34;
+  const vus = new Uint8Array(n * n), contours = [], voisins = [1, n, -1, -n, n + 1, n - 1, -n + 1, -n - 1];
+  const suivre = (i) => {
+    const L = [];
+    for (;;) {
+      const j = voisins.map((d) => i + d).filter((k) => !vus[k] && crete[k] > bas).sort((a, b) => crete[b] - crete[a])[0];
+      if (j == null) return L;
+      vus[i = j] = 1;
+      L.push(i);
+    }
+  };
+  for (const i of [...crete.keys()].filter((k) => crete[k] > haut).sort((a, b) => crete[b] - crete[a])) {
+    if (vus[i]) continue;
+    vus[i] = 1;
+    const L = [...suivre(i).reverse(), i];
+    L.push(...suivre(i));
+    if (L.length < 16) continue;
+    const pts = L.map((k) => [k % n, Math.floor(k / n)]), ferme = pts.length > 20 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 4;
+    // Lissé le long du trait : la main ne suit pas les pixels.
+    const S = pts.map((_, k) => {
+      let x = 0, y = 0, s = 0;
+      for (let d = -7; d <= 7; d++) {
+        const q = ferme ? (k + d + pts.length) % pts.length : borne(k + d, 0, pts.length - 1), p = Math.exp(-d * d / 16);
+        x += pts[q][0] * p; y += pts[q][1] * p; s += p;
+      }
+      return [x / s / n, y / s / n];
+    });
+    contours.push({ pts: S, ferme, poids: L.reduce((a, k) => a + crete[k], 0) / Math.sqrt(L.length) });
+  }
+  contours.sort((a, b) => b.poids - a.poids);
+  let reste = ENCRE * n;
+  const gardes = contours.filter((k) => (reste -= k.pts.length) > 0 || reste + k.pts.length > 0);
+  // La couleur du bord, par canal au milieu du tri ; la saillance s'en écarte.
+  const bord = [...Array(n * 4).keys()].map((k) => [k % n, n * (n - 1) + (k % n), (k % n) * n, (k % n) * n + n - 1][Math.floor(k / n)]);
+  const fond = canaux.map((v) => bord.map((k) => v[k]).sort((a, b) => a - b)[2 * n]);
+  const saille = Float32Array.from({ length: n * n }, (_, i) => borne(Math.hypot(...canaux.map((v, k) => v[i] - fond[k])) / 150));
+  return { img, contours: gardes, saille, canaux };
 }
 
-/// Une ville tirée à la règle serait froide : les droites flottent un peu, les
-/// angles s'arrondissent. Les bouts ne bougent pas, les tronçons se suivent.
-function alaMain(S, g) {
-  const n = S.length - 1, R = 1;
-  return S.map(([x, y], i) => {
-    const r = Math.min(R, i, n - i), tenu = Math.min(1, i / 12, (n - i) / 12);
-    let sx = 0, sy = 0;
-    for (let k = i - r; k <= i + r; k++) [sx, sy] = [sx + S[k][0], sy + S[k][1]];
-    const flotte = (d) => (Math.sin(x * 0.045 + y * 0.06 + g + d) + 0.6 * Math.sin(x * 0.11 - y * 0.13 + g * 2 + d)) * 1.2 * tenu;
-    return [sx / (2 * r + 1) + flotte(0), sy / (2 * r + 1) + flotte(2)];
-  });
+/// Le chemin d'une seule plume par tous les contours : chacun s'accroche au
+/// déjà-tracé par le lien le plus court, et on les visite de proche en proche.
+/// Rend des étapes { x, y, sorte } : "lien", "encre" (l'aller) ou "retour".
+function relier(contours) {
+  const libres = contours.map((c, k) => ({ ...c, k, enfants: [], d: Infinity, de: null, ici: 0 }));
+  if (!libres.length) return [];
+  // On part du contour le plus à gauche.
+  const gauche = (c) => Math.min(...c.pts.map((p) => p[0]));
+  let c = libres.reduce((a, b) => (gauche(b) < gauche(a) ? b : a));
+  const racine = c;
+  c.ici = c.pts.reduce((m, p, i) => (p[0] < c.pts[m][0] ? i : m), 0);
+  const reste = new Set(libres);
+  for (;;) {
+    reste.delete(c);
+    if (!reste.size) break;
+    let suivant = null;
+    for (const o of reste) {
+      for (let i = 0; i < o.pts.length; i += 3) for (let j = 0; j < c.pts.length; j += 3) {
+        const d = (o.pts[i][0] - c.pts[j][0]) ** 2 + (o.pts[i][1] - c.pts[j][1]) ** 2;
+        if (d < o.d) Object.assign(o, { d, de: [c, j], ici: i });
+      }
+      if (!suivant || o.d < suivant.d) suivant = o;
+    }
+    suivant.de[0].enfants.push([suivant.de[1], suivant]);
+    c = suivant;
+  }
+  const P = [], pile = [];
+  const pose = ([x, y], sorte) => P.push({ x, y, sorte });
+  // Sans récursion : une pochette chargée a des centaines de contours.
+  const etapes = (o) => {
+    const n = o.pts.length, E = [], vus = new Set();
+    const va = (i, sorte) => {
+      E.push([i, sorte]);
+      if (!vus.has(i)) {
+        vus.add(i);
+        for (const [j, e] of o.enfants) if (j === i) E.push([i, e]);
+      }
+    };
+    if (o.ferme) {
+      for (let k = 0; k <= n; k++) va((o.ici + k) % n, "encre");
+      for (let k = n - 1; k >= 0; k--) va((o.ici + k) % n, "retour");
+      return E;
+    }
+    const court = o.ici < n / 2 ? -1 : 1, bout = (s) => (s < 0 ? 0 : n - 1);
+    for (const s of [court, -court]) {
+      for (let i = o.ici; s < 0 ? i >= bout(s) : i <= bout(s); i += s) va(i, "encre");
+      for (let i = bout(s); i !== o.ici; i -= s) va(i, "retour");
+    }
+    va(o.ici, "retour");
+    return E;
+  };
+  pile.push({ o: racine, E: etapes(racine), k: 0 });
+  while (pile.length) {
+    const h = pile.at(-1);
+    if (h.k >= h.E.length) {
+      pile.pop();
+      if (pile.length) pose(pile.at(-1).o.pts[h.o.de[1]], "lien");
+      continue;
+    }
+    const [i, quoi] = h.E[h.k++];
+    if (typeof quoi === "string") pose(h.o.pts[i], quoi);
+    else {
+      pose(quoi.pts[quoi.ici], "lien");
+      pile.push({ o: quoi, E: etapes(quoi), k: 0 });
+    }
+  }
+  return P;
 }
+
+/* -------------------------------------------------- écouter le morceau */
 
 /// Un nombre par morceau : deux morceaux ne tirent pas les mêmes hasards.
 const graineDe = (texte) => {
@@ -162,152 +197,112 @@ const graineDe = (texte) => {
   return n / 7;
 };
 
-/// Les passages, avec leur force (0 à 1). Sans forme, dix passages réguliers.
-function passagesDe(forme, graine) {
-  const L = forme?.passages?.length
-    ? forme.passages.map((p) => ({ a: p.debut_s / forme.duree_s, b: Math.min(1, p.fin_s / forme.duree_s), famille: p.famille }))
-    : Array.from({ length: 10 }, (_, k) => ({ a: k / 10, b: (k + 1) / 10, famille: Math.floor(alea(graine, k) * 6) }));
-  const v = forme?.energie ?? [];
-  for (const [i, p] of L.entries()) {
-    const son = v.slice(Math.floor(p.a * v.length), Math.max(1, Math.ceil(p.b * v.length)));
-    p.force = son.length ? son.reduce((a, b) => a + b, 0) / son.length : alea(graine, i + 40);
-  }
-  const f = L.map((p) => p.force), bas = Math.min(...f), haut = Math.max(...f);
-  for (const p of L) p.force = haut - bas > 1e-6 ? (p.force - bas) / (haut - bas) : 0.5;
-  return L;
-}
-
-/// Réunit les passages voisins les plus courts jusqu'à n'en garder que `n` ;
-/// un groupe garde la musique du plus long.
-function reunir(L, n) {
-  L = L.map((p) => ({ ...p }));
-  while (L.length > n) {
-    let k = 0;
-    const duree = (i) => L[i + 1].b - L[i].a - (L[i].famille === L[i + 1].famille ? 0.04 : 0);
-    for (let i = 1; i < L.length - 1; i++) if (duree(i) < duree(k)) k = i;
-    const [p, q] = [L[k], L[k + 1]], a = p.b - p.a, b = q.b - q.a;
-    L.splice(k, 2, { a: p.a, b: q.b, famille: a >= b ? p.famille : q.famille, force: (p.force * a + q.force * b) / (a + b) });
-  }
-  return L;
-}
-
-/// Le dessin entier, d'avance : les points du trait, l'instant de chacun, et
-/// la tache de couleur derrière le sommet.
-function tracer(W, H, forme, m, graine) {
-  const etroit = W < 620, sol = H * (etroit ? 0.68 : 0.66), haut = Math.min(H * 0.46, W * 0.62), lieu = lieuDe(m);
-  const L = reunir(passagesDe(forme, graine).filter((p) => p.a < CRETE - 0.02).map((p) => ({ ...p, b: Math.min(CRETE, p.b) })), etroit ? RELIEFS - 2 : RELIEFS);
-  // Le sommet : le plus fort, loin des bords.
-  const milieu = (p) => (p.a + p.b) / 2 / CRETE;
-  const roi = L.reduce((x, p) => (p.force - Math.abs(milieu(p) - 0.55) * 1.6 > x.force - Math.abs(milieu(x) - 0.55) * 1.6 ? p : x));
-  // Le sommet prend ses aises ; le reste se partage selon la durée, adoucie.
-  const marge = W * 0.06, place = Math.min(haut * lieu.ampleur, W * 0.36);
-  const poids = L.map((p) => (p === roi ? 0 : 0.25 + Math.sqrt(p.b - p.a))), total = poids.reduce((a, b) => a + b, 0) || 1;
-  const T = []; // les tronçons : { pts, a, b }
-  const especes = new Map();
-  let x = marge, pied = W / 2;
-  T.push({ pts: [[-6, sol], [marge * 0.4, sol - 1], [marge * (lieu.droit ? 1 : 0.8), sol - (lieu.droit ? 0 : 3), lieu.droit]], a: 0, b: Math.min(0.012, L[0].b / 3) });
-  const crete = [];
-  L.forEach((p, i) => {
-    const l = p === roi ? place : (poids[i] / total) * (W - 2 * marge - place), g = graine + p.famille * 13.7;
-    if (!especes.has(p.famille)) especes.set(p.famille, lieu.reliefs[(especes.size + Math.floor(graine)) % lieu.reliefs.length]);
-    const bord = Math.sin(Math.PI * borne((x + l / 2) / W)) ** 0.8;
-    const h = p === roi ? haut : Math.min(haut * entre(0.26, 0.68, p.force) * entre(0.55, 1, bord), l * (lieu.droit ? 1.7 : 0.92));
-    // Au bord droit, pas de nœud : la plume descend rejoindre le sol.
-    const suite = especes.get(p.famille), relief = p === roi ? lieu.sommet : suite === nouee && i === L.length - 1 ? colline : suite;
-    crete.push({ p, pts: relief((k) => alea(g, k)).map(([u, v, vif]) => [x + u * l, sol - v * h, vif]) });
-    if (p === roi) pied = x + l * 0.5;
-    x += l;
-  });
-  // Une seule courbe pour toute la crête, partagée ensuite par passage : les
-  // raccords sont aussi souples que le reste.
-  crete.forEach(({ p, pts }, i) => {
-    const avant = i ? crete[i - 1].pts : T[0].pts, apres = crete[i + 1]?.pts[0] ?? [x + marge * 0.2, sol];
-    if (i === crete.length - 1) pts.push(...(lieu.droit ? [[x, sol, true]] : [[x + marge * 0.35, sol - 3], [x + marge * 0.6, sol]]));
-    T.push({ pts: [avant.at(-1), ...pts], avant: avant.at(-2), apres, a: Math.max(p.a, T.at(-1).b), b: p.b });
-  });
-  // Le retour : à droite, puis par le sol jusqu'au pied du sommet.
-  const fin = Math.max(T.at(-1).b, CRETE - 0.001), t = (u) => entre(fin, 1, u), bas = H - sol, r = (k) => alea(graine, k + 70);
-  T.push({ pts: [lieu.droit ? [x, sol] : [x + marge * 0.6, sol], [W - marge * 0.25, sol + 1], [W - marge * 0.12, sol + bas * 0.025], [W - marge * 0.45, sol + bas * 0.055], [entre(W, pied, 0.4), sol + bas * 0.045], [pied + W * 0.03, sol + bas * 0.04]], a: t(0), b: t(0.18) });
-  const eau = [];
-  const depart = T.at(-1).pts.at(-1);
-  if (!lieu.reflet) {
-    // Une rivière : la rive droite descend, la rive gauche remonte.
-    const n = 5, A = Math.min(W * 0.13, bas * 0.75), sens = r(1) < 0.5 ? 1 : -1, rive = (k, cote) => {
-      const u = k / n, v = u ** 1.45;
-      return [pied + sens * A * entre(0.35, 1, u) * (k % 2 ? 1 : -1) * entre(0.7, 1.1, r(k)) * (k ? 1 : 0.1) + cote * entre(W * 0.006, Math.min(W * 0.075, bas * 0.42), v), sol + bas * entre(0.05, 0.9, v)];
-    };
-    eau.push(depart);
-    for (let k = 0; k <= n; k++) eau.push(rive(k, 1));
-    const [dx, dy] = rive(n, 1), [gx, gy] = rive(n, -1);
-    // En bas, deux rides la traversent.
-    eau.push([entre(dx, gx, 0.2), dy + bas * 0.03], [entre(dx, gx, 0.62), dy - bas * 0.035], [entre(dx, gx, 0.36), dy - bas * 0.06], [entre(dx, gx, 0.6), dy + bas * 0.015], [gx, gy]);
-    for (let k = n - 1; k >= 0; k--) eau.push(rive(k, -1));
-  } else {
-    // Un reflet : des lacets qui s'élargissent, puis la plume remonte au milieu.
-    const n = 7;
-    eau.push(depart);
-    for (let k = 0; k < n; k++) {
-      const v = ((k + 0.6) / n) ** 1.2, l = W * entre(0.035, 0.12, Math.sin(Math.PI * borne(v * 0.9 + 0.08))) * entre(0.7, 1.15, r(k)), cote = k % 2 ? 1 : -1;
-      eau.push([pied + cote * l, sol + bas * entre(0.08, 0.82, v)], [pied + cote * l * 0.86, sol + bas * (entre(0.08, 0.82, v) + 0.035)]);
+/// Ce que la musique dit à la main, à l'instant `f` : `fort`, `aigu` (0 à 1),
+/// `famille` du passage.
+function oreille(forme, spectre) {
+  const v = forme?.energie ?? [], haut = Math.max(1, ...v), n = spectre?.largeur ?? 0;
+  const aigus = Array.from({ length: n }, (_, x) => {
+    let s = 0, t = 1e-6;
+    for (let y = 0; y < spectre.hauteur; y++) {
+      const p = spectre.pixels[y * n + x];
+      s += p * (1 - y / spectre.hauteur);
+      t += p;
     }
-    eau.pop(); // le dernier lacet file vers la rive
-    eau.push([pied - W * 0.15, sol + bas * 0.84], [pied - W * 0.2, sol + bas * 0.6], [pied - W * 0.13, sol + bas * 0.34], [pied - W * 0.17, sol + bas * 0.14]);
-  }
-  T.push({ pts: eau, a: t(0.18), b: t(0.86) });
-  const f = eau.at(-1);
-  T.push({ pts: [f, [f[0] - W * 0.02, sol + bas * 0.03], [entre(f[0], 0, 0.35), sol + bas * 0.045], [entre(f[0], 0, 0.75), sol + bas * 0.03], [-6, sol + bas * 0.035]], a: t(0.86), b: 1 });
-
-  // Le trait échantillonné ; dans un tronçon, la plume va d'un pas égal.
-  const P = [];
-  for (const { pts, avant, apres, a, b } of T) {
-    const S = lieu.droit && pts !== eau ? alaMain(courbe(pts, avant, apres), graine) : courbe(pts, avant, apres), cumul = [0];
-    for (let i = 1; i < S.length; i++) cumul.push(cumul[i - 1] + Math.hypot(S[i][0] - S[i - 1][0], S[i][1] - S[i - 1][1]));
-    S.forEach(([px, py], i) => (i || !P.length) && P.push({ x: px, y: py, f: entre(a, b, cumul[i] / (cumul.at(-1) || 1)) }));
-  }
-  return { P, tache: { x: pied + place * 0.1, y: sol - haut * 0.5, l: Math.max(place, haut * 0.8) * 0.46, h: haut * 0.46, a: roi.a, b: roi.b, g: graine } };
+    return s / t;
+  });
+  const tri = [...aigus].sort((a, b) => a - b), bas = tri[Math.floor(n * 0.1)] ?? 0, large = Math.max(0.02, (tri[Math.floor(n * 0.9)] ?? 1) - bas);
+  const passages = forme?.passages ?? [];
+  return (f) => {
+    const i = Math.min(v.length - 1, Math.floor(f * v.length)), p = passages.find((q) => f * forme.duree_s < q.fin_s);
+    // L'énergie lissée sur une seconde et demie, telle quelle : un morceau doux reste doux.
+    const e = v.length ? (v[i] + (v[i - 1] ?? v[i]) + (v[i + 1] ?? v[i])) / 3 / haut : 0.45;
+    return { fort: e, aigu: n ? borne((aigus[Math.min(n - 1, Math.floor(f * n))] - bas) / large) : 0.5, famille: p?.famille ?? Math.floor(f * 8) };
+  };
 }
 
-/* ------------------------------------------------------------ la couleur */
+/* ------------------------------------------------------------- le trait */
 
-/// La couleur qui marque la pochette : répandue, vive, et loin du papier. Sans
-/// pochette, l'accent de l'ambiance.
-function couleurDe(img, m) {
-  if (!img) return m.accent;
-  const T = 24, c = document.createElement("canvas");
-  c.width = c.height = T;
-  const g = c.getContext("2d", { willReadFrequently: true });
-  g.drawImage(img, 0, 0, T, T);
-  const px = g.getImageData(0, 0, T, T).data, tas = new Map();
-  for (let i = 0; i < px.length; i += 4) {
-    const [r, v, b] = [px[i], px[i + 1], px[i + 2]], cle = `${r >> 6}:${v >> 6}:${b >> 6}`, vif = (Math.max(r, v, b) - Math.min(r, v, b)) / 255;
-    const s = tas.get(cle) ?? { r: 0, v: 0, b: 0, n: 0, poids: 0 };
-    s.r += r; s.v += v; s.b += b; s.n++; s.poids += 0.15 + vif;
-    tas.set(cle, s);
-  }
-  const fond = [1, 3, 5].map((k) => parseInt(m.fond.slice(k, k + 2), 16));
-  const note = (s) => s.poids * (0.15 + Math.hypot(s.r / s.n - fond[0], s.v / s.n - fond[1], s.b / s.n - fond[2]) / 441);
-  const s = [...tas.values()].reduce((a, b) => (note(b) > note(a) ? b : a));
-  return `rgb(${Math.round(s.r / s.n)} ${Math.round(s.v / s.n)} ${Math.round(s.b / s.n)})`;
+/// Une couleur de la pochette, avivée, et tenue assez loin du papier pour se
+/// lire : plus sombre sur un papier clair, plus claire sur un papier sombre.
+function lisible(c, fond) {
+  const l = (v) => v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11, moyen = l(c), papier = l(fond), clair = papier > 127;
+  c = c.map((v) => borne(moyen + (v - moyen) * 1.6, 0, 255));
+  for (let k = 0; k < 12 && (clair ? l(c) > papier - 88 : l(c) < papier + 88); k++) c = c.map((v) => (clair ? v * 0.9 : v + (255 - v) * 0.1));
+  return c;
 }
+const rvb = (c) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16));
 
-/// Une tache de couleur, posée un peu à côté du trait, comme un lavis.
-function tacher(g, t, teinte, venu) {
-  if (venu <= 0) return;
-  const n = 9, R = [];
-  for (let k = 0; k < n; k++) {
-    const a = (k / n) * 2 * Math.PI, d = entre(0.78, 1.14, alea(t.g, k + 20)) * entre(0.6, 1, venu);
-    R.push([t.x + t.l * 0.12 + Math.cos(a) * t.l * d, t.y + Math.sin(a) * t.h * d]);
+/// Le dessin entier, d'avance : `P`, les points du trait dans l'ordre, chacun
+/// avec son instant, son épaisseur et sa couleur.
+function tracer(W, H, { lue, forme, spectre, bpm, vif, m, graine }) {
+  // Le dessin remplit sa place, même si l'image n'occupe qu'un coin de la pochette.
+  const etroit = W < 620, xs = lue.contours.flatMap((c) => c.pts.map((p) => p[0])), ys = lue.contours.flatMap((c) => c.pts.map((p) => p[1]));
+  const bornes = (v) => v.reduce(([a, b], x) => [Math.min(a, x), Math.max(b, x)], [1, 0]), [x0, x1] = bornes(xs), [y0, y1] = bornes(ys);
+  const large = etroit ? W * 0.86 : W * 0.64, haut = etroit ? H * 0.64 : H * 0.86;
+  const S = Math.min(large / Math.max(0.1, x1 - x0), haut / Math.max(0.1, y1 - y0), Math.min(large, haut) * 1.7);
+  const X = (etroit ? W / 2 : W - Math.max(28, W * 0.045) - Math.max(large * 0.86, (x1 - x0) * S) / 2) - ((x0 + x1) / 2) * S;
+  const Y = (etroit ? H - 22 - haut / 2 : H / 2) - ((y0 + y1) / 2) * S;
+  const base = relier(lue.contours), entend = oreille(forme, spectre), fond = rvb(m.fond), n = COTE;
+  if (!base.length) return null;
+  // Un point par pixel, pour que les gestes restent ronds. `tour` : la longueur
+  // faite d'une traite, à l'aller ou au retour ; un lien prend un peu de ventre.
+  const L = [];
+  let tour = -1, avant = null;
+  for (const p of base) {
+    if (!avant || p.sorte !== avant.sorte) tour++;
+    const q = avant ?? p, d = Math.hypot(p.x - q.x, p.y - q.y), N = Math.max(1, Math.round(d * S));
+    // Le ventre est du même côté à l'aller et au retour : le lien ne se dédouble pas.
+    const ventre = p.sorte === "lien" ? Math.min(0.12, d) * 0.14 * (p.x + p.y > q.x + q.y ? 1 : -1) : 0;
+    for (let k = 1; k <= N; k++) {
+      const u = k / N, v = Math.sin(Math.PI * u) * ventre;
+      L.push({ x: entre(q.x, p.x, u) - ((p.y - q.y) / (d || 1)) * v, y: entre(q.y, p.y, u) + ((p.x - q.x) / (d || 1)) * v, sorte: p.sorte, tour });
+    }
+    avant = p;
   }
-  g.globalAlpha = 0.42 * venu;
-  g.fillStyle = teinte;
-  g.beginPath();
-  for (let k = 0; k <= n; k++) {
-    const p = R[k % n], q = R[(k + 1) % n], c = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    if (k) g.quadraticCurveTo(p[0], p[1], c[0], c[1]);
-    else g.moveTo(c[0], c[1]);
-  }
-  g.fill();
-  g.globalAlpha = 1;
+  // L'instant de chaque point : la plume va d'un pas égal, plus vite sur les liens.
+  let tout = 0;
+  for (const p of L) p.t = tout += p.sorte === "lien" ? 0.4 : 1;
+  const saille = (x, y) => (x < 0 || y < 0 || x >= 1 || y >= 1 ? 0 : lue.saille[Math.floor(y * n) * n + Math.floor(x * n)]);
+  const tours = [];
+  L.forEach((p, i) => {
+    const a = L[Math.max(0, i - 6)], b = L[Math.min(L.length - 1, i + 6)], d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    p.tx = (b.x - a.x) / d;
+    p.ty = (b.y - a.y) / d;
+    const t = (tours[p.tour] ??= { a: i, b: i, cote: 0 });
+    t.b = i;
+    // Le côté où l'image a de la matière, le même pour toute la traite.
+    t.cote += saille(p.x - p.ty * 0.02, p.y + p.tx * 0.02) - saille(p.x + p.ty * 0.02, p.y - p.tx * 0.02);
+  });
+  // Un geste par temps, une fois le trait assez long pour ça ; doux, un par mesure.
+  let temps = ((forme?.duree_s ?? 200) * (bpm > 30 ? bpm : 100)) / 60;
+  while (L.length / temps < 7) temps /= 2;
+  while (L.length / temps > 16) temps *= 2;
+  const P = [{ x: -6, y: Y + base[0].y * S, f: 0, e: 1.4, c: m.texte }], grain = borne(Math.min(large, haut) / 430, 0.8, 1.6);
+  let phase = 0, l = 0;
+  L.forEach((p, i) => {
+    const f = entre(0.012, 1, p.t / tout), { fort, aigu, famille } = entend(f), elan = borne(fort * entre(0.12, 1.2, vif));
+    let { x, y } = p, c = m.texte, e = p.sorte === "lien" ? 1 : entre(1.1, 3.6, elan ** 1.7);
+    phase += (temps / L.length) * entre(0.3, 1, borne(elan * 2));
+    if (p.sorte === "retour") {
+      const t = tours[p.tour], cote = t.cote >= 0 ? 1 : -1, g = graine + famille * 17.3, geste = Math.floor(alea(g) * 3), u = phase % 1;
+      const nx = -p.ty * cote, ny = p.tx * cote, portee = 0.006 + 0.15 * elan ** 1.7;
+      // Le geste va jusqu'où l'image a de la matière, et s'éteint aux deux bouts.
+      let loin = 0;
+      while (loin < portee && saille(p.x + nx * (loin + 0.016), p.y + ny * (loin + 0.016)) > 0.2) loin += 0.005;
+      l = entre(l, Math.max(loin, 0.004 + 0.016 * elan), 0.12);
+      const tenu = Math.min(1, (i - t.a) / 14, (t.b - i) / 14);
+      const h = entre((1 - Math.cos(2 * Math.PI * u)) / 2, 1 - Math.abs(2 * u - 1), aigu) * tenu;
+      // Trois gestes : la hachure droite, la hachure penchée, la boucle.
+      const penche = geste === 1 ? l * h * entre(-0.9, 0.9, alea(g, 3)) : geste === 2 ? Math.sin(2 * Math.PI * u) * Math.min(l, 0.045) * 0.55 * tenu : 0;
+      x += nx * l * h + p.tx * penche;
+      y += ny * l * h + p.ty * penche;
+      const k = borne(Math.floor(y * n), 0, n - 1) * n + borne(Math.floor(x * n), 0, n - 1);
+      c = `rgb(${lisible(lue.canaux.map((v) => v[k]), fond).map((v) => Math.round(v / 16) * 16).join(" ")})`;
+      e = entre(1, 1.9, elan);
+    }
+    P.push({ x: X + x * S, y: Y + y * S, f, e: e * grain, c });
+  });
+  return { P };
 }
 
 /* --------------------------------------------------------------- l'image */
@@ -336,80 +331,97 @@ function rangDe(P, f) {
   return a;
 }
 
+/// Trace les points de `a` à `b`, en changeant de plume quand il le faut.
+function tirer(g, P, a, b, ou = (p) => [p.x, p.y]) {
+  let i = Math.max(1, a);
+  while (i <= b) {
+    const { c, e } = P[i];
+    g.strokeStyle = c;
+    g.lineWidth = e;
+    g.beginPath();
+    g.moveTo(...ou(P[i - 1], i - 1));
+    for (; i <= b && P[i].c === c && Math.abs(P[i].e - e) < 0.25; i++) g.lineTo(...ou(P[i], i));
+    g.stroke();
+  }
+}
+
 /// Dessine le trait jusqu'à `f`, la part jouée. `piste`, le morceau ; `img`, sa
-/// pochette (ou `null`) ; `joue`, vrai si le son avance.
-function ligne(g, W, H, { piste, f, img, m, calme, joue }) {
+/// pochette (ou `null`) ; `spectre`, celui de la barre de lecture ; `bpm` et
+/// `vif` (0 à 1), son tempo et son énergie ; `joue`, vrai si le son avance.
+function ligne(g, W, H, { piste, f, img, spectre, bpm, vif = 0.5, m, calme, joue }) {
   if (etat.chemin !== piste.path) charger(piste.path);
   const h = performance.now(), dt = Math.min(0.1, (h - etat.vue) / 1000);
   if (h - etat.vue > 1000) etat.plume = 0; // la vue s'ouvre : la plume rattrape le morceau
   etat.vue = h;
-  if (etat.attend) return;
-  const cle = `${piste.path}:${W}:${H}:${m.id}:${!!etat.forme}`;
-  if (etat.cle !== cle) {
-    etat.dessin = tracer(W, H, etat.forme, m, graineDe(piste.path));
+  if (etat.attend || !img) return false;
+  if (etat.lue?.img !== img) etat.lue = lire(img);
+  const dpr = g.canvas.width / W, cle = `${piste.path}:${W}:${H}:${m.id}:${!!etat.forme}:${spectre?.largeur ?? 0}:${bpm}`;
+  if (etat.cle !== cle || etat.dessin?.lue !== etat.lue) {
+    etat.dessin = { lue: etat.lue, ...tracer(W, H, { lue: etat.lue, forme: etat.forme, spectre, bpm, vif, m, graine: graineDe(piste.path) }) };
     etat.cle = cle;
+    etat.toile = document.createElement("canvas");
+    etat.toile.width = g.canvas.width;
+    etat.toile.height = g.canvas.height;
+    etat.pose = 0;
   }
-  if (etat.teinteDe !== img || etat.teinteM !== m) {
-    etat.teinte = couleurDe(img, m);
-    [etat.teinteDe, etat.teinteM] = [img, m];
-  }
+  const { P } = etat.dessin;
+  if (!P) return false;
   f = borne(f || 0);
   // La plume court après l'instant entendu ; en temps normal elle y est.
   const ecart = f - etat.plume;
   etat.plume = calme || Math.abs(ecart) < 0.002 ? f : etat.plume + ecart * (1 - Math.exp(-dt * 3.2));
   etat.presence = borne(etat.presence + (etat.survol != null ? dt : -dt) * (calme ? 99 : 4));
 
-  const { P, tache } = etat.dessin, au = etat.plume, k = rangDe(P, au), epais = borne(W / 460, 1.7, 2.6);
-  tacher(g, tache, etat.teinte, doux((au - tache.a) / Math.max(0.01, tache.b - tache.a)));
-  g.lineCap = g.lineJoin = "round";
-  g.lineWidth = epais;
-  g.strokeStyle = m.texte;
+  const au = etat.plume, k = rangDe(P, au), sec = Math.max(0, k - FREMIT), s = etat.toile.getContext("2d");
+  s.setTransform(dpr, 0, 0, dpr, 0, 0);
+  s.lineCap = s.lineJoin = g.lineCap = g.lineJoin = "round";
+  if (sec < etat.pose) {
+    s.clearRect(0, 0, W, H);
+    etat.pose = 0;
+  }
+  if (sec > etat.pose) tirer(s, P, etat.pose + 1, sec);
+  etat.pose = sec;
   // La suite, devinée au survol.
   if (etat.presence > 0) {
-    g.globalAlpha = 0.24 * etat.presence;
+    g.globalAlpha = 0.2 * etat.presence;
+    g.strokeStyle = m.texte;
+    g.lineWidth = 1;
     g.beginPath();
     for (let i = k; i < P.length; i++) g.lineTo(P[i].x, P[i].y);
     g.stroke();
     g.globalAlpha = 1;
   }
-  // Le trait. Près de la plume il vibre encore, comme une corde, puis se pose.
-  const v = etat.forme?.energie, force = v?.length ? v[Math.min(v.length - 1, Math.floor(au * v.length))] / Math.max(1, ...v) : 0.4;
-  const N = 46, ampleur = calme || !joue ? 0 : 0.6 + 2.4 * force;
-  g.beginPath();
-  for (let i = 0; i < k; i++) {
-    const p = P[i], q = k - i;
-    if (q >= N || !ampleur) {
-      g.lineTo(p.x, p.y);
-      continue;
-    }
-    const a = P[Math.max(0, i - 1)], b = P[i + 1], d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    const e = ampleur * Math.sin((Math.PI * q) / N) * Math.sin(q * 0.42 + h * 0.021);
-    g.lineTo(p.x - ((b.y - a.y) / d) * e, p.y + ((b.x - a.x) / d) * e);
-  }
+  g.drawImage(etat.toile, 0, 0, W, H);
+  // Près de la plume le trait vibre encore, comme une corde, puis se pose.
+  const ampleur = calme || !joue ? 0 : P[k].e * 0.7;
   const p = P[Math.max(0, k - 1)], q = P[k], u = q.f > p.f ? borne((au - p.f) / (q.f - p.f)) : 1;
-  const x = entre(p.x, q.x, u), y = entre(p.y, q.y, u);
-  g.lineTo(x, y);
-  g.stroke();
+  const pointe = [entre(p.x, q.x, u), entre(p.y, q.y, u)];
+  tirer(g, P, sec + 1, k, (r, i) => {
+    if (i >= k) return pointe;
+    const e = ampleur * Math.sin((Math.PI * (k - i)) / FREMIT) * Math.sin((k - i) * 0.5 + h * 0.021);
+    return [r.x + e, r.y - e];
+  });
   if (au < 0.999) {
     g.fillStyle = m.accent;
     g.beginPath();
-    g.arc(x, y, epais * 1.9, 0, 2 * Math.PI);
+    g.arc(...pointe, 4.5, 0, 2 * Math.PI);
     g.fill();
   }
   // L'instant visé.
   if (etat.survol != null) {
-    const s = P[rangDe(P, etat.survol)];
+    const v = P[rangDe(P, etat.survol)];
     g.strokeStyle = m.accent;
     g.lineWidth = 2;
     g.beginPath();
-    g.arc(s.x, s.y, 7, 0, 2 * Math.PI);
+    g.arc(v.x, v.y, 7, 0, 2 * Math.PI);
     g.stroke();
   }
+  return true;
 }
 
 /// La part du morceau dessinée au plus près de (x, y) ; `null` loin du trait.
 function instantLigne(x, y) {
-  if (!etat.dessin || etat.attend) return null;
+  if (!etat.dessin?.P || etat.attend) return null;
   let mieux = PRISE ** 2, f = null;
   for (const p of etat.dessin.P) {
     const d = (p.x - x) ** 2 + (p.y - y) ** 2;

@@ -3577,9 +3577,14 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await page.waitForTimeout(200);
   const nSauts = async () => (await appels(page, "seek")).length, avantTrait = await nSauts();
   const toile = await page.locator("#ligne-canevas").boundingBox();
-  await page.mouse.click(toile.x + 12, toile.y + toile.height - 12);
+  await page.mouse.click(toile.x + toile.width * 0.2, toile.y + 6);
   expect(await nSauts()).toBe(avantTrait);
-  await page.mouse.click(toile.x + 8, toile.y + toile.height * 0.66); // le sol, au bord gauche
+  // Le trait entre par le bord gauche, à la hauteur que la pochette lui donne.
+  const curseur = () => page.locator("#ligne-canevas").evaluate((el) => el.style.cursor);
+  for (let y = 0.02; y < 1 && (await curseur()) !== "pointer"; y += 0.04) await page.mouse.move(toile.x + 8, toile.y + toile.height * y);
+  expect(await curseur()).toBe("pointer");
+  await page.mouse.down();
+  await page.mouse.up();
   await expect.poll(nSauts).toBe(avantTrait + 1);
 
   // Artistes : des cartes, et ▶ lit.
