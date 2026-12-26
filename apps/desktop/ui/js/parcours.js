@@ -939,11 +939,12 @@ function dessinerParcours() {
   else if (page === "autour") autour(ms, ou);
   if (!matiere) return; // la carte arrive
   const m = ms[ou.rang];
-  if (page === "dedans") dedans(m.t, matiere, image(m.t.path));
+  if (page === "dedans") dedans(m.t, matiere, image(m.t.path), m.p);
   else if (page === "pochette") disque(m, ou, matiere);
   else if (page === "fresque") {
     fresque(m, matiere, {
       points: parcours.points,
+      teintes: couleurs().teintes,
       ouvrirArtiste: (nom, mbid) => ouvrirAlbumsArtiste(nom, mbid),
       ouvrirAlbum: (album, artist) => ouvrirAlbumDePiste({ album, artist }),
     });
