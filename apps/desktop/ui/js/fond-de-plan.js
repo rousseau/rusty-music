@@ -122,6 +122,7 @@ function majRailExplorer() {
   $("outil-chemin").hidden = !chemin;
   // La forme « par famille » est celle du nuage seulement.
   $("outil-forme").hidden = carte.affichage !== "points";
+  $("outil-fleuves").hidden = carte.affichage !== "temps";
   $("outil-calques").hidden = !calques;
   if (!chemin) ouvrirPanneauCarte("outil-chemin", false);
   if (!calques) ouvrirPanneauCarte("outil-calques", false);

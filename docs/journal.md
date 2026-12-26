@@ -8289,3 +8289,25 @@ Piège trouvé en chemin : dans Autour, l'arbre des influences (`racines.js`)
 changeait sa propre hauteur depuis son `ResizeObserver`, ce que le navigateur
 signale comme une boucle dès qu'il y a des influences. Il ne réagit plus
 qu'à une largeur neuve, à l'image suivante.
+
+## Explorer › Temps : la grande fresque — 26 déc. 2026
+
+La fresque du Parcours montre un artiste ; la demande était la même idée à
+l'échelle de la bibliothèque, dans Temps, où « un artiste n'a pas une
+discographie monolithique » : chaque album a ses entrées et ses sorties, et le
+style peut dévier. `js/explorer/fleuves.js` dessine cette seconde forme sur le
+canevas de Temps, à partir de ce que la frise charge déjà (`reseau_albums`) et
+des points de la carte. Aucune commande nouvelle, rien en base.
+
+- Axe vertical : la direction où les centres d'albums s'étalent le plus sur
+  la carte, mise en rangs. Un album sans morceau placé prend la hauteur
+  moyenne de sa famille.
+- Entrées et sorties : les arcs de plus proche voisinage de `reseau_albums`
+  entre artistes différents, lus dans le sens du temps ; trois au plus de
+  chaque côté par album, les plus proches d'abord.
+- Le zoom ne joue que sur le temps ; l'axe du son reste entier.
+
+Essayé au cloud sur 2 023 albums datés tirés d'une copie de la bibliothèque
+(positions d'albums, voisinages recalculés pour l'essai), pas encore dans
+l'app installée. Limite connue : l'année est celle des tags, donc une
+réédition se place à sa date de réédition.

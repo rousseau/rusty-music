@@ -317,6 +317,17 @@ redessine tant que rien ne change ; d'un coup avec `prefers-reduced-motion`.
 Trait plein et nom cliquable : dans la bibliothèque ; pointillé : ailleurs
 (Règle 2 : estompé, jamais masqué). Les couleurs sont celles de l'ambiance.
 
+**Décision du 26 décembre 2026 : la grande fresque** (`js/explorer/fleuves.js`).
+Explorer › Temps garde sa frise par familles et gagne une seconde forme,
+bouton « Fresque » : le temps de gauche à droite, le son de haut en bas, un
+fleuve par artiste qui passe par ses albums et dévie quand son style change.
+Rien ne bouge de soi-même. Survoler un album allume le fleuve de son artiste,
+avec les entrées de chaque album (trait plein, albums plus anciens d'autres
+artistes) et ses sorties (pointillé, albums plus récents) ; le reste s'estompe
+sans disparaître (Règle 2). Ces liens sont des parentés de son, jamais nommées
+« influences ». Zoom, glisser et clic sont ceux de la frise ; le choix de la
+forme est retenu.
+
 **Décision du 25 décembre 2026 : le trait** (`js/trait.js`). Quand rien n'est
 chargé dans le transport, la bande vide du spectre montre un trait, et de loin
 en loin (45 s à 2 min 30) un petit personnage d'un seul trait s'y lève pour

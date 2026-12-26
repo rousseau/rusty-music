@@ -287,6 +287,9 @@ function ordonnerBandesGlouton(familles, w, n) {
 /// lon/lat.
 const temps = {
   charge: false,
+  // « frise » (les bandes de familles) ou « fresque » (un fleuve par artiste,
+  // `explorer/fleuves.js`) : deux dessins des mêmes albums, mémorisé.
+  forme: localStorage.getItem("rusty-music.temps-forme") === "fresque" ? "fresque" : "frise",
   albums: [], // [{id, name, artist, famille, familleSecondaire, annee, sortants}]
   arcs: [], // [{a, b, distance}] — le même fond permanent que l'anneau
   bandes: [], // familles, dans l'ordre calculé par `ordonnerBandes` (haut → bas)
