@@ -3572,6 +3572,8 @@ test("Autour : les autres versions du morceau, que MusicBrainz confirme ou écar
   await page.click("#retour");
   await page.evaluate((cle) => localStorage.setItem(cle, "moi@exemple.org"), "mb-contact");
   await page.locator("#grille .album__lecture").nth(1).click({ force: true });
+  // Le nouvel album joue : sinon « après ce morceau » viserait l'ancien.
+  await expect(page.locator("#np-titre")).toHaveText("Retour");
   await expect(cartes).toHaveCount(3);
   await expect(natures).toHaveText(["live", "autre enregistrement", "reprise"]);
   await page.click(".parcours-versions__tout");
