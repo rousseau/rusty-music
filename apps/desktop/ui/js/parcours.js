@@ -21,11 +21,13 @@ import "./accueil.js"; // l'ordre d'exécution : voir main.js
 //  - Artistes : une carte par artiste dans l'ordre d'écoute ; ▶ lit, ×
 //    retire ses morceaux à venir, ▾ les montre un par un, on glisse une carte
 //    pour le faire passer avant un autre.
-//  - Pochette (`empreinte.js`) : le son grave la pochette en disque.
+//  - Pochette (`ligne.js`) : un paysage d'un seul trait, qui se forme avec le
+//    morceau, aux couleurs de la pochette.
 //
 // Abandonnés : le ruban, qui redisait la file (22 déc.), puis la courbe
 // d'énergie à dessiner, plate sur un album calme (24 déc.), la route sur la
-// carte et la pochette peinte par touches, trop immobiles (25 déc.).
+// carte et la pochette peinte par touches, trop immobiles (25 déc.), la
+// pochette gravée en disque, qui redisait celui de l'inspecteur (26 déc.).
 //
 // Toutes prennent l'ambiance de l'album (`matieres.js`).
 //
@@ -41,11 +43,11 @@ import { lecture, transport } from "./etat-lecture.js";
 import { ouvrirAlbumsArtiste, poser, scrollActuel, selectionner } from "./ecouter.js";
 import { artistesDecouvrables, chargerArtistesDecouvrir, contactMb } from "./decouvrir.js";
 import { ouvrirAlbumDePiste } from "./vues.js";
-import { accorderTransport, demarrerLecture, dessinerFile, spectreCourant } from "./lecteur.js";
+import { accorderTransport, demarrerLecture, dessinerFile } from "./lecteur.js";
 import { deplacerLecture } from "./etabli-stems.js";
 import { constellation } from "./constellation.js";
 import { dedans } from "./dedans.js";
-import { empreinte, instantDisque, viser } from "./empreinte.js";
+import { instantLigne, ligne, viser } from "./ligne.js";
 import { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe } from "./matieres.js";
 import { arbreInfluences } from "./racines.js";
 
@@ -65,7 +67,7 @@ const parcours = {
 const vueEl = $("parcours-vue");
 const PAGES = {
   dedans: $("parcours-dedans"), constellation: $("parcours-ciel"), artistes: $("parcours-artistes"),
-  pochette: $("parcours-disque"), autour: $("parcours-autour"),
+  pochette: $("parcours-ligne"), autour: $("parcours-autour"),
 };
 const reduit = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -841,13 +843,13 @@ async function construireAutour(m) {
   }
 }
 
-/* ---- Pochette : le disque que le son grave (`empreinte.js`) ---- */
+/* ---- Pochette : le paysage d'un seul trait (`ligne.js`) ---- */
 
-const cv = $("disque-canevas");
+const cv = $("ligne-canevas");
 
-function disque(m, ou, matiere) {
-  $("disque-titre").textContent = txt(m.t.album, txt(m.t.title, "(sans titre)"));
-  $("disque-ligne").textContent = [m.artiste, m.annee].filter(Boolean).join(" · ");
+function paysage(m, ou, matiere) {
+  $("ligne-titre").textContent = txt(m.t.album, txt(m.t.title, "(sans titre)"));
+  $("ligne-artiste").textContent = [m.artiste, m.annee].filter(Boolean).join(" · ");
   const r = cv.getBoundingClientRect();
   if (r.width < 10 || r.height < 10) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -859,16 +861,16 @@ function disque(m, ou, matiere) {
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, r.width, r.height);
-  // Entre deux relevés du lecteur, la position s'extrapole : le disque tourne sans à-coup.
+  // Entre deux relevés du lecteur, la position s'extrapole : la plume avance sans à-coup.
   const avance = transport.veutJouer && lecture.lueA !== undefined ? Math.max(0, performance.now() - lecture.lueA) / 1000 : 0;
-  empreinte(g, r.width, r.height, {
-    piste: m.t, f: (ou.dans + avance) / m.duree, img: image(m.t.path), spectre: spectreCourant, m: matiere, calme: reduit.matches,
+  ligne(g, r.width, r.height, {
+    piste: m.t, f: (ou.dans + avance) / m.duree, img: image(m.t.path), m: matiere, calme: reduit.matches, joue: transport.veutJouer,
   });
 }
 
 const partSous = (e) => {
   const r = cv.getBoundingClientRect();
-  return instantDisque(e.clientX - r.left, e.clientY - r.top);
+  return instantLigne(e.clientX - r.left, e.clientY - r.top);
 };
 cv.addEventListener("pointermove", (e) => {
   const f = partSous(e);
@@ -927,7 +929,7 @@ function dessinerParcours() {
   if (!matiere) return; // la carte arrive
   const m = ms[ou.rang];
   if (page === "dedans") dedans(m.t, matiere);
-  else if (page === "pochette") disque(m, ou, matiere);
+  else if (page === "pochette") paysage(m, ou, matiere);
   else if (page === "constellation") constellation(m.t, matiere, { points: parcours.points, familles: parcours.familles, inserer, signaler });
 }
 
