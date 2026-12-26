@@ -2157,6 +2157,14 @@ export type ArtistRow_Serialize = {
 	albums: number,
 };
 
+export type AttaqueLecture = {
+	t_s: number | null,
+	/**  0..255, rapportée aux plus fortes attaques du morceau. */
+	force: number,
+	/**  Portée par le grave : un temps fort. */
+	grave: boolean,
+};
+
 /**  Ce que [`pratique_preparer`] a fait de la demande. */
 export type Avance = 
 /**  Les stems sont déjà là. */
@@ -3646,6 +3654,13 @@ export type FormeLecture = {
 	energie: number[],
 	/**  Les douze notes toutes les demi-secondes, à la suite, 0..255. */
 	notes: number[],
+	/**  La clarté du timbre toutes les demi-secondes, du grave (0) à l'aigu (255). */
+	clarte: number[],
+	/**
+	 *  Les attaques (coups, débuts de notes), dans l'ordre du temps : ce qui
+	 *  rythme la toile peinte (`ui/js/atelier.js`).
+	 */
+	attaques: AttaqueLecture[],
 };
 
 /**

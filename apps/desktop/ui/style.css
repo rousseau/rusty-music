@@ -3475,6 +3475,14 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .parcours[data-matiere="abysses"] { --matiere-titre: 400 clamp(29px, 4.9cqi, 50px)/1.06 "Italiana", Georgia, serif; }
 .parcours[data-matiere="estampe"] { --matiere-titre: 400 clamp(25px, 4.2cqi, 43px)/1.08 "Gloock", Georgia, serif; }
 .parcours[data-matiere="papiers"] { --matiere-titre: 400 clamp(22px, 3.7cqi, 37px)/1.08 "Chango", sans-serif; }
+/* Les toiles peintes (`atelier.js`). La phrase se lit sur la peinture : un halo de la couleur du papier. */
+.parcours:is([data-matiere="coulures"], [data-matiere="construction"]) { --matiere-titre: 700 clamp(22px, 3.8cqi, 38px)/1.05 "Syne", sans-serif; }
+.parcours:is([data-matiere="lavis"], [data-matiere="impression"]) { --matiere-titre: italic 300 clamp(26px, 4.3cqi, 43px)/1.08 "Newsreader Matiere", Georgia, serif; }
+.parcours[data-matiere="signes"] { --matiere-titre: 400 clamp(22px, 3.7cqi, 37px)/1.08 "Chango", sans-serif; }
+.parcours:is([data-matiere="couteau"], [data-matiere="ecume"]) { --matiere-titre: 400 clamp(25px, 4.2cqi, 43px)/1.08 "Gloock", Georgia, serif; }
+.parcours[data-matiere="croquis"] { --matiere-titre: italic 400 clamp(26px, 4.4cqi, 44px)/1.08 "Fell", Georgia, serif; }
+.parcours[data-matiere="silhouettes"] { --matiere-titre: 600 clamp(32px, 5.6cqi, 58px)/.98 "Big Shoulders", sans-serif; }
+#dedans-toile:not([hidden]) ~ .dedans__phrase { text-shadow: 0 0 2px var(--matiere-fond), 0 0 7px var(--matiere-fond), 0 0 14px var(--matiere-fond); }
 .parcours__scene[hidden], .parcours__scene [hidden] { display: none; }
 .parcours__scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .dedans canvas { cursor: pointer; }

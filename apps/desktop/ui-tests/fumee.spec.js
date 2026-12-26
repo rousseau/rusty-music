@@ -3498,7 +3498,7 @@ test("Parcours : une ambiance par album, changée et retenue, que toutes les vue
   const auto = await vue.getAttribute("data-matiere");
   const retenus = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.matieres") ?? "{}")));
   const ids = await choix.locator("option").evaluateAll((o) => o.map((x) => x.value).filter(Boolean));
-  expect(ids).toHaveLength(9);
+  expect(ids).toHaveLength(18);
   // Chaque ambiance, dans « Dedans » : sans erreur de WebGL ni de dessin.
   await page.click('[data-parcours="dedans"]');
   for (const id of ids) {
@@ -3525,12 +3525,12 @@ test("Parcours : une ambiance par album, changée et retenue, que toutes les vue
   const selon = (style, vif, cle = "x") => page.evaluate(
     async (a) => (await import("/js/matieres.js")).matiereSelon(...a), [style, vif, cle],
   );
-  expect(await selon("Jazz modal", false)).toBe("noire");
-  expect(await selon("folk rock", true)).toBe("estampe");
-  expect(await selon("Électro douce", false)).toBe("abysses");
-  expect(await selon("Classical · Country & Folk", false)).toBe("aquarelle");
-  expect(await selon("Hip Hop · Rap", true)).toBe("riso");
-  expect(await selon("Alternative Metal · Industrial", true)).toBe("encre");
+  expect(await selon("Jazz modal", false)).toBe("impression");
+  expect(await selon("folk rock", true)).toBe("ecume");
+  expect(await selon("Électro douce", false)).toBe("lavis");
+  expect(await selon("Classical · Country & Folk", false)).toBe("croquis");
+  expect(await selon("Hip Hop · Rap", true)).toBe("silhouettes");
+  expect(await selon("Alternative Metal · Industrial", true)).toBe("coulures");
   expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
 });
 
@@ -3652,7 +3652,7 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await page.click('[data-parcours="dedans"]');
   await expect(page.locator("#parcours-dedans")).toBeVisible();
   const titre = page.locator("#dedans-titre");
-  const revient = /revient|repasse|déjà là|Encore|même/; // selon la matière
+  const revient = /revient|repasse|déjà là|Encore|même|repousse/; // selon la matière
   await expect(titre).toHaveText(revient);
   await expect(page.locator("#dedans-ligne")).toContainText("Déjà entendu à 0:00");
   const sauts = async () => (await appels(page, "seek")).map((a) => a.positionMs);
@@ -3661,9 +3661,41 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await expect(titre).toHaveText("La première fois");
   await page.click("#dedans-comparer"); // « Arrêter »
   await expect(titre).toHaveText(revient);
+  // Une manière peinte : la toile remplace le jardin, se peint jusqu'à la
+  // tête de lecture (12 s), et chaque manière laisse des traces sans erreur.
+  const peinte = page.locator("#dedans-toile");
+  const ambiance = page.locator("#parcours-ambiance");
+  for (const id of ["coulures", "lavis", "signes", "couteau", "croquis", "ecume", "impression", "construction", "silhouettes"]) {
+    await ambiance.selectOption(id);
+    await expect(peinte).toBeVisible();
+    await expect(page.locator("#dedans-jardin")).toBeHidden();
+    await expect(peinte).toHaveAttribute("data-maniere", id);
+    await expect.poll(async () => Number(await peinte.getAttribute("data-peint"))).toBeGreaterThan(11);
+    // Peinte : plus d'une couleur sur la toile.
+    const couleurs = await peinte.evaluate((cv) => {
+      const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data, vues = new Set();
+      for (let i = 0; i < d.length; i += 4 * 97) vues.add((d[i] >> 4) + "," + (d[i + 1] >> 4) + "," + (d[i + 2] >> 4));
+      return vues.size;
+    });
+    expect(couleurs, id).toBeGreaterThan(2);
+  }
+  // Même morceau, même toile : repeinte de zéro, elle est identique.
+  const empreinte = () => page.evaluate(async () => {
+    const { creerPeintre } = await import("/js/atelier.js");
+    const cv = document.createElement("canvas");
+    const forme = { duree_s: 60, energie: Array(120).fill(180), clarte: Array(120).fill(128), notes: [],
+      attaques: Array.from({ length: 120 }, (_, i) => ({ t_s: i / 2, force: 200, grave: i % 2 === 0 })) };
+    creerPeintre(cv)({ id: "coulures", forme, passages: [{ i: 0, famille: 0, debut_s: 0, fin_s: 60 }], graine: 7, fond: "#e8e0d0", t: 40, taille: [300, 200, 1], pochette: null });
+    const d = cv.getContext("2d").getImageData(0, 0, 300, 200).data;
+    let h = 0;
+    for (let i = 0; i < d.length; i += 4) h = (h * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) >>> 0;
+    return h;
+  });
+  expect(await empreinte()).toBe(await empreinte());
+  await ambiance.selectOption("");
   // Un clic dans le jardin va au début du passage visé (ici B).
   const avantClic = (await sauts()).length;
-  const jardin = await page.locator("#dedans-jardin").boundingBox();
+  const jardin = await page.locator("#parcours-dedans canvas:visible").boundingBox();
   await page.mouse.click(jardin.x + jardin.width * 0.15, jardin.y + jardin.height - 50);
   await expect.poll(async () => (await sauts()).length).toBeGreaterThan(avantClic);
   expect((await sauts()).at(-1)).toBe(4_000);

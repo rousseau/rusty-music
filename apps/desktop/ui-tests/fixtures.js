@@ -696,6 +696,9 @@ const fixtures = {
     ],
     energie: new Array(80).fill(128),
     notes: new Array(80 * 12).fill(60),
+    clarte: Array.from({ length: 80 }, (_, i) => 90 + (i % 20) * 4),
+    // Un temps fort par seconde, une attaque à contretemps.
+    attaques: Array.from({ length: 80 }, (_, i) => ({ t_s: i / 2, force: 120 + (i % 5) * 25, grave: i % 2 === 0 })),
   },
   pulsation: { temps: [0.5, 1.0, 1.5, 2.0], premiers_temps: [0.5], bpm: 120, metrique: 4 },
   tempo_cible: { bpm: 120, nettete: 3 },

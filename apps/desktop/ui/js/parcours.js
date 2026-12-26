@@ -963,7 +963,7 @@ function dessinerParcours() {
   else if (page === "autour") autour(ms, ou);
   if (!matiere) return; // la carte arrive
   const m = ms[ou.rang];
-  if (page === "dedans") dedans(m.t, matiere);
+  if (page === "dedans") dedans(m.t, matiere, image(m.t.path) || null);
   else if (page === "pochette") trait(m, ou, matiere);
   else if (page === "constellation") constellation(m.t, matiere, { points: parcours.points, familles: parcours.familles, inserer, signaler });
 }
