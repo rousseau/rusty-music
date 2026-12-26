@@ -8345,3 +8345,31 @@ morceau, de sa pochette, de son artiste, de ses métadonnées.
 - **Portrait** (`js/portrait.js`) : tempo, énergie, année, popularité (la
   carte), tonalité et timbre (commande `descripteurs`), chacun facultatif. Les
   toiles de Dedans le lisent ; rien n'est demandé au réseau.
+
+## Grande fresque par familles, « Construction » regravée — 26 déc. 2026
+
+Deux retours après l'installation.
+
+**La grande fresque** : « l'ordonnée doit être le style ». L'axe du son seul
+mêlait tout. L'ordonnée est maintenant une bande par famille (ordre de la
+frise), et le rang de son ne sert plus qu'à ranger les albums dans leur bande.
+L'épaisseur des bandes suit le temps (part des albums de la famille, lissée
+sur quatre ans, plancher de 3 %), et l'abscisse est tassée : 30 % de
+calendrier, 70 % d'albums cumulés. Le nom de chaque famille s'écrit dans sa
+bande, là où elle est la plus épaisse. L'année sous le curseur n'est plus
+lue sur l'axe dans cette forme.
+
+**Dedans, « Construction »** : « trop simpliste ». C'était une marche au
+hasard de cubes identiques, sans tri de profondeur. La manière tient
+maintenant un modèle (tours de pierre, pavillons à arches, passerelles sur
+colonnes, volées de quatre marches, flèches, dômes, passants, drapeaux) et
+regrave toute la scène de l'arrière vers l'avant à chaque pièce posée
+(crochet `fin` du peintre, hasard local par pièce pour que la toile reste
+rejouable). L'impossible est construit : en vue isométrique, monter de n
+étages ou reculer de n cases en diagonale tombent au même point ; le
+bâtisseur arrivé en haut, ou au début d'un passage, reprend donc au sol sans
+que le trait casse. Temps forts : une pièce ; attaques : fenêtres, passants,
+drapeaux ; énergie : hauteur des tours et part des escaliers ; clarté :
+flèche ou dôme. Le papier porte un ciel taillé de lignes et un sol de
+carreaux qui, au loin, se défont en oiseaux. Vu au cloud sur des formes de
+synthèse, pas sur de vrais morceaux.

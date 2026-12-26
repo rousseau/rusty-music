@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Explorer → Temps, forme « Fresque » : la grande fresque (26 déc. 2026).
 //
-// La frise range les albums par bandes de familles. La fresque garde le temps
-// de gauche à droite mais met **le son** de haut en bas, et relie les albums
-// d'un même artiste : chaque artiste est un fleuve qui passe par ses albums,
+// La fresque met le temps de gauche à droite et **le style** de haut en bas :
+// une bande par famille musicale, et dans chaque bande les albums rangés par
+// leur son. Elle relie les albums d'un même artiste : chaque artiste est un fleuve qui passe par ses albums,
 // et dévie quand son style change. Un album survolé allume le fleuve de son
 // artiste, avec ses entrées (les albums plus anciens d'autres artistes qui
 // sonnaient déjà comme les siens) et ses sorties (ceux qui sonneront ainsi).
 // C'est la fresque du Parcours (`js/fresque.js`), à l'échelle de la
 // bibliothèque.
 //
-//  - L'axe du son est la direction où les albums s'étalent le plus sur la
-//    carte (centre des morceaux de chaque album), mise en rangs pour que le
-//    mur soit rempli d'un bord à l'autre. Un album sans morceau placé prend
-//    la hauteur moyenne de sa famille.
+//  - Les bandes sont celles de la frise, dans le même ordre (`temps.bandes`).
+//    Leur épaisseur n'est pas constante : à chaque époque, une famille
+//    prend la place de ses albums d'alors. Dans une bande, la hauteur d'un album
+//    est son rang sur l'axe du son : la direction où les albums s'étalent le
+//    plus sur la carte (centre des morceaux de chaque album). Le nuage est
+//    ainsi classé deux fois, par style puis par son.
+//  - Le temps n'a pas une largeur constante : une décennie prend d'autant
+//    plus de place qu'elle compte d'albums (`TASSE`), sinon les années
+//    pleines s'écrasent et les années vides occupent le mur.
 //  - Entrées et sorties viennent des liens de plus proche voisinage déjà
 //    chargés pour la frise (`temps.arcs`, `reseau_albums`) : des parentés de
 //    son, pas des influences attestées.
@@ -35,7 +40,10 @@ function voile(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-let plan = null; // { de, points, albums, parArtiste, liens }
+let plan = null; // { de, points, albums, parArtiste, liens, bandes, u }
+
+/// Part de la largeur donnée au nombre d'albums plutôt qu'au calendrier.
+const TASSE = 0.7;
 
 /// Place chaque album daté sur l'axe du son, range les albums par artiste et
 /// les liens par album. Refait quand le réseau ou la carte changent.
@@ -65,23 +73,79 @@ function preparer() {
     const rangs = [...places].sort((a, b) => ((a.cx - mx) * ux + (a.cy - my) * uy) - ((b.cx - mx) * ux + (b.cy - my) * uy));
     rangs.forEach((a, i) => { a.s = i / (rangs.length - 1); });
   }
-  // Sans place sur la carte : la hauteur moyenne de la famille, ou le milieu.
-  const parFamille = new Map();
-  for (const a of places) {
-    const f = parFamille.get(a.album.famille) ?? [0, 0];
-    f[0] += a.s; f[1]++;
-    parFamille.set(a.album.famille, f);
-  }
+  // Une bande par famille, dans l'ordre de la frise ; ce qui n'a pas de
+  // famille connue va dans une dernière bande. La hauteur suit le nombre
+  // d'albums, avec un plancher pour qu'une petite famille reste lisible.
+  const rang = (a) => {
+    const i = a.album.famille == null ? undefined : temps.posFamille.get(a.album.famille);
+    return i === undefined ? temps.bandes.length : i;
+  };
+  const groupes = new Map();
   for (const a of albums) {
-    if (a.cx == null) {
-      const f = parFamille.get(a.album.famille);
-      a.s = f ? f[0] / f[1] : 0.5;
+    const i = rang(a);
+    if (!groupes.has(i)) groupes.set(i, []);
+    groupes.get(i).push(a);
+  }
+  const ordre = [...groupes.keys()].sort((a, b) => a - b);
+  // L'épaisseur d'une bande suit le temps : à chaque année, la part des
+  // albums de la famille autour de cette année (lissée sur quelques années),
+  // avec un plancher pour qu'une famille ne disparaisse jamais.
+  const minA = temps.minAnnee, nA = Math.max(1, temps.maxAnnee + 1 - minA);
+  const LISSE = 4;
+  const bords = []; // bords[j][i] : bas de la j-ième bande à l'année minA + i
+  {
+    const parts = ordre.map((i) => {
+      const brut = new Float64Array(nA + 1), lisse = new Float64Array(nA + 1);
+      for (const a of groupes.get(i)) brut[Math.min(nA, Math.max(0, a.album.annee - minA))]++;
+      for (let x = 0; x <= nA; x++) {
+        let t = 0;
+        for (let d = -3 * LISSE; d <= 3 * LISSE; d++) {
+          if (x + d >= 0 && x + d <= nA) t += brut[x + d] * Math.exp(-(d * d) / (2 * LISSE * LISSE));
+        }
+        lisse[x] = t;
+      }
+      return lisse;
+    });
+    for (let j = 0; j < ordre.length; j++) bords.push(new Float64Array(nA + 1));
+    for (let x = 0; x <= nA; x++) {
+      let somme = 0;
+      for (const l of parts) somme += l[x];
+      const plancher = Math.max(somme, 1e-6) * 0.03;
+      const total = somme + plancher * parts.length;
+      let haut = 0;
+      parts.forEach((l, j) => {
+        haut += (l[x] + plancher) / total;
+        bords[j][x] = haut;
+      });
     }
+  }
+  const bord = (j, t) => {
+    if (j < 0) return 0;
+    const x = Math.min(nA, Math.max(0, t - minA)), i = Math.min(nA - 1, Math.floor(x)), f = x - i;
+    return bords[j][i] + (bords[j][i + 1] - bords[j][i]) * f;
+  };
+  const bandes = ordre.map((i, j) => {
+    // Dans la bande : le rang de son, entre 0 et 1.
+    const l = groupes.get(i).sort((a, b) => a.s - b.s);
+    l.forEach((a, n) => { a.bande = j; a.dans = 0.12 + 0.76 * (l.length > 1 ? n / (l.length - 1) : 0.5); });
+    return { famille: i < temps.bandes.length ? temps.bandes[i] : null, n: l.length };
+  });
+  // Le temps tassé : part du calendrier, part du nombre d'albums déjà sortis.
+  const cumul = new Float64Array(nA + 1);
+  for (const a of albums) cumul[Math.min(nA, Math.max(0, a.album.annee - minA)) + 1 > nA ? nA : a.album.annee - minA + 1]++;
+  for (let i = 1; i <= nA; i++) cumul[i] += cumul[i - 1];
+  const u = (t) => {
+    const x = Math.min(nA, Math.max(0, t - minA)), i = Math.min(nA - 1, Math.floor(x)), f = x - i;
+    const dense = (cumul[i] + (cumul[i + 1] - cumul[i]) * f) / (cumul[nA] || 1);
+    return (1 - TASSE) * (x / nA) + TASSE * dense;
+  };
+  for (const a of albums) {
     // La même année, les albums se décalent un peu : ils ne s'empilent pas.
     let h = 0;
     for (const ch of String(a.album.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     a.t = a.album.annee + ((h % 997) / 997) * 0.86;
     a.k = h % 1000;
+    a.s = bord(a.bande - 1, a.t) + (bord(a.bande, a.t) - bord(a.bande - 1, a.t)) * a.dans;
   }
   const parId = new Map(albums.map((a) => [a.album.id, a]));
   const parArtiste = new Map();
@@ -102,7 +166,7 @@ function preparer() {
       liens.get(d).push({ autre, sens, distance: arc.distance ?? 0 });
     }
   }
-  plan = { de: temps.albums, points: carte.points.length, albums, parArtiste, liens };
+  plan = { de: temps.albums, points: carte.points.length, albums, parArtiste, liens, bandes, u, bord };
   return plan;
 }
 
@@ -146,18 +210,49 @@ function dessinerFleuves(r, encre, accent) {
   temps.vue.dx = total <= dispo ? (dispo - total) / 2 : Math.min(0, Math.max(dispo - total, temps.vue.dx));
   temps.vue.dy = 0; // le son ne zoome pas : il reste d'un bord à l'autre
   temps.disposition = { xDeb, xFin, xPasBase, n: nAnnees + 1, yHaut, hauteur };
-  const X = (a) => xDeb + (a.t - minA) * xPas + temps.vue.dx, Y = (a) => yHaut + a.s * hauteur;
-  const serre = xPas > 26; // assez zoomé pour épaissir
+  const brutPapier = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  const fondPapier = /^#[0-9a-f]{6}$/i.test(brutPapier) ? brutPapier : "#16130F";
+  const XT = (t) => xDeb + p.u(t) * total + temps.vue.dx;
+  const X = (a) => XT(a.t), Y = (a) => yHaut + a.s * hauteur;
+  const serre = temps.vue.k > 2.4; // assez zoomé pour épaissir
 
+  // Les bandes de familles : un filet entre deux, le nom à gauche.
+  const nomsFamilles = new Map(carte.familles.map(([c, nom]) => [c, nom]));
+  ctx.textBaseline = "middle";
+  const teinteDe = (b) => (b.famille != null && b.famille >= 0 ? teintes[b.famille % teintes.length] : encre);
+  // Rien ne déborde des marges.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(xDeb - 6, 0, xFin - xDeb + 40, r.height);
+  ctx.clip();
+  // Le ruban de chaque famille, d'un bord à l'autre du temps.
+  p.bandes.forEach((b, i) => {
+    ctx.beginPath();
+    for (let an = minA; an <= temps.maxAnnee + 1; an++) ctx.lineTo(XT(an), yHaut + p.bord(i - 1, an) * hauteur);
+    for (let an = temps.maxAnnee + 1; an >= minA; an--) ctx.lineTo(XT(an), yHaut + p.bord(i, an) * hauteur);
+    ctx.closePath();
+    ctx.fillStyle = voile(teinteDe(b), i % 2 ? 0.06 : 0.1);
+    ctx.fill();
+  });
   // Les années.
-  const visibles = dispo / xPas, pas = visibles > 34 ? 10 : visibles > 12 ? 5 : 1;
+  // Le pas des années suit la place : les décennies d'abord, puis les
+  // années en 5, puis chaque année, tant qu'une étiquette ne touche pas une autre.
   ctx.font = "11px system-ui";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  for (let an = Math.ceil(minA / pas) * pas; an <= temps.maxAnnee + 1; an += pas) {
-    const x = xDeb + (an - minA) * xPas + temps.vue.dx;
-    if (x < xDeb - 2 || x > xFin + 2) continue;
-    ctx.strokeStyle = voile(encre, 0.09);
+  const ecrites = [];
+  const annees = [];
+  for (const pas of temps.vue.k >= 3 ? [10, 5, 1] : [10, 5]) {
+    for (let an = Math.ceil(minA / pas) * pas; an <= temps.maxAnnee + 1; an += pas) {
+      const x = XT(an);
+      if (x < xDeb + 12 || x > xFin + 2 || ecrites.some((e) => Math.abs(e - x) < 38)) continue;
+      ecrites.push(x);
+      annees.push(an);
+    }
+  }
+  for (const an of annees) {
+    const x = XT(an);
+    ctx.strokeStyle = voile(encre, an % 10 ? 0.05 : 0.11);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(x, yHaut - 6);
@@ -207,14 +302,50 @@ function dessinerFleuves(r, encre, accent) {
     ctx.arc(x, y, serre ? 3.2 : 1.9, 0, TOUR);
     ctx.fill();
   }
+  // Le nom de chaque famille, écrit dans sa bande, là où elle est la plus
+  // épaisse parmi les années visibles.
+  const nomsPoses = [];
+  p.bandes.forEach((b, i) => {
+    const nom = b.famille == null ? "Sans famille" : nomsFamilles.get(b.famille) || `Famille ${b.famille + 1}`;
+    // Les années visibles, de la plus épaisse à la plus mince : la première
+    // où le nom tient en entier sans en toucher un autre.
+    const essais = [];
+    for (let an = minA; an <= temps.maxAnnee; an++) {
+      const e = (p.bord(i, an + 0.5) - p.bord(i - 1, an + 0.5)) * hauteur;
+      if (e >= 13) essais.push([an + 0.5, e]);
+    }
+    essais.sort((a, c) => c[1] - a[1]);
+    let mieux = null, epais = 0, y = 0, large = 0;
+    for (const [an, e] of essais) {
+      ctx.font = `italic ${e > 60 ? 17 : 13}px Georgia, serif`;
+      const w = ctx.measureText(nom).width, x = XT(an);
+      const yy = yHaut + (p.bord(i - 1, an) + 0.07 * (p.bord(i, an) - p.bord(i - 1, an))) * hauteur + 8;
+      if (x - w / 2 < xDeb + 6 || x + w / 2 > xFin - 6) continue;
+      if (nomsPoses.some(([px, py, pw]) => Math.abs(py - yy) < 18 && Math.abs(px - x) < (pw + w) / 2 + 10)) continue;
+      [mieux, epais, y, large] = [an, e, yy, w];
+      break;
+    }
+    if (mieux == null) return;
+    nomsPoses.push([XT(mieux), y, large]);
+    ctx.font = `italic ${epais > 60 ? 17 : 13}px Georgia, serif`;
+    ctx.textAlign = "center";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = voile(fondPapier, 0.7);
+    ctx.strokeText(nom, XT(mieux), y);
+    ctx.fillStyle = voile(teinteDe(b), allume ? 0.5 : 0.95);
+    ctx.fillText(nom, XT(mieux), y);
+  });
   ctx.fillStyle = voile(encre, 0.45);
   ctx.textAlign = "left";
   ctx.font = "10.5px system-ui";
-  ctx.fillText("le son, d'un bord à l'autre de la carte", xDeb, yHaut - 18);
-  if (!allume) return;
+  ctx.fillText("une bande par famille · dans la bande, les albums rangés par leur son", xDeb, yHaut - 18);
+  if (!allume) {
+    ctx.restore();
+    return;
+  }
 
   // Le fleuve allumé : ses entrées (trait plein), ses sorties (pointillé).
-  const style = getComputedStyle(document.documentElement), papier = style.getPropertyValue("--bg").trim() || "#16130F";
+  const papier = fondPapier;
   const noms = [];
   const lien = (a, b) => {
     const x0 = X(a), y0 = Y(a), x1 = X(b), y1 = Y(b), dx = x1 - x0, pts = [];
@@ -272,6 +403,7 @@ function dessinerFleuves(r, encre, accent) {
   ctx.textAlign = "center";
   ctx.fillStyle = voile(encre, 0.95);
   ctx.fillText(vu.album.artist, (xDeb + xFin) / 2, yHaut - 16);
+  ctx.restore();
 }
 
 export { dessinerFleuves };

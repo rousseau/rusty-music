@@ -434,7 +434,8 @@ function survolerTemps(mx, my, r) {
 
   let anneeSurvolee = null;
   const d = temps.disposition;
-  if (!meilleur && d && d.n > 1) {
+  // La fresque tasse le temps : l'année ne se lit pas d'une règle de trois.
+  if (!meilleur && d && d.n > 1 && temps.forme !== "fresque") {
     const yBas = r.height - 28;
     if (my >= yBas - 2 && my <= yBas + 14 && mx >= d.xDeb - 4 && mx <= d.xFin + 4) {
       anneeSurvolee = Math.round(

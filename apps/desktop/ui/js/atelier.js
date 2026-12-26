@@ -36,6 +36,16 @@ function r() {
 }
 const rr = (a, b) => a + (b - a) * r();
 const tire = (l) => l[(r() * l.length) | 0];
+/// Un hasard à part, rejouable, pour ce qui se redessine sans toucher à la
+/// suite du morceau (`construction`).
+function hasardLocal(g) {
+  return () => {
+    g = (g + 0x6D2B79F5) | 0;
+    let t = Math.imul(g ^ (g >>> 15), 1 | g);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 const gauss = () => (r() + r() + r() - 1.5) / 1.5;
 const bruit = (x, k = 0) => (Math.sin(x * 1.3 + k * 7.1) + Math.sin(x * 2.9 + k * 3.3 + 1.7) * 0.6 + Math.sin(x * 6.7 + k * 1.9 + 4.2) * 0.3) / 1.9;
 const hsl = (c, a = 1, dl = 0, ds = 0, dh = 0) => `hsla(${c[0] + dh} ${borne(c[1] + ds, 0, 100)}% ${borne(c[2] + dl, 0, 100)}% / ${a})`;
@@ -653,98 +663,457 @@ const MANIERES = {
     },
   },
 
-  // Des cubes posés l'un après l'autre, sans souci de ce qui est devant :
-  // l'ordre du morceau fait une architecture impossible.
+  // Une architecture gravée, bâtie pièce à pièce par le morceau : tours,
+  // passerelles sur colonnes, volées de marches, pavillons. Elle est
+  // impossible pour de bon : en vue isométrique, monter de n étages ou
+  // reculer de n cases en diagonale tombent au même point de la feuille. Le
+  // bâtisseur, arrivé en haut, reprend donc au sol sans que le trait casse,
+  // et l'escalier qui montait toujours revient à son départ. La scène est
+  // redessinée entière, de l'arrière vers l'avant, à chaque pièce posée
+  // (`fin`) : ce qui est devant cache ce qui est derrière, partout sauf là.
   construction: {
     palettes: [
-      { clair: [40, 16, 86], moyen: [40, 8, 60], sombre: [40, 8, 32], trait: [30, 10, 10] },
-      { clair: [205, 18, 86], moyen: [210, 14, 60], sombre: [215, 18, 30], trait: [220, 20, 10] },
-      { clair: [32, 34, 84], moyen: [26, 26, 58], sombre: [20, 28, 30], trait: [16, 30, 10] },
+      { clair: [40, 18, 90], moyen: [38, 10, 70], sombre: [34, 10, 46], trait: [30, 14, 11] },
+      { clair: [205, 16, 90], moyen: [208, 12, 70], sombre: [214, 16, 44], trait: [220, 22, 11] },
+      { clair: [30, 30, 88], moyen: [26, 22, 68], sombre: [20, 24, 42], trait: [16, 30, 11] },
     ],
     debut(o) {
       fond(o);
       grain(0.08, 0.6);
-      o.e = { i: 0, j: 0, k: 0, d: 0, u: M * 0.052, cx: W * 0.56, cy: H * 0.62, dernier: null, repos: 0 };
+      o.e = {
+        i: 0, j: 0, k: 0, d: 0, u: M * 0.04, cx: W * 0.56, cy: H * 0.72,
+        liste: [], occ: new Map(), file: [], dernier: null, sale: false, papier: null,
+        repos: 0, depuis: 9, cadence: Math.max(0.2, o.duree / 430), saut: false, gens: 0, n: 0,
+      };
     },
     point(e, i, j, k) {
       return [e.cx + (i - j) * e.u * 0.866, e.cy + (i + j) * e.u * 0.5 - k * e.u];
     },
-    face(e, pts, c) {
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      pts.forEach(([i, j, k], n) => ctx[n ? "lineTo" : "moveTo"](...this.point(e, i, j, k)));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    dedans(e, i, j, k) {
+      const [x, y] = this.point(e, i + 0.5, j + 0.5, k + 0.5);
+      return k >= 0 && k <= 9 && x > W * 0.07 && x < W * 0.93 && y > H * 0.13 && y < H * 0.9 && !phrase(x, y - e.u);
     },
-    cube(e, a, i, j, k, h = 1) {
-      ctx.strokeStyle = hsl(a.trait);
-      ctx.lineWidth = M * 0.0016;
-      ctx.lineJoin = "round";
-      this.face(e, [[i, j + 1, k + h], [i + 1, j + 1, k + h], [i + 1, j + 1, k], [i, j + 1, k]], hsl(a.moyen, 1, gauss() * 2));
-      this.face(e, [[i + 1, j, k + h], [i + 1, j + 1, k + h], [i + 1, j + 1, k], [i + 1, j, k]], hsl(a.sombre, 1, gauss() * 2));
-      this.face(e, [[i, j, k + h], [i + 1, j, k + h], [i + 1, j + 1, k + h], [i, j + 1, k + h]], hsl(a.clair, 1, gauss() * 2));
-      // Les hachures de la face à l'ombre.
-      ctx.lineWidth = M * 0.0008;
-      ctx.strokeStyle = hsl(a.trait, 0.5);
-      for (let q = 1; q < 5; q++) {
-        const [x0, y0] = this.point(e, i + 1, j + q / 5, k + h), [x1, y1] = this.point(e, i + 1, j + q / 5, k);
-        trait(x0, y0, x1, y1);
+
+    /* ---- le chantier : ce que la musique décide ---- */
+
+    geste(o, s, dt) {
+      const e = o.e;
+      e.repos += dt;
+      e.depuis += dt;
+      if (s.neuf && s.passage.i > 0) e.saut = true; // un passage commence : retour au sol
+      // Une pièce par temps fort ; sans temps forts, le chantier avance quand même, lentement.
+      if (e.depuis >= e.cadence && (s.fort > 0 || e.repos > 2.4 - 1.6 * s.energie)) {
+        e.repos = 0;
+        e.depuis = 0;
+        for (let n = 0; n < 6; n++) {
+          if (e.file.length === 0) this.prevoir(e, s);
+          const piece = e.file.shift();
+          if (piece && this.poser(e, piece)) break;
+        }
+      } else if (s.attaque > 0 && e.dernier && r() < 0.55) {
+        this.orner(e, s);
       }
     },
-    geste(o, s, dt) {
-      const e = o.e, a = o.pal;
-      const dedans = (i, j, k) => {
-        const [x, y] = this.point(e, i + 0.5, j + 0.5, k + 0.5);
-        return x > W * 0.06 && x < W * 0.94 && y > H * 0.1 && y < H * 0.92 && !phrase(x, y);
-      };
-      if (s.neuf && s.passage.i > 0) {
-        // Un passage commence : un autre chantier, ailleurs.
-        for (let n = 0; n < 12; n++) {
-          const i = Math.round(gauss() * 7), j = Math.round(gauss() * 7);
-          if (dedans(i, j, 0)) {
-            Object.assign(e, { i, j, k: 0, dernier: null });
+    /// Pose une pièce si sa case est libre (une colonne cède la place).
+    poser(e, piece) {
+      const cle = `${piece.i},${piece.j},${piece.k}`, la = e.occ.get(cle);
+      if (la && la.t !== "colonne") return false;
+      if (la) e.liste.splice(e.liste.indexOf(la), 1);
+      Object.assign(piece, { g: (r() * 1e9) | 0, n: e.n++ });
+      e.occ.set(cle, piece);
+      e.liste.push(piece);
+      e.sale = true;
+      if (piece.t !== "colonne") e.dernier = piece;
+      // Une dalle sur deux porte sur une colonne, jusqu'au sol ou jusqu'à ce qui s'y trouve.
+      if (piece.porte) {
+        for (let k = piece.k - 1; k >= 0 && !e.occ.has(`${piece.i},${piece.j},${k}`); k--) {
+          this.poser(e, { t: "colonne", i: piece.i, j: piece.j, k, tete: k === piece.k - 1, pied: k === 0 });
+        }
+        e.dernier = piece;
+      }
+      return true;
+    },
+    /// Le prochain morceau d'architecture, mis en file pièce par pièce.
+    prevoir(e, s) {
+      const PAS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+      if ((e.saut || e.k >= 6) && e.k > 0) {
+        // Le pas impossible : même point de la feuille, n étages plus bas.
+        for (let n = e.k; n > 0; n--) {
+          if (this.dedans(e, e.i - n, e.j - n, e.k - n)) {
+            Object.assign(e, { i: e.i - n, j: e.j - n, k: e.k - n });
             break;
           }
         }
       }
-      e.repos += dt;
-      // Un cube par temps fort ; sans temps forts, la musique bâtit quand même, lentement.
-      if (s.fort > 0 || e.repos > 2.2 - 1.6 * s.energie) {
-        e.repos = 0;
-        const pas = [[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0], [0, 0, 1]];
-        for (let n = 0; n < 8; n++) {
-          const d = n === 0 && r() < 0.62 ? e.d : r() < 0.18 + 0.3 * s.energie ? 4 : (r() * 4) | 0;
-          const [di, dj, dk] = pas[d];
-          if (!dedans(e.i + di, e.j + dj, e.k + dk)) continue;
-          Object.assign(e, { i: e.i + di, j: e.j + dj, k: e.k + dk, d });
-          break;
+      e.saut = false;
+      const libre = (d, long, dk = 0) => {
+        for (let n = 1; n <= long; n++) {
+          if (!this.dedans(e, e.i + PAS[d][0] * n, e.j + PAS[d][1] * n, Math.max(0, e.k + dk))) return false;
         }
-        // Une marche plutôt qu'un cube, de temps en temps : des escaliers.
-        const h = e.d < 4 && r() < 0.3 ? 0.5 : 1;
-        this.cube(e, a, e.i, e.j, e.k, h);
-        e.dernier = [e.i, e.j, e.k, h];
-      } else if (s.attaque > 0 && e.dernier && r() < 0.6) {
-        // Une attaque : une arche dans une face du dernier cube, ou une boule dessus.
-        const [i, j, k, h] = e.dernier;
-        ctx.strokeStyle = hsl(a.trait);
-        ctx.lineWidth = M * 0.0012;
-        ctx.fillStyle = hsl(a.trait, 0.85);
-        if (r() < 0.7 && h === 1) {
-          const cote = r() < 0.5, p = (u, v) => (cote ? this.point(e, i + u, j + 1, k + v) : this.point(e, i + 1, j + u, k + v));
+        return true;
+      };
+      const vers = (long, dk = 0) => {
+        const essais = r() < 0.5 ? [e.d, (e.d + 1) % 4, (e.d + 3) % 4, (e.d + 2) % 4] : [(e.d + (r() < 0.5 ? 1 : 3)) % 4, e.d, (e.d + 2) % 4, (e.d + 1) % 4];
+        return essais.find((d) => libre(d, long, dk));
+      };
+      // Sur une tour déjà faite, ou au sol sur une case prise : on s'écarte.
+      if (e.k === 0 && e.occ.has(`${e.i},${e.j},0`)) {
+        for (let n = 0; n < 12; n++) {
+          const i = e.i + Math.round(gauss() * 6), j = e.j + Math.round(gauss() * 6);
+          if (this.dedans(e, i, j, 0) && this.dedans(e, i, j, 4) && !e.occ.has(`${i},${j},0`)) {
+            Object.assign(e, { i, j });
+            break;
+          }
+        }
+      }
+      const tirage = r();
+      if (e.k > 0 && tirage < 0.26 + 0.3 * s.energie && e.k < 8) {
+        // Une volée de marches qui monte, puis un palier.
+        const n = 1 + ((r() * 2.4) | 0), d = vers(n + 1, n);
+        if (d !== undefined) {
+          const [di, dj] = PAS[d];
+          for (let q = 0; q < n; q++) {
+            e.i += di; e.j += dj;
+            e.file.push({ t: "marches", i: e.i, j: e.j, k: e.k, d, porte: q === 0 });
+            e.k++;
+          }
+          e.i += di; e.j += dj; e.d = d;
+          e.file.push({ t: "dalle", i: e.i, j: e.j, k: e.k - 1, porte: true });
+          return;
+        }
+      } else if (e.k > 1 && tirage > 0.9) {
+        // Une volée qui descend.
+        const d = vers(2, -1);
+        if (d !== undefined) {
+          const [di, dj] = PAS[d];
+          e.i += di; e.j += dj; e.k--;
+          e.file.push({ t: "marches", i: e.i, j: e.j, k: e.k, d: (d + 2) % 4, porte: true });
+          e.i += di; e.j += dj; e.d = d;
+          e.file.push({ t: "dalle", i: e.i, j: e.j, k: e.k - 1, porte: true });
+          return;
+        }
+      } else if (e.k > 0 && (tirage < 0.86 || e.occ.has(`${e.i},${e.j},${e.k}`))) {
+        // Une passerelle.
+        const long = 3 + ((r() * 5) | 0), d = vers(long) ?? vers(2);
+        if (d !== undefined) {
+          const [di, dj] = PAS[d];
+          for (let q = 1; q <= long && this.dedans(e, e.i + di, e.j + dj, e.k); q++) {
+            e.i += di; e.j += dj;
+            e.file.push({ t: "dalle", i: e.i, j: e.j, k: e.k - 1, porte: q % 2 === 0 });
+          }
+          e.d = d;
+          return;
+        }
+      }
+      // Une tour : du sol jusqu'ici (ou plus haut si l'on est au sol), un
+      // pavillon percé d'arches, un étage peut-être, un toit.
+      if (e.occ.get(`${e.i},${e.j},${e.k}`)?.t === "arche") {
+        e.saut = true; // déjà une tour ici : au prochain tour, le pas impossible
+        if (e.k === 0) return;
+      }
+      if (e.k === 0) {
+        e.k = Math.min(5, 2 + Math.round(s.energie * 2.4 + r() * 1.2));
+        while (e.k > 1 && !this.dedans(e, e.i, e.j, e.k + 1)) e.k--;
+        for (let k = 0; k < e.k; k++) e.file.push({ t: "bloc", i: e.i, j: e.j, k });
+      } else {
+        // La tour vient sous la passerelle d'un coup : seul le pavillon prend un temps.
+        for (let k = 0; k < e.k; k++) this.poser(e, { t: "bloc", i: e.i, j: e.j, k });
+      }
+      e.file.push({ t: "arche", i: e.i, j: e.j, k: e.k });
+      let etages = r() < 0.25 + 0.5 * s.energie ? 1 + (r() < 0.3 ? 1 : 0) : 0;
+      while (etages > 0 && !this.dedans(e, e.i, e.j, e.k + etages + 1)) etages--;
+      for (let q = 1; q <= etages; q++) e.file.push({ t: "bloc", i: e.i, j: e.j, k: e.k + q, haut: true });
+      e.file.push({ t: s.hauteur > 0.55 ? "fleche" : "dome", i: e.i, j: e.j, k: e.k + etages + 1 });
+    },
+    /// Une attaque : un détail sur la dernière pièce.
+    orner(e) {
+      const p = e.dernier;
+      if (p.t === "bloc" && (p.fen ?? 0) < 3) p.fen = (p.fen ?? 0) + 1 + (r() < 0.4 ? 2 : 0);
+      else if ((p.t === "dalle" || p.t === "marches") && !p.gens && e.gens < 16) {
+        p.gens = 1 + ((r() * 3) | 0);
+        e.gens++;
+      } else if ((p.t === "fleche" || p.t === "dome") && !p.drapeau) p.drapeau = true;
+      else return;
+      e.sale = true;
+    },
+
+    /* ---- la gravure : ce qui se voit ---- */
+
+    /// La face A, B, C (trois coins en cases, le quatrième s'en déduit),
+    /// teintée puis hachurée : `tailles` = [sens, pas en pixels, opacité].
+    pan(o, A, B, C, ton, tailles, h) {
+      const e = o.e, a = this.point(e, ...A), b = this.point(e, ...B), c = this.point(e, ...C);
+      const P = (u, v) => [a[0] + (b[0] - a[0]) * u + (c[0] - a[0]) * v, a[1] + (b[1] - a[1]) * u + (c[1] - a[1]) * v];
+      ctx.fillStyle = ton;
+      ctx.beginPath();
+      [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v], n) => ctx[n ? "lineTo" : "moveTo"](...P(u, v)));
+      ctx.closePath();
+      ctx.fill();
+      const lu = Math.hypot(b[0] - a[0], b[1] - a[1]), lv = Math.hypot(c[0] - a[0], c[1] - a[1]);
+      for (const [sens, pas, alpha] of tailles) {
+        ctx.strokeStyle = hsl(o.pal.trait, alpha);
+        ctx.lineWidth = M * 0.00075;
+        const n = Math.max(1, Math.round((sens === "u" ? lu : sens === "v" ? lv : lu + lv) / pas));
+        ctx.beginPath();
+        for (let q = 0; q < n; q++) {
+          const t = (q + 0.5 + (h() - 0.5) * 0.3) / n, f = h() * 0.12, g = 1 - h() * 0.12;
+          let p0, p1;
+          if (sens === "u") [p0, p1] = [[t, 0], [t, 1]];
+          else if (sens === "v") [p0, p1] = [[0, t], [1, t]];
+          else if (sens === "d") {
+            const c2 = t * 2;
+            [p0, p1] = c2 <= 1 ? [[c2, 0], [0, c2]] : [[1, c2 - 1], [c2 - 1, 1]];
+          } else {
+            const c2 = t * 2 - 1;
+            [p0, p1] = c2 >= 0 ? [[c2, 0], [1, 1 - c2]] : [[0, -c2], [1 + c2, 1]];
+          }
+          const m0 = [entre(p0[0], p1[0], f), entre(p0[1], p1[1], f)], m1 = [entre(p0[0], p1[0], g), entre(p0[1], p1[1], g)];
+          ctx.moveTo(...P(...m0));
+          ctx.lineTo(...P(...m1));
+        }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = hsl(o.pal.trait);
+      ctx.lineWidth = M * 0.0013;
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v], n) => ctx[n ? "lineTo" : "moveTo"](...P(u, v)));
+      ctx.closePath();
+      ctx.stroke();
+      return P;
+    },
+    /// Une boîte : trois faces, la lumière vient d'en haut à gauche.
+    boite(o, h, i0, j0, k0, i1, j1, k1, { pierre = false, dessus = [] } = {}) {
+      const a = o.pal, fin = M * 0.0052;
+      const assises = pierre ? [["v", fin * 2.6, 0.32]] : [];
+      const gauche = this.pan(o, [i0, j1, k0], [i1, j1, k0], [i0, j1, k1], hsl(a.moyen), [["d", fin * 1.5, 0.3], ...assises], h);
+      const droite = this.pan(o, [i1, j1, k0], [i1, j0, k0], [i1, j1, k1], hsl(a.sombre), [["d", fin, 0.55], ["a", fin * 1.25, 0.42], ...assises], h);
+      this.pan(o, [i0, j0, k1], [i1, j0, k1], [i0, j1, k1], hsl(a.clair), dessus, h);
+      return [gauche, droite];
+    },
+    /// Une ouverture en plein cintre dans une face (`P` : la face rendue par `pan`).
+    baie(o, P, x0, x1, y0, y1) {
+      const mx = (x0 + x1) / 2, ry = Math.min((x1 - x0) / 2, (y1 - y0) * 0.5), pts = [[x0, y0], [x0, y1 - ry]];
+      for (let q = 1; q < 8; q++) {
+        const an = Math.PI * (1 - q / 8);
+        pts.push([mx + Math.cos(an) * (x1 - x0) / 2, y1 - ry + Math.sin(an) * ry]);
+      }
+      pts.push([x1, y1 - ry], [x1, y0]);
+      ctx.fillStyle = hsl(o.pal.trait, 0.92);
+      ctx.beginPath();
+      pts.forEach(([u, v], n) => ctx[n ? "lineTo" : "moveTo"](...P(u, v)));
+      ctx.closePath();
+      ctx.fill();
+      // Le jour au fond de l'ouverture : un liseré clair d'un côté.
+      ctx.strokeStyle = hsl(o.pal.clair, 0.55);
+      ctx.lineWidth = M * 0.0011;
+      ctx.beginPath();
+      pts.slice(0, 5).forEach(([u, v], n) => ctx[n ? "lineTo" : "moveTo"](...P(u + (x1 - x0) * 0.09, v)));
+      ctx.stroke();
+    },
+    /// Un passant : une robe, une tête, son ombre.
+    passant(o, x, y) {
+      const u = o.e.u;
+      ctx.fillStyle = hsl(o.pal.trait, 0.22);
+      ctx.beginPath();
+      ctx.ellipse(x + u * 0.1, y + u * 0.02, u * 0.16, u * 0.05, 0, 0, TOUR);
+      ctx.fill();
+      ctx.fillStyle = hsl(o.pal.trait, 0.95);
+      ctx.beginPath();
+      ctx.moveTo(x - u * 0.1, y);
+      ctx.lineTo(x + u * 0.1, y);
+      ctx.lineTo(x + u * 0.045, y - u * 0.33);
+      ctx.lineTo(x - u * 0.045, y - u * 0.33);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y - u * 0.4, u * 0.065, 0, TOUR);
+      ctx.fill();
+    },
+    piece(o, p) {
+      const e = o.e, a = o.pal, { i, j, k } = p, h = hasardLocal(p.g), fin = M * 0.0052;
+      if (p.t === "bloc") {
+        // Un bandeau sous chaque étage.
+        if (p.haut) this.boite(o, h, i - 0.06, j - 0.06, k - 0.08, i + 1.06, j + 1.06, k);
+        const [g, d] = this.boite(o, h, i, j, k, i + 1, j + 1, k + 1, { pierre: true });
+        const n = p.fen ?? 0;
+        if (n & 1) this.baie(o, g, 0.4, 0.6, 0.3, 0.74);
+        if (n & 2) this.baie(o, d, 0.4, 0.6, 0.3, 0.74);
+      } else if (p.t === "arche") {
+        // Un pavillon : le sol, quatre piles, le linteau, et le jour au travers.
+        this.boite(o, h, i, j, k - 0.12, i + 1, j + 1, k, { dessus: [["u", fin * 2.2, 0.25], ["v", fin * 2.2, 0.25]] });
+        const [g, d] = this.boite(o, h, i + 0.04, j + 0.04, k, i + 0.96, j + 0.96, k + 1, { pierre: true });
+        this.baie(o, g, 0.2, 0.8, 0, 0.82);
+        this.baie(o, d, 0.2, 0.8, 0, 0.82);
+        this.boite(o, h, i - 0.06, j - 0.06, k + 1, i + 1.06, j + 1.06, k + 1.1);
+      } else if (p.t === "dalle") {
+        this.boite(o, h, i, j, k + 0.8, i + 1, j + 1, k + 1, { dessus: [["u", fin * 3, 0.22], ["v", fin * 3, 0.22]] });
+      } else if (p.t === "colonne") {
+        if (p.pied) this.boite(o, h, i + 0.26, j + 0.26, k, i + 0.74, j + 0.74, k + 0.12);
+        this.boite(o, h, i + 0.36, j + 0.36, k + (p.pied ? 0.12 : 0), i + 0.64, j + 0.64, k + (p.tete ? 0.84 : 1));
+        if (p.tete) this.boite(o, h, i + 0.22, j + 0.22, k + 0.84, i + 0.78, j + 0.78, k + 1);
+      } else if (p.t === "marches") {
+        // Quatre marches, dessinées de la plus lointaine à la plus proche.
+        const N = 4, [di, dj] = [[1, 0], [0, 1], [-1, 0], [0, -1]][p.d];
+        const ordre = di + dj > 0 ? [0, 1, 2, 3] : [3, 2, 1, 0];
+        for (const q of ordre) {
+          const t0 = q / N, t1 = (q + 1) / N, haut = k + (q + 1) / N;
+          if (di > 0) this.boite(o, h, i + t0, j, k, i + t1, j + 1, haut);
+          else if (di < 0) this.boite(o, h, i + 1 - t1, j, k, i + 1 - t0, j + 1, haut);
+          else if (dj > 0) this.boite(o, h, i, j + t0, k, i + 1, j + t1, haut);
+          else this.boite(o, h, i, j + 1 - t1, k, i + 1, j + 1 - t0, haut);
+        }
+      } else if (p.t === "fleche") {
+        // Un toit en pointe : deux pans visibles, hachurés depuis le faîte.
+        const s = this.point(e, i + 0.5, j + 0.5, k + 1.25);
+        for (const [A, B, ton, n, alpha] of [[[i, j + 1, k], [i + 1, j + 1, k], a.moyen, 7, 0.4], [[i + 1, j + 1, k], [i + 1, j, k], a.sombre, 13, 0.6]]) {
+          const pa = this.point(e, ...A), pb = this.point(e, ...B);
+          ctx.fillStyle = hsl(ton);
           ctx.beginPath();
-          [[0.3, 0], [0.3, 0.5], [0.36, 0.66], [0.5, 0.72], [0.64, 0.66], [0.7, 0.5], [0.7, 0]].forEach(([u, v], n) => ctx[n ? "lineTo" : "moveTo"](...p(u, v)));
+          ctx.moveTo(...pa);
+          ctx.lineTo(...pb);
+          ctx.lineTo(...s);
+          ctx.closePath();
           ctx.fill();
-        } else {
-          const [x, y] = this.point(e, i + 0.5, j + 0.5, k + h);
-          ctx.fillStyle = hsl(a.clair);
+          ctx.strokeStyle = hsl(a.trait, alpha);
+          ctx.lineWidth = M * 0.00075;
           ctx.beginPath();
-          ctx.arc(x, y - e.u * 0.2, e.u * 0.2, 0, TOUR);
-          ctx.fill();
+          for (let q = 1; q < n; q++) {
+            const t = q / n, f = 0.08 + h() * 0.2;
+            ctx.moveTo(entre(pa[0], pb[0], t), entre(pa[1], pb[1], t));
+            ctx.lineTo(entre(entre(pa[0], pb[0], t), s[0], 1 - f), entre(entre(pa[1], pb[1], t), s[1], 1 - f));
+          }
+          ctx.stroke();
+          ctx.strokeStyle = hsl(a.trait);
+          ctx.lineWidth = M * 0.0013;
+          ctx.beginPath();
+          ctx.moveTo(...pa);
+          ctx.lineTo(...pb);
+          ctx.lineTo(...s);
+          ctx.closePath();
           ctx.stroke();
         }
-        e.dernier = null;
+        if (p.drapeau) this.drapeau(o, s, h);
+      } else if (p.t === "dome") {
+        const [x, y] = this.point(e, i + 0.5, j + 0.5, k), ray = e.u * 0.52;
+        ctx.fillStyle = hsl(a.clair);
+        ctx.strokeStyle = hsl(a.trait);
+        ctx.lineWidth = M * 0.0013;
+        ctx.beginPath();
+        ctx.ellipse(x, y, ray * 0.866 * 1.15, ray * 0.5 * 1.15, 0, 0, Math.PI);
+        ctx.ellipse(x, y, ray, ray, 0, Math.PI, TOUR);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // L'ombre du dôme : des méridiens, serrés du côté sans lumière.
+        ctx.lineWidth = M * 0.00075;
+        ctx.strokeStyle = hsl(a.trait, 0.5);
+        ctx.beginPath();
+        for (let q = 0; q < 9; q++) {
+          const t = 0.12 + (q / 9) * 0.86, l = ray * t;
+          ctx.moveTo(x + l, y + ray * 0.5 * Math.sqrt(1 - t * t));
+          ctx.ellipse(x, y, l, ray, 0, 0.0, -Math.PI * (0.18 + 0.3 * t), true);
+        }
+        ctx.stroke();
+        if (p.drapeau) this.drapeau(o, [x, y - ray], h);
       }
+      if (p.gens) {
+        for (let q = 0; q < p.gens; q++) {
+          const u = 0.2 + h() * 0.6, v = 0.2 + h() * 0.6;
+          let z = k + 1;
+          if (p.t === "marches") {
+            const [di, dj] = [[1, 0], [0, 1], [-1, 0], [0, -1]][p.d], t = di > 0 ? u : di < 0 ? 1 - u : dj > 0 ? v : 1 - v;
+            z = k + Math.ceil(t * 4) / 4;
+          }
+          this.passant(o, ...this.point(e, i + u, j + v, z));
+        }
+      }
+    },
+    drapeau(o, [x, y], h) {
+      const u = o.e.u, sens = h() < 0.5 ? 1 : -1;
+      ctx.strokeStyle = hsl(o.pal.trait);
+      ctx.lineWidth = M * 0.0011;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y - u * 0.55);
+      ctx.stroke();
+      ctx.fillStyle = hsl(o.pal.trait, 0.9);
+      ctx.beginPath();
+      ctx.moveTo(x, y - u * 0.55);
+      ctx.quadraticCurveTo(x + sens * u * 0.2, y - u * 0.6, x + sens * u * 0.38, y - u * 0.46);
+      ctx.lineTo(x, y - u * 0.36);
+      ctx.closePath();
+      ctx.fill();
+    },
+    /// Le papier sous l'architecture : un ciel taillé de lignes, un sol de
+    /// carreaux qui s'efface vers les bords. Dessiné une fois, puis gardé.
+    papier(o) {
+      const e = o.e, a = o.pal, h = hasardLocal(7 + ((e.cadence * 1000) | 0));
+      ctx.strokeStyle = hsl(a.trait, 0.2);
+      ctx.lineWidth = M * 0.0007;
+      for (let y = H * 0.05, pas = M * 0.006; y < H * 0.4; y += pas, pas *= 1.06) {
+        ctx.beginPath();
+        let leve = true;
+        for (let x = W * 0.04; x < W * 0.96; x += M * 0.012) {
+          const nuage = bruit(x / M * 5 + y / M * 2, 2) + bruit(y / M * 14, 5) * 0.6 > 0.35 + (y / H) * 0.9;
+          if (nuage || phrase(x, y) || h() < 0.03) {
+            leve = true;
+            continue;
+          }
+          ctx[leve ? "moveTo" : "lineTo"](x, y + bruit(x / M * 9, 1) * M * 0.0012);
+          leve = false;
+        }
+        ctx.stroke();
+      }
+      // Le sol : des carreaux, qui pâlissent vers nous et, au loin, se
+      // déforment peu à peu en oiseaux qui s'envolent.
+      const R = 15;
+      for (let i = -R - 6; i <= R; i++) {
+        for (let j = -R - 6; j <= R; j++) {
+          const loin = Math.hypot(i, j) / R, fond = i + j < 0;
+          if (loin > (fond ? 1.45 : 1)) continue;
+          const vol = fond ? borne((loin - 0.72) / 0.6) : 0;
+          const [mx, my] = this.point(e, i + 0.5, j + 0.5, vol * vol * 9);
+          const taille = 1 - 0.45 * vol;
+          const pts = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([x, y]) => {
+            const [px, py] = this.point(e, x, y, 0), [ox, oy] = this.point(e, i + 0.5, j + 0.5, 0);
+            return [mx + (px - ox) * taille, my + (py - oy) * taille];
+          });
+          // Le coin du bas remonte : le losange devient un oiseau.
+          pts[2][1] -= (pts[2][1] - pts[0][1]) * 0.8 * vol;
+          const aile = (pts[2][1] - pts[0][1]) * 0.9 * vol;
+          pts[1][1] += aile;
+          pts[3][1] += aile;
+          if (pts.some(([x, y]) => x < W * 0.03 || x > W * 0.97 || y > H * 0.96 || y < H * 0.04 || phrase(x, y))) continue;
+          if (vol > 0.5 && h() < (vol - 0.5) * 1.5) continue; // la volée s'éclaircit
+          const force = fond ? 1 - 0.5 * vol : (1 - loin) ** 1.3;
+          ctx.beginPath();
+          pts.forEach((q, n) => ctx[n ? "lineTo" : "moveTo"](...q));
+          ctx.closePath();
+          if ((i + j) & 1) {
+            ctx.fillStyle = hsl(vol > 0.3 ? a.trait : a.moyen, (vol > 0.3 ? 0.75 : 0.5) * force);
+            ctx.fill();
+          }
+          ctx.strokeStyle = hsl(a.trait, 0.3 * force);
+          ctx.stroke();
+        }
+      }
+    },
+    /// Après les pas d'une image : si le chantier a changé, tout regraver.
+    fin(o) {
+      const e = o.e;
+      if (!e.sale) return;
+      e.sale = false;
+      if (!e.papier) {
+        this.papier(o);
+        e.papier = document.createElement("canvas");
+        e.papier.width = W;
+        e.papier.height = H;
+        e.papier.getContext("2d").drawImage(ctx.canvas, 0, 0);
+      }
+      ctx.drawImage(e.papier, 0, 0);
+      e.liste.sort((p, q) => p.i + p.j + p.k - (q.i + q.j + q.k) || p.k - q.k || p.n - q.n);
+      for (const p of e.liste) this.piece(o, p);
     },
   },
 
@@ -946,7 +1315,7 @@ const TEINDRE = {
   }),
   construction: (pal, c) => {
     const h = c[0][0];
-    return { clair: [h, 16, 86], moyen: [h, 10, 60], sombre: [h, 12, 32], trait: [h, 14, 10] };
+    return { clair: [h, 18, 90], moyen: [h, 12, 70], sombre: [h, 14, 45], trait: [h, 18, 11] };
   },
   // L'encre reste noire ; l'astre prend la couleur la plus vive de la pochette.
   silhouettes: (pal, c) => ({ ...pal, astre: borner(parEclat(c)[0], [60, 90], [40, 54]) }),
@@ -1072,6 +1441,7 @@ function creerPeintre(cv) {
       hasard = p.hasard;
     }
     for (let n = 0; n < RATTRAPAGE && p.T < Math.min(t, forme.duree_s); n++) pas(m, forme, passages);
+    m.fin?.(p.o);
     p.hasard = hasard;
     cv.dataset.peint = p.T.toFixed(1);
     cv.dataset.maniere = id;
