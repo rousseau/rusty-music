@@ -83,6 +83,61 @@ const MATIERES = {
     mots: ["Une nouvelle découpe", "La même découpe !", "Un papier nu, une fois"],
     rampe: [[0, 246, 237, 221], [0.3, 239, 165, 174], [0.55, 234, 174, 44], [0.78, 222, 75, 43], [1, 31, 63, 147]],
   },
+  // Les toiles peintes par le morceau (`atelier.js`) : `peinture`, la manière.
+  coulures: {
+    nom: "Coulures", peinture: "coulures", fond: "#DDD3BF", texte: "#1E1A16", accent: "#B5532A",
+    encres: ["#1E1A16", "#B5532A", "#3E607A"],
+    mots: ["Un pot s'ouvre", "Le même pot revient", "Un geste, une seule fois"],
+    rampe: [[0, 221, 211, 191], [0.4, 196, 160, 110], [0.75, 150, 70, 40], [1, 30, 26, 22]],
+  },
+  lavis: {
+    nom: "Lavis", peinture: "lavis", fond: "#F4EFE4", texte: "#2A3140", accent: "#4C7FA6",
+    encres: ["#2A3140", "#4C7FA6", "#C98A6A"],
+    mots: ["Une couleur fuse", "La même couleur revient", "Une tache, une seule fois"],
+    rampe: [[0, 244, 239, 228], [0.4, 190, 208, 220], [0.75, 96, 134, 170], [1, 34, 44, 66]],
+  },
+  signes: {
+    nom: "Signes", peinture: "signes", fond: "#F0E8D2", texte: "#161616", accent: "#D8432A",
+    encres: ["#161616", "#D8432A", "#2B4FA8"],
+    mots: ["Un astre se lève", "Le même astre revient", "Un signe, une seule fois"],
+    rampe: [[0, 240, 232, 210], [0.35, 240, 200, 80], [0.7, 216, 67, 42], [1, 22, 22, 22]],
+  },
+  couteau: {
+    nom: "Couteau", peinture: "couteau", fond: "#C9D3DB", texte: "#1C2430", accent: "#C2432A",
+    encres: ["#34506E", "#C2432A", "#8A7A5A"],
+    mots: ["Un pan se pose", "Le même pan revient", "Une touche, une seule fois"],
+    rampe: [[0, 201, 211, 219], [0.4, 120, 150, 170], [0.75, 52, 80, 110], [1, 24, 30, 44]],
+  },
+  croquis: {
+    nom: "Croquis", peinture: "croquis", fond: "#E7D8B6", texte: "#4A2416", accent: "#A2452A",
+    encres: ["#7A3320", "#A2452A", "#4A3A2A"],
+    mots: ["Une étude commence", "La même étude, reprise", "Une note en marge"],
+    rampe: [[0, 231, 216, 182], [0.4, 205, 160, 120], [0.75, 150, 74, 46], [1, 70, 32, 20]],
+  },
+  ecume: {
+    nom: "Écume", peinture: "ecume", fond: "#E9DDBF", texte: "#16233F", accent: "#27508C",
+    encres: ["#1D3A6B", "#27508C", "#C9785A"],
+    mots: ["Une vague se lève", "La même vague revient", "Une écume, puis plus rien"],
+    rampe: [[0, 233, 221, 191], [0.4, 150, 180, 190], [0.75, 39, 80, 140], [1, 18, 28, 60]],
+  },
+  impression: {
+    nom: "Impression", peinture: "impression", fond: "#D9D4CC", texte: "#2B2A3A", accent: "#B4542E",
+    encres: ["#4E6C8A", "#B4542E", "#5E7E50"],
+    mots: ["Une lumière se pose", "La même lumière revient", "Un reflet, une seule fois"],
+    rampe: [[0, 217, 212, 204], [0.4, 170, 180, 200], [0.75, 200, 120, 90], [1, 50, 48, 80]],
+  },
+  construction: {
+    nom: "Construction", peinture: "construction", fond: "#E8E2D2", texte: "#1D1B18", accent: "#6B6457",
+    encres: ["#1D1B18", "#6B6457", "#A39A88"],
+    mots: ["Un chantier s'ouvre", "On revient sur ce chantier", "Un escalier, une seule fois"],
+    rampe: [[0, 232, 226, 210], [0.4, 170, 164, 150], [0.75, 90, 84, 76], [1, 26, 24, 22]],
+  },
+  silhouettes: {
+    nom: "Silhouettes", peinture: "silhouettes", fond: "#F2EEE4", texte: "#141210", accent: "#A3271C",
+    encres: ["#141210", "#A3271C", "#5A5550"],
+    mots: ["Quelque chose pousse", "Ça repousse au même endroit", "Une ombre, une seule fois"],
+    rampe: [[0, 242, 238, 228], [0.5, 150, 146, 140], [1, 16, 14, 12]],
+  },
 };
 for (const [id, m] of Object.entries(MATIERES)) m.id = id;
 
@@ -90,20 +145,24 @@ for (const [id, m] of Object.entries(MATIERES)) m.id = id;
 
 // Du style à la matière : [calme, énergique]. Le premier motif reconnu dans le
 // nom de la famille l'emporte ; l'ordre compte (« folk rock » est du folk).
+//
+// Depuis le 26 déc. 2026, l'application ne propose d'elle-même que les toiles
+// peintes (`atelier.js`) : les mondes dessinés d'avance paraissaient
+// synthétiques. Ils restent au menu.
 const STYLES = [
-  [/jazz|blues|soul|swing|bossa|bop/i, "noire", "papiers"],
-  [/[ée]lectro|techno|\bhouse|trance|ambient|synth|trip.hop|downtempo|drone|new age/i, "abysses", "ville"],
-  [/classi(cal|que)|baro(que|ck)|orchest|op[ée]ra|piano|chamber|chambre|soundtrack|bande originale|score|choral/i, "aquarelle", "encre"],
-  [/folk|chanson|acousti|celt|country|songwriter|breton/i, "aquarelle", "estampe"],
-  [/m[ée]tal|industri|hardcore/i, "noire", "encre"],
-  [/rock|punk|grunge/i, "cyanotype", "encre"],
-  [/latin|afr[io]|world|monde/i, "estampe", "papiers"],
-  [/reggae|\bska\b|\bdub\b/i, "abysses", "riso"],
-  [/\bpop\b/i, "cyanotype", "papiers"],
-  [/\brap\b|hip.hop|funk|disco/i, "ville", "riso"],
+  [/jazz|blues|soul|swing|bossa|bop/i, "impression", "signes"],
+  [/[ée]lectro|techno|\bhouse|trance|ambient|synth|trip.hop|downtempo|drone|new age/i, "lavis", "construction"],
+  [/classi(cal|que)|baro(que|ck)|orchest|op[ée]ra|piano|chamber|chambre|soundtrack|bande originale|score|choral/i, "croquis", "couteau"],
+  [/folk|chanson|acousti|celt|country|songwriter|breton/i, "impression", "ecume"],
+  [/m[ée]tal|industri|hardcore/i, "silhouettes", "coulures"],
+  [/rock|punk|grunge/i, "couteau", "coulures"],
+  [/latin|afr[io]|world|monde/i, "ecume", "signes"],
+  [/reggae|\bska\b|\bdub\b/i, "couteau", "signes"],
+  [/\bpop\b/i, "lavis", "signes"],
+  [/\brap\b|hip.hop|funk|disco/i, "construction", "silhouettes"],
 ];
-const CALMES = ["aquarelle", "cyanotype", "abysses"];
-const VIVES = ["riso", "ville", "papiers"];
+const CALMES = ["lavis", "impression", "croquis"];
+const VIVES = ["coulures", "signes", "ecume"];
 
 /// La matière d'un album : `style`, le nom de sa famille ; `vif`, plus
 /// énergique que la moitié de la bibliothèque. Un style inconnu tire au sort,
@@ -257,6 +316,8 @@ let table = null;
 /// image fixe, pour le fond des vues qui ne sont pas « Dedans ».
 function decor(m) {
   if (decors.has(m.id)) return decors.get(m.id);
+  // Une toile peinte n'a pas de lieu sans le morceau : son papier suffit.
+  if (m.peinture) return decors.set(m.id, "").get(m.id);
   if (!table) {
     const toile = document.createElement("canvas"), vide = document.createElement("canvas");
     toile.width = 1280;

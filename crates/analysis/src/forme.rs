@@ -71,6 +71,22 @@ pub struct Forme {
     pub energie: Vec<f32>,
     /// Présence des douze notes toutes les demi-secondes, 0..1, à la suite.
     pub notes: Vec<f32>,
+    /// Clarté du timbre toutes les demi-secondes, 0..1 : où pèse le spectre,
+    /// du grave (0) à l'aigu (1).
+    pub clarte: Vec<f32>,
+    /// Les attaques (coups, débuts de notes), dans l'ordre du temps.
+    pub attaques: Vec<Attaque>,
+}
+
+/// Une attaque : un coup ou un début de note. Ce qui rythme la toile que la
+/// vue « Dedans » peint avec le morceau.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Attaque {
+    pub t_s: f32,
+    /// 0..1, rapportée aux plus fortes attaques du morceau.
+    pub force: f32,
+    /// Portée par le grave (un pied, une basse) : un temps fort.
+    pub grave: bool,
 }
 
 /// Matrice carrée, rangée par lignes.
@@ -137,13 +153,136 @@ pub fn forme(signal: &[f32]) -> Option<Forme> {
         let m = v.iter().copied().fold(1e-9, f32::max);
         v.iter_mut().for_each(|x| *x = (*x / m).powf(2.5));
     });
+    let clarte = lisser(
+        &timbre
+            .iter()
+            .map(|b| {
+                let poids: f32 = b.iter().sum();
+                let centre: f32 = b.iter().enumerate().map(|(i, x)| i as f32 * x).sum();
+                vec![centre / poids.max(1e-9) / (BANDES - 1) as f32]
+            })
+            .collect::<Vec<_>>(),
+        4.0,
+    );
     Some(Forme {
         duree_s,
         passages,
         accords: accords(&chroma),
         energie: energie.iter().step_by(PAS).map(|e| e[0].min(1.0)).collect(),
         notes: notes.concat(),
+        clarte: clarte
+            .iter()
+            .step_by(PAS)
+            .map(|c| c[0].clamp(0.0, 1.0))
+            .collect(),
+        attaques: attaques(signal),
     })
+}
+
+/// Fenêtre et saut du relevé des attaques : 46 ms toutes les 12 ms à 22 kHz.
+const N_ATTAQUE: usize = 1024;
+const SAUT_ATTAQUE: usize = 256;
+/// Sous cette fréquence, une attaque est un temps fort.
+const GRAVE_HZ: f32 = 160.0;
+/// Deux attaques ne se suivent pas de plus près.
+const ECART_ATTAQUES_S: f32 = 0.09;
+
+/// Les attaques d'un signal : les sauts du spectre (flux spectral, sur des
+/// amplitudes comprimées), relevés à part dans le grave. Un pic compte s'il
+/// dépasse nettement la moyenne de son voisinage.
+fn attaques(signal: &[f32]) -> Vec<Attaque> {
+    if signal.len() < N_ATTAQUE {
+        return Vec::new();
+    }
+    let fft = FftPlanner::new().plan_fft_forward(N_ATTAQUE);
+    let fenetre: Vec<f32> = (0..N_ATTAQUE)
+        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N_ATTAQUE as f32).cos())
+        .collect();
+    let n_grave = ((GRAVE_HZ * N_ATTAQUE as f32 / SR as f32).ceil() as usize).max(2);
+    let mut avant = vec![0.0f32; N_ATTAQUE / 2];
+    let (mut tout, mut grave) = (Vec::new(), Vec::new());
+    let mut tampon = vec![Complex::new(0.0f32, 0.0); N_ATTAQUE];
+    let mut place = vec![Complex::new(0.0f32, 0.0); fft.get_inplace_scratch_len()];
+    for d in (0..=signal.len() - N_ATTAQUE).step_by(SAUT_ATTAQUE) {
+        for ((x, s), w) in tampon.iter_mut().zip(&signal[d..]).zip(&fenetre) {
+            *x = Complex::new(s * w, 0.0);
+        }
+        fft.process_with_scratch(&mut tampon, &mut place);
+        let (mut f, mut g) = (0.0f32, 0.0f32);
+        for (k, (x, a)) in tampon[1..N_ATTAQUE / 2].iter().zip(&mut avant).enumerate() {
+            let m = (1.0 + x.norm()).ln();
+            let saut = (m - *a).max(0.0);
+            *a = m;
+            f += saut;
+            if k < n_grave {
+                g += saut;
+            }
+        }
+        tout.push(f / (N_ATTAQUE / 2) as f32);
+        grave.push(g / n_grave as f32);
+    }
+    let instant = |i: usize| (i * SAUT_ATTAQUE + N_ATTAQUE / 2) as f32 / SR as f32;
+    let mut liste: Vec<Attaque> = pics(&grave)
+        .into_iter()
+        .map(|(i, force)| Attaque {
+            t_s: instant(i),
+            force,
+            grave: true,
+        })
+        .collect();
+    let forts = liste.clone();
+    liste.extend(
+        pics(&tout)
+            .into_iter()
+            .map(|(i, force)| Attaque {
+                t_s: instant(i),
+                force,
+                grave: false,
+            })
+            // Le coup de pied fait aussi sauter tout le spectre : il ne compte qu'une fois.
+            .filter(|a| forts.iter().all(|f| (f.t_s - a.t_s).abs() > 0.05)),
+    );
+    liste.sort_by(|a, b| a.t_s.total_cmp(&b.t_s));
+    liste
+}
+
+/// Les pics d'un flux : `(trame, force 0..1)`. Un pic domine ses voisins à
+/// 35 ms près, dépasse de moitié la moyenne des 0,8 s qui l'entourent et vaut
+/// au moins le tiers du plus haut de ces 0,8 s.
+fn pics(flux: &[f32]) -> Vec<(usize, f32)> {
+    let par_s = SR as f32 / SAUT_ATTAQUE as f32;
+    let (large, proche) = ((0.4 * par_s) as usize, 3usize);
+    let ecart = (ECART_ATTAQUES_S * par_s).ceil() as usize;
+    let mut cumul = vec![0.0f64; flux.len() + 1];
+    for (i, x) in flux.iter().enumerate() {
+        cumul[i + 1] = cumul[i] + *x as f64;
+    }
+    let moyenne = cumul[flux.len()] as f32 / flux.len().max(1) as f32;
+    let mut bruts: Vec<(usize, f32)> = Vec::new();
+    for (i, &x) in flux.iter().enumerate() {
+        let (a, b) = (i.saturating_sub(large), (i + large + 1).min(flux.len()));
+        let autour = ((cumul[b] - cumul[a]) / (b - a) as f64) as f32;
+        // Le sillage d'un coup (ses battements dans la fenêtre) n'est pas un autre coup.
+        let voisin = flux[a..b].iter().copied().fold(0.0f32, f32::max);
+        let (a, b) = (i.saturating_sub(proche), (i + proche + 1).min(flux.len()));
+        let sommet = flux[a..b].iter().all(|&y| y <= x);
+        if !sommet || x <= autour * 1.5 + moyenne * 0.1 || x < voisin * 0.3 || x <= 1e-6 {
+            continue;
+        }
+        match bruts.last_mut() {
+            Some(dernier) if i - dernier.0 < ecart => {
+                if x - autour > dernier.1 {
+                    *dernier = (i, x - autour);
+                }
+            }
+            _ => bruts.push((i, x - autour)),
+        }
+    }
+    let haut = quantile(bruts.iter().map(|p| p.1).collect(), 0.95).max(1e-9);
+    bruts
+        .into_iter()
+        .map(|(i, x)| (i, (x / haut).min(1.0)))
+        .collect()
 }
 
 struct Trames {
@@ -670,6 +809,47 @@ mod tests {
 
     /// Contrôle à l'oreille : `FORME=dossier cargo test -p rusty-music-analysis
     /// --release forme_des_fichiers -- --ignored --nocapture`.
+    /// Un pied toutes les demi-secondes, un coup clair à contretemps : les
+    /// attaques tombent dessus, le pied seul est un temps fort.
+    #[test]
+    fn les_attaques_tombent_sur_les_coups() {
+        let mut s = vec![0.0f32; 30 * SR as usize];
+        let mut coup = |t: f32, hz: f32, gain: f32| {
+            let d = (t * SR as f32) as usize;
+            for i in 0..(0.12 * SR as f32) as usize {
+                let x = i as f32 / SR as f32;
+                s[d + i] += gain * (std::f32::consts::TAU * hz * x).sin() * (-x * 40.0).exp();
+            }
+        };
+        for k in 0..58 {
+            coup(0.5 + k as f32 * 0.5, 60.0, 0.8);
+            coup(0.75 + k as f32 * 0.5, 3000.0, 0.3);
+        }
+        let liste = attaques(&s);
+        let pres = |a: &Attaque, phase: f32| {
+            ((a.t_s - phase) * 2.0)
+                .fract()
+                .min(1.0 - ((a.t_s - phase) * 2.0).fract())
+                < 0.08
+        };
+        let (graves, clairs): (Vec<_>, Vec<_>) = liste.iter().partition(|a| a.grave);
+        assert!(
+            (55..=61).contains(&graves.len()),
+            "{} temps forts",
+            graves.len()
+        );
+        assert!(
+            (55..=61).contains(&clairs.len()),
+            "{} coups clairs",
+            clairs.len()
+        );
+        assert!(graves.iter().all(|a| pres(a, 0.5)), "{graves:?}");
+        assert!(clairs.iter().all(|a| pres(a, 0.75)), "{clairs:?}");
+        assert!(liste.windows(2).all(|p| p[0].t_s <= p[1].t_s));
+        assert!(liste.iter().all(|a| (0.0..=1.0).contains(&a.force)));
+        assert!(attaques(&[0.0; 4000]).is_empty());
+    }
+
     #[test]
     #[ignore = "lit les fichiers du dossier $FORME"]
     fn forme_des_fichiers() {
