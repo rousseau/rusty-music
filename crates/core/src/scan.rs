@@ -121,6 +121,12 @@ pub fn scan_root_jobs(lib: &Library, root: &Path, jobs: usize, force: bool) -> R
         debug!(count = rep.removed, "morceaux disparus retirés de la base");
     }
 
+    // Après l'élagage, qui compare les tags des deux chemins d'un déplacement.
+    let reunies = lib.reunir_graphies()?;
+    if reunies > 0 {
+        debug!(count = reunies, "graphies réunies");
+    }
+
     lib.conn.execute(
         "UPDATE roots SET last_scan = strftime('%s','now') WHERE path = ?1",
         rusqlite::params![root.to_string_lossy()],

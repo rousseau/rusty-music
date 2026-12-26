@@ -19,6 +19,7 @@ mod decouvrir;
 mod deplacements;
 mod editions;
 mod enrichissement;
+mod graphies;
 mod latence;
 mod passes;
 mod pistes;

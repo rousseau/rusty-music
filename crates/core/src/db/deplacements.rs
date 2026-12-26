@@ -77,7 +77,10 @@ impl Signature {
     /// WAV de même longueur) : on exige alors aussi la date, qu'un renommage
     /// ne change pas.
     fn est(&self, autre: &Self) -> bool {
-        let tags = |s: &Self| (s.titre.clone(), s.artiste.clone(), s.album.clone(), s.piste);
+        // Artiste et album à la graphie près : celle de la base a pu être
+        // réunie à une autre ([`Library::reunir_graphies`]).
+        let cle = |s: &Option<String>| s.as_deref().map(crate::texte::cle_graphie);
+        let tags = |s: &Self| (s.titre.clone(), cle(&s.artiste), cle(&s.album), s.piste);
         let anonyme = self.titre.is_none() || self.artiste.is_none();
         self.taille > 0
             && self.taille == autre.taille
@@ -345,6 +348,16 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dossier);
         }
+    }
+
+    /// La base a réuni les graphies, le fichier déplacé porte encore la sienne.
+    #[test]
+    fn une_graphie_reunie_n_empeche_pas_de_suivre_un_fichier() {
+        let e = Essai::nouveau("graphie");
+        e.morceau("a.flac", false, |m| m.artist = Some("Doolin’".into()));
+        e.morceau("b.flac", true, |m| m.artist = Some("Doolin'".into()));
+        let b = e.dossier.join("b.flac");
+        assert_eq!(e.oublier("a.flac"), Disparu::Deplace(b));
     }
 
     /// Renommé, un morceau garde favori, écoutes, playlists, réglages de
