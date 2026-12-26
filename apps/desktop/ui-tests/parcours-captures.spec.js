@@ -38,6 +38,19 @@ const fx = {
       path: x.path, duree_ms: 2_400_000, annee: x.year, avant: x.year < ALBUMS[3].year, distance: 0.2 + i * 0.07,
     })),
   },
+  // Les autres versions du morceau en cours : un live, une démo, deux chez d'autres.
+  autres_versions: [
+    [ALBUMS[6], ALBUMS[3].artist, " (Live)", ["live"], true, false],
+    [ALBUMS[9], ALBUMS[3].artist, " (Demo)", ["demo"], true, false],
+    [ALBUMS[1], ALBUMS[1].artist, "", [], false, true],
+    [ALBUMS[12], NOMS[5], "", [], false, false],
+  ].map(([x, artist, suffixe, natures, meme_artiste, confirmee], i) => ({
+    piste: {
+      id: 9000 + i, path: x.path, artist, title: `${PISTES.filter((p) => p.album === ALBUMS[3].name)[1].title}${suffixe}`,
+      album: x.name, track_no: 1, year: x.year, duration_ms: 201_000 + i * 17_000, artist_mbid: null,
+    },
+    natures, meme_artiste, confirmee, enregistrement: null,
+  })),
   artistes_proches: NOMS.filter((n) => n !== ALBUMS[3].artist).slice(3, 9).map((n, i) => [n, 0.1 * i]),
   artist_links: [
     [mbid(NOMS[2]), NOMS[2], "collaboration"],
@@ -131,7 +144,8 @@ for (const theme of ["sombre", "clair"]) {
 }
 
 // Autour : un album lancé depuis sa pochette.
-test("parcours, autour d'un album", async ({ page }) => {
+for (const theme of ["sombre", "clair"]) test(`parcours, autour d'un album, thème ${theme}`, async ({ page }) => {
+  await page.addInitScript((t) => localStorage.setItem("rusty-music.theme", t), theme);
   await page.setViewportSize({ width: 1512, height: 912 });
   const fx2 = {
     ...fx,
@@ -148,19 +162,22 @@ test("parcours, autour d'un album", async ({ page }) => {
   await page.locator("#grille .album__pochette--pleine").first().waitFor();
   await page.locator("#grille .album__lecture").nth(3).click({ force: true });
   await expect(page.locator("#parcours-autour")).toBeVisible({ timeout: 15000 });
-  await expect(page.locator(".parcours-autour__section")).toHaveCount(6);
+  await expect(page.locator(".parcours-autour__section")).toHaveCount(7);
   // Les racines : une branche par influence, les artistes de la bibliothèque cliquables.
   await expect(page.locator(".parcours-racines__branche")).toHaveCount(5);
   await expect(page.locator("button.parcours-racines__noeud")).toHaveCount(2);
   await expect(page.locator(".parcours-racines__sens--bas")).toHaveText("a été influencé par");
   await page.waitForTimeout(800);
-  await page.locator(".parcours-autour__album").nth(2).hover();
+  await page.locator(".parcours-version").first().hover();
+  await page.waitForTimeout(200);
+  await capture(page, "parcours-autour-versions", theme);
+  await page.locator(".parcours-autour__album:not(.parcours-version)").nth(2).hover();
   await page.waitForTimeout(300);
-  await capture(page, "parcours-autour", "sombre");
-  await page.locator(".parcours-autour__album").nth(2).locator(".parcours-autour__ensuite").click();
+  await capture(page, "parcours-autour", theme);
+  await page.locator(".parcours-autour__album:not(.parcours-version)").nth(2).locator(".parcours-autour__ensuite").click();
   await expect(page.locator("#parcours-message")).toContainText("passera juste après");
   await page.waitForTimeout(300);
-  await capture(page, "parcours-autour-ensuite", "sombre");
+  await capture(page, "parcours-autour-ensuite", theme);
   // La traversée : un artiste nommé, son chemin passe après le morceau en cours.
   await page.locator(".parcours-traversee__champ").fill(NOMS[0]);
   await page.locator(".parcours-traversee__champ").press("Enter");
@@ -168,5 +185,5 @@ test("parcours, autour d'un album", async ({ page }) => {
   await expect(page.locator(".parcours-traversee__fil .parcours-autour__artiste").last()).toHaveText(NOMS[0]);
   await page.locator(".parcours-traversee").scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
-  await capture(page, "parcours-autour-traversee", "sombre");
+  await capture(page, "parcours-autour-traversee", theme);
 });

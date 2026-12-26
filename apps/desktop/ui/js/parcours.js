@@ -50,6 +50,7 @@ import { dedans } from "./dedans.js";
 import { instantLigne, ligne, viser } from "./ligne.js";
 import { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe } from "./matieres.js";
 import { arbreInfluences } from "./racines.js";
+import { versions } from "./versions.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
 const AFFICHAGES = ["dedans", "constellation", "artistes", "pochette", "autour"];
@@ -496,6 +497,7 @@ async function avancerArtiste(qui, avant) {
  *    ouvre la page Wikidata de l'artiste, pour vérifier.
  *    En arbre autour de l'artiste (`racines.js`) : ce dont il vient en bas,
  *    ce qu'il a nourri en haut.
+ *  - Autres versions du morceau (`versions.js`) : live, acoustique, reprises…
  *  - Aller vers un artiste (`path`, mode sonique) : la traversée, plus bas.
  * Rien n'est inventé : une source vide se tait.
  */
@@ -740,6 +742,11 @@ async function construireAutour(m) {
   const encore = () => jeton === autourJeton;
   const rien = [];
 
+  // Les autres versions du morceau, d'abord : elles ne dépendent que des titres.
+  const autres = versions(t, corps, encore, { section, vignetteDom, inserer, signaler, mmss });
+  await autres.chercher().catch((e) => remonter(e, "parcours : versions"));
+  if (!encore()) return;
+
   // Albums proches, avant et après.
   const albumId = t.album ? await idAlbum(t.album, m.artiste) : null;
   let anneauVue = null;
@@ -835,6 +842,9 @@ async function construireAutour(m) {
 
   // La traversée : aller de ce morceau vers un autre artiste, par petits pas.
   corps.appendChild(traversee(t, m.artiste));
+
+  // Les reprises, vérifiées sans retenir le reste ; hors ligne, rien ne change.
+  autres.confirmer().catch(() => {});
 
   if (rien.length) {
     const n = document.createElement("p");

@@ -16,7 +16,7 @@ import {
 } from "./lecteur.js";
 import { tracerRouteSurCarte } from "./explorer/chemins.js";
 import { ouvrirParcours } from "./parcours.js";
-import { fleurArtiste } from "./herbier.js";
+import { creatureArtiste, suivreRegards } from "./musee.js";
 import { dessinerFils } from "./fils.js";
 import { dessinerToile } from "./toile.js";
 import { creerEtagere, oublierCouleurs, reperesParArtiste, reperesParValeur } from "./etagere.js";
@@ -384,6 +384,8 @@ const GRILLE_PAD = parseFloat(getComputedStyle(document.documentElement).getProp
 document.documentElement.style.setProperty("--album-larg", `${ALBUM_LARG}px`);
 
 const grille = $("grille");
+// Le musée (`js/musee.js`) : les créatures de la grille suivent le pointeur des yeux.
+suivreRegards(grille);
 // Parent flex de `.grille`/`.liste`/`#autour-artiste` — sa classe modificatrice
 // (voir `majAutourArtiste`) fait défiler grille et bandeau comme une seule
 // colonne, plutôt que le bandeau plaqué au bas de la fenêtre derrière un vide.
@@ -565,8 +567,8 @@ function dessinerGrille() {
   // Les cases d'albums montrent la date d'ajout sous « Ajoutés » et l'année
   // sinon : changer d'un affichage à l'autre doit les refaire, pas les déplacer.
   const ajoutes = vue.quoi === "albums" && ecoute.triAlbums === "ajoutes";
-  const herbier = vue.quoi === "artistes" && ecoute.herbier;
-  const affichageCartes = `${vue.quoi}${ajoutes ? ":ajoutes" : ""}${herbier ? ":herbier" : ""}`;
+  const musee = vue.quoi === "artistes" && ecoute.musee;
+  const affichageCartes = `${vue.quoi}${ajoutes ? ":ajoutes" : ""}${musee ? ":musee" : ""}`;
   if (affichageCartes !== grilleCartesQuoi) {
     // Vider la Map ne suffit pas : les nœuds restent dans `grilleFenetre`, et
     // les cartes de l'ancienne vue s'affichent devant les nouvelles (Artistes
@@ -823,7 +825,7 @@ function teinteNom(nom) {
   return h;
 }
 
-// L'herbier (`js/herbier.js`) : tous les albums, demandés une fois puis rangés
+// Le musée (`js/musee.js`) : tous les albums, demandés une fois puis rangés
 // par nom d'artiste. Gardés pour la session, comme les mosaïques.
 let albumsParArtiste = null;
 
@@ -846,8 +848,21 @@ function tableAlbums() {
   return albumsParArtiste;
 }
 
-function albumsHerbier(item) {
+function albumsMusee(item) {
   return tableAlbums().then((table) => table.get((item.name || "").toLowerCase()) ?? []);
+}
+
+/// La famille d'un artiste : celle du plus grand nombre de ses albums, ou
+/// `null` tant que les familles ne sont pas calculées.
+function familleArtiste(albums) {
+  const voix = new Map();
+  for (const a of albums) {
+    const c = ecoute.famillesParAlbum?.get(cleAlbum(a));
+    if (c != null && c >= 0) voix.set(c, (voix.get(c) ?? 0) + 1);
+  }
+  let famille = null, max = 0;
+  for (const [c, nb] of voix) if (nb > max) { famille = c; max = nb; }
+  return famille;
 }
 
 function carteArtiste(item) {
@@ -863,10 +878,17 @@ function carteArtiste(item) {
   el.addEventListener("click", () => activer(item));
 
   const mos = el.querySelector(".mosaique");
-  if (ecoute.herbier) {
-    mos.classList.add("mosaique--herbier");
-    albumsHerbier(item).then((albums) => {
-      if (mos.isConnected) mos.replaceChildren(fleurArtiste(albums, teinteNom(item.name)));
+  if (ecoute.musee) {
+    mos.classList.add("mosaique--musee");
+    albumsMusee(item).then((albums) => {
+      if (!mos.isConnected) return;
+      const famille = familleArtiste(albums);
+      const teintes = couleursFamilles();
+      mos.replaceChildren(creatureArtiste(item.name, albums, {
+        famille,
+        couleur: famille == null ? null : teintes[famille % teintes.length],
+        teinte: teinteNom(item.name),
+      }));
     });
     return el;
   }

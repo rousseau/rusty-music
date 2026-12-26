@@ -3534,6 +3534,53 @@ test("Parcours : une ambiance par album, changée et retenue, que toutes les vue
   expect(await selon("", false, "un album")).toBe(await selon("", false, "un album"));
 });
 
+test("Autour : les autres versions du morceau, que MusicBrainz confirme ou écarte", async ({ page }) => {
+  const version = (id, artist, title, natures, plus = {}) => ({
+    piste: { ...PISTES[1], id, path: `/m/v${id}.mp3`, artist, title, album: `Album ${id}` },
+    natures, meme_artiste: artist === PISTES[0].artist, confirmee: false, enregistrement: `r${id}`, ...plus,
+  });
+  const live = version(901, PISTES[0].artist, `${PISTES[0].title} (Live)`, ["live"]);
+  const autre = version(902, PISTES[0].artist, PISTES[0].title, []);
+  const reprise = version(903, "Unetelle", PISTES[0].title, []);
+  const homonyme = version(904, "Tiers", PISTES[0].title, []);
+  const fx = {
+    ...fixtures,
+    autres_versions: [live, autre, reprise, homonyme],
+    versions_confirmees: [live, autre, { ...reprise, confirmee: true }],
+  };
+  erreurs = await ouvrir(page, fx, donnees);
+  await versAlbums(page);
+  await page.locator("#grille .album__lecture").first().click({ force: true });
+  const cartes = page.locator(".parcours-version");
+  const natures = page.locator(".parcours-version__nature");
+  // Sans adresse de contact, rien ne part : le titre seul les rapproche.
+  await expect(cartes).toHaveCount(4);
+  await expect(natures).toHaveText(["live", "autre enregistrement", "même titre", "même titre"]);
+  await expect(page.locator(".parcours-traversee")).toBeVisible(); // la fin d'Autour
+  expect(await appels(page, "versions_confirmees")).toEqual([]);
+
+  // Un clic sélectionne, sans rien lire ; ＋ la fait passer juste après.
+  const lectures = (await appels(page, "play")).length;
+  await cartes.first().click();
+  await expect(page.locator("#insp-titre")).toHaveText(live.piste.title);
+  expect((await appels(page, "play")).length).toBe(lectures);
+  await cartes.nth(2).locator(".parcours-autour__ensuite").click();
+  await expect(page.locator("#parcours-message")).toContainText("Unetelle");
+  expect((await appels(page, "set_queue")).at(-1).paths[1]).toBe(reprise.piste.path);
+
+  // Avec une adresse, MusicBrainz confirme la reprise et écarte l'homonyme.
+  await page.click("#retour");
+  await page.evaluate((cle) => localStorage.setItem(cle, "moi@exemple.org"), "mb-contact");
+  await page.locator("#grille .album__lecture").nth(1).click({ force: true });
+  // Le nouvel album joue : sinon « après ce morceau » viserait l'ancien.
+  await expect(page.locator("#np-titre")).toHaveText("Retour");
+  await expect(cartes).toHaveCount(3);
+  await expect(natures).toHaveText(["live", "autre enregistrement", "reprise"]);
+  await page.click(".parcours-versions__tout");
+  await expect(page.locator("#parcours-message")).toContainText("3 versions");
+  expect((await appels(page, "set_queue")).at(-1).paths.slice(1, 4)).toEqual([live, autre, reprise].map((v) => v.piste.path));
+});
+
 test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur la file", async ({ page }) => {
   // Vide d'abord : le Parcours le dit.
   await page.click('[data-vuelib="parcours"]');
@@ -3623,21 +3670,34 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
 
-test("L'herbier : la grille d'artistes en fleurs, un pétale par album, et retour aux mosaïques", async ({ page }) => {
+test("Le musée : la grille d'artistes en créatures, un appendice par album, et retour aux mosaïques", async ({ page }) => {
   await page.click('[data-vuelib="artistes"]');
-  const bouton = page.locator("#herbier");
+  const bouton = page.locator("#musee");
   await expect(bouton).toBeVisible();
   await expect(bouton).toHaveAttribute("aria-pressed", "false");
   await bouton.click();
   await expect(bouton).toHaveAttribute("aria-pressed", "true");
-  // « Les Essais » a deux albums dans la collection fictive : deux pétales.
-  const essais = page.locator(".album--artiste", { hasText: "Les Essais" });
-  await expect(essais.locator(".herbier__petale")).toHaveCount(2);
-  await expect(essais.locator(".herbier__petale title").first()).toHaveText(/Premier banc · 1999/);
-  // Le choix est retenu, et le bouton ne se montre que pour les artistes.
-  expect(await page.evaluate(() => localStorage.getItem("rusty-music.herbier"))).toBe("1");
+  // « Les Essais » a deux albums dans la collection fictive, de la famille 0 :
+  // un hérisson à deux piquants, de la couleur de sa famille, et il a des yeux.
+  const essais = page.locator(".album--artiste", { hasText: "Les Essais" }).locator(".musee");
+  await expect(essais).toHaveAttribute("data-espece", "hérisson");
+  await expect(essais).toHaveAttribute("data-appendices", "2");
+  await expect(essais.locator("path.musee__ombree")).toHaveCount(2);
+  await expect(essais.locator("title")).toHaveText(/Les Essais · hérisson à 2 piquants · 1999/);
+  expect(await essais.locator(".musee__pupille").count()).toBeGreaterThan(0);
+  // La même créature à chaque visite : le dessin ne dépend que de l'artiste.
+  const dessin = await essais.innerHTML();
   await bouton.click();
-  await expect(page.locator(".herbier")).toHaveCount(0);
+  await bouton.click();
+  expect(await essais.innerHTML()).toBe(dessin);
+  // Les pupilles suivent le pointeur.
+  await essais.hover();
+  await page.mouse.move(400, 300);
+  await expect(essais.locator(".musee__pupille").first()).toHaveAttribute("transform", /translate/);
+  // Le choix est retenu, et le bouton ne se montre que pour les artistes.
+  expect(await page.evaluate(() => localStorage.getItem("rusty-music.musee"))).toBe("1");
+  await bouton.click();
+  await expect(page.locator(".musee")).toHaveCount(0);
   await versAlbums(page);
   await expect(bouton).toBeHidden();
 });
@@ -3704,12 +3764,12 @@ test("Les fils du temps : la grille d'artistes en frise, un fil par artiste, une
   await expect(page.locator(".fils__nom").first()).toHaveText("Les Essais");
   const essais = page.locator(".fils__rang", { hasText: "Les Essais" });
   await expect(essais.locator(".fils__perle")).toHaveCount(2);
-  // A–Z et Aléatoire n'y disent rien ; l'herbier l'éteint.
+  // A–Z et Aléatoire n'y disent rien ; le musée les éteint.
   await expect(page.locator('[data-tri="alpha"]')).toBeHidden();
-  await page.click("#herbier");
+  await page.click("#musee");
   await expect(bouton).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".fils")).toBeHidden();
-  await expect(page.locator(".herbier").first()).toBeVisible();
+  await expect(page.locator(".musee").first()).toBeVisible();
   await expect(page.locator('[data-tri="alpha"]')).toBeVisible();
   // Un clic sur un fil ouvre l'artiste, comme sa tuile.
   await bouton.click();

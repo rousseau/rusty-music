@@ -142,6 +142,8 @@ fn exporter_les_types_des_commandes() {
             start_lastfm,
             artist_links,
             influences_artiste,
+            autres_versions,
+            versions_confirmees,
             toile_influences,
             completer_apercu,
             completer_lancer,

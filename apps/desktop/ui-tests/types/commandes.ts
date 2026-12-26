@@ -775,6 +775,24 @@ export const commands = {
 	 */
 	influences_artiste: (mbid: string, contact: string) => __TAURI_INVOKE<Influences_Serialize>("influences_artiste", { mbid, contact }),
 	/**
+	 *  Les autres versions d'un morceau dans la bibliothèque (live, acoustique,
+	 *  remix, démo, même titre chez un autre artiste) — « Autour », au centre du
+	 *  Parcours. En local seulement ; [`versions_confirmees`] demande ensuite à
+	 *  MusicBrainz lesquelles sont bien la même chanson.
+	 */
+	autres_versions: (id: number) => __TAURI_INVOKE<Version_Serialize[]>("autres_versions", { id }),
+	/**
+	 *  [`autres_versions`], relue avec les œuvres MusicBrainz : les reprises sont
+	 *  confirmées, les homonymes écartés, et les reprises d'un autre titre
+	 *  ajoutées.
+	 * 
+	 *  **À la demande, en mémoire, pas en base**, comme [`influences_artiste`].
+	 *  Seuls des identifiants d'enregistrement partent sur le réseau. Une dizaine
+	 *  de requêtes au plus, une par seconde, l'une après l'autre : le verrou est
+	 *  tenu tout du long.
+	 */
+	versions_confirmees: (id: number, contact: string) => __TAURI_INVOKE<Version_Serialize[]>("versions_confirmees", { id, contact }),
+	/**
 	 *  La toile des artistes : toutes les influences (Wikidata, P737) entre les
 	 *  artistes de la bibliothèque qui ont un MBID — la grille d'artistes en
 	 *  réseau (`ui/js/toile.js`).
@@ -4520,6 +4538,11 @@ export type Motif =
 /**  Le disque pose la pièce hors de la grille, le jeu non (ou l'inverse). */
 "grille" | "swing" | "velocite" | "accents";
 
+/**  Ce qu'une mention du titre (ou de l'album, pour un live) dit de la version. */
+export type Nature = "live" | "session" | "acoustique" | "remix" | "demo" | "instrumental" | "a_cappella" | "prise" | "courte" | "longue" | "reprise" | 
+/**  Une « version » que rien ne précise mieux (« Piano Version »). */
+"autre";
+
 /**
  *  Ce que la playlist demande de l'historique d'écoute (table `ecoute`, voir
  *  `memoire.rs`). Un morceau **oublié** a été écouté au moins une fois, mais pas
@@ -5981,6 +6004,33 @@ export type Verdict = "parfait" | "bon" | "avance" | "retard" |
 "mauvaise_piece" | 
 /**  Note de référence incertaine : rien n'est dit. */
 "non_notee";
+
+/**  Une autre version du morceau demandé. */
+export type Version = Version_Serialize | Version_Deserialize;
+
+/**  Une autre version du morceau demandé. */
+export type Version_Deserialize = {
+	piste: TrackRow_Deserialize,
+	/**  Ce que son titre ou son album en dit ; vide pour une version studio. */
+	natures: Nature[],
+	meme_artiste: boolean,
+	/**  MusicBrainz y voit la même œuvre. Faux : seul le titre les rapproche. */
+	confirmee: boolean,
+	/**  L'enregistrement MusicBrainz du fichier : pour demander son œuvre. */
+	enregistrement?: string | null,
+};
+
+/**  Une autre version du morceau demandé. */
+export type Version_Serialize = {
+	piste: TrackRow_Serialize,
+	/**  Ce que son titre ou son album en dit ; vide pour une version studio. */
+	natures: Nature[],
+	meme_artiste: boolean,
+	/**  MusicBrainz y voit la même œuvre. Faux : seul le titre les rapproche. */
+	confirmee: boolean,
+	/**  L'enregistrement MusicBrainz du fichier : pour demander son œuvre. */
+	enregistrement: string | null,
+};
 
 /**  Ce que l'interface reçoit d'une voie du carrefour. */
 export type VoieVue = {

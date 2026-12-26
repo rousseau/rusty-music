@@ -1458,20 +1458,39 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
   color: hsl(var(--teinte, 220) var(--initiales-encre));
   font-size: var(--t-decor); font-weight: 600; letter-spacing: 1px;
 }
-/* L'herbier (`js/herbier.js`) : la fleur de l'artiste à la place de la mosaïque. */
-.tri__opt--herbier { margin-left: 10px; }
-.mosaique--herbier { background: var(--panel); }
-.herbier { position: absolute; inset: 6%; width: 88%; height: 88%; overflow: visible; }
-.herbier__tige { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-linecap: round; }
-.herbier__coeur { fill: var(--bg); stroke: var(--mut); stroke-width: .8; }
-.herbier__petale {
-  fill-opacity: .82; stroke: var(--panel); stroke-width: .5;
-  animation: herbier-eclot .5s ease-out both;
-  animation-delay: calc(var(--rang, 0) * 18ms);
+/* Le petit musée (`js/musee.js`) : la créature de l'artiste à la place de la mosaïque. */
+.tri__opt--vue { margin-left: 10px; }
+.mosaique--musee { background: var(--panel); }
+.musee {
+  position: absolute; inset: 4% 4% 2%; width: 92%; height: 94%; overflow: visible;
+  --encre: color-mix(in srgb, var(--txt) 22%, #17130E);
+  --ombree: color-mix(in srgb, var(--chair) 66%, var(--encre));
 }
-.herbier__petale:hover { fill-opacity: 1; }
-@keyframes herbier-eclot { from { scale: .2; opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .herbier__petale { animation: none; } }
+.musee__corps { fill: var(--chair); }
+.musee__ombree { fill: var(--ombree); }
+.musee__corps, .musee__ombree, .musee__bec {
+  stroke: var(--encre); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+}
+.musee__ligne, .musee__cou, .musee__tige, .musee__brin { fill: none; stroke: var(--encre); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.musee__cou { stroke-width: 10.5; }
+.musee__cou--chair { stroke: var(--chair); stroke-width: 7.5; }
+.musee__tige { stroke: var(--ombree); stroke-width: 4.5; }
+.musee__brin { stroke: var(--ombree); stroke-width: 3.2; }
+.musee__bec { fill: #E2A33D; }
+.musee__oeil { fill: #FBF7EE; stroke: var(--encre); stroke-width: 1.2; }
+.musee__pupille, .musee__gosier { fill: var(--encre); }
+.musee__dent { fill: #FBF7EE; stroke: var(--encre); stroke-width: 1; stroke-linejoin: round; }
+.musee__ombre { fill: var(--encre); opacity: .13; }
+.musee__ventre { fill: #FBF7EE; opacity: .28; }
+.musee__joue { fill: #E0705E; opacity: .35; }
+.musee__yeux {
+  transform-box: fill-box; transform-origin: center;
+  animation: musee-cligne var(--cligne, 5s) infinite; animation-delay: var(--retard, 0s);
+}
+.album--artiste:hover .musee__saut { animation: musee-saut .5s ease-out; }
+@keyframes musee-cligne { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.08); } }
+@keyframes musee-saut { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-9px); } }
+@media (prefers-reduced-motion: reduce) { .musee__yeux, .album--artiste:hover .musee__saut { animation: none; } }
 
 /* Les fils du temps (`js/fils.js`) : la grille d'artistes en frise. La colonne
    de gauche (`--fils-marge`) reçoit les noms des artistes les plus anciens. */
@@ -3614,6 +3633,14 @@ button.parcours-autour__artiste:hover { border-color: var(--accent); }
 .parcours-autour__source--lien:hover { color: var(--accent); }
 .parcours-autour__sens { align-self: center; min-width: 140px; color: var(--mut); font-size: 12px; font-style: italic; }
 .parcours-autour__section > .parcours-autour__rangee + .parcours-autour__rangee { margin-top: 8px; }
+/* Les autres versions du morceau (`js/versions.js`). */
+.parcours-version { flex: none; width: 132px; }
+.parcours-version .parcours-autour__pochette { width: 132px; height: 132px; }
+.parcours-version--incertaine .parcours-autour__pochette { opacity: .6; }
+.parcours-version--incertaine:hover .parcours-autour__pochette { opacity: 1; }
+.parcours-version__nature { margin-top: 3px; font-size: 11px; color: var(--accent); }
+.parcours-version--incertaine .parcours-version__nature { color: var(--mut); }
+.parcours-versions__tout { margin-top: 8px; }
 .parcours-autour__note { margin: 0; color: var(--mut); font-size: 12px; }
 
 /* Les racines (`js/racines.js`) : les influences en arbre, dans Autour. Les
