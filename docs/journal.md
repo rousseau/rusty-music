@@ -8275,3 +8275,17 @@ rythme de la musique, « comme du Pollock ou d'autres peintres ».
 
 Reste à voir dans l'app installée : le rendu sur de vrais morceaux (les
 réglages viennent de signaux de synthèse), et la fluidité au rattrapage.
+
+## Parcours : la fresque, l'univers de l'artiste — 26 déc. 2026
+
+Constellation part du morceau ; la demande était une « fresque musicale de
+l'univers de l'artiste ». `js/fresque.js` la peint à partir de ce que l'app
+sait déjà : les albums de la carte, `influences_artiste` (Wikidata),
+`artistes_proches` (empreintes). Aucune commande nouvelle, rien en base.
+Sans identifiant MusicBrainz ou hors ligne, restent le fleuve des albums et
+les voisins de son, et la ligne sous le titre dit ce qui manque.
+
+Piège trouvé en chemin : dans Autour, l'arbre des influences (`racines.js`)
+changeait sa propre hauteur depuis son `ResizeObserver`, ce que le navigateur
+signale comme une boucle dès qu'il y a des influences. Il ne réagit plus
+qu'à une largeur neuve, à l'image suivante.

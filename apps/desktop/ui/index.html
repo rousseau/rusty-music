@@ -503,13 +503,14 @@
              raison. Le fond de l'album à la une prend les couleurs de sa
              pochette (Règle 3, troisième exception). -->
         <!-- Le Parcours d'Écouter (`js/parcours.js`) : la playlist en cours,
-             en cinq affichages (« Dedans » : le morceau ; « Autour » : la bibliothèque ; les autres : la file). S'ouvre au
+             en six affichages (« Dedans » : le morceau ; « Autour » : la bibliothèque ; les autres : la file). S'ouvre au
              lancement d'une playlist ou d'un album. -->
         <section id="parcours-vue" class="parcours" hidden aria-label="Parcours de la playlist en cours">
           <div class="parcours__barre">
             <div class="segments parcours__affichages" role="group" aria-label="Affichage du parcours">
               <button class="segment" type="button" data-parcours="dedans" aria-pressed="false">Dedans</button>
               <button class="segment" type="button" data-parcours="constellation" aria-pressed="false">Constellation</button>
+              <button class="segment" type="button" data-parcours="fresque" aria-pressed="false">Fresque</button>
               <button class="segment" type="button" data-parcours="artistes" aria-pressed="false">Artistes</button>
               <button class="segment" type="button" data-parcours="pochette" aria-pressed="false">Pochette</button>
               <button class="segment" type="button" data-parcours="autour" aria-pressed="false">Autour</button>
@@ -545,6 +546,15 @@
               <button id="ciel-ensuite" type="button" hidden>Écouter ensuite</button>
               <button id="ciel-chemin" type="button" title="Tous les morceaux mis au centre, dans l'ordre" hidden></button>
               <button id="ciel-retour" type="button" hidden>Revenir au départ</button>
+            </div>
+          </div>
+          <!-- Fresque (`js/fresque.js`) : l'univers de l'artiste, peint. -->
+          <div id="parcours-fresque" class="fresque parcours__scene" hidden>
+            <canvas id="fresque-canevas" aria-hidden="true"></canvas>
+            <div id="fresque-noms"></div>
+            <div class="dedans__phrase">
+              <h2 id="fresque-titre"></h2>
+              <p id="fresque-ligne"></p>
             </div>
           </div>
           <!-- Pochette (`js/ligne.js`) : la pochette redessinée d'un seul trait, au fil du morceau. -->
