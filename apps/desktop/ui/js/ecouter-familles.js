@@ -1,6 +1,6 @@
 import "./familles.js"; // l'ordre d'exécution : voir main.js
 import {
-  $, ecoute, enStems, invoke, navigation, plier, remonter, repondAuFiltre, vue, vueEnGrille,
+  $, ecoute, enEtagere, enStems, etagerePossible, invoke, navigation, plier, remonter, repondAuFiltre, vue, vueEnGrille,
 } from "./socle.js";
 import { appliquerFiltreAccueil } from "./accueil.js";
 import {
@@ -80,8 +80,8 @@ const sensDe = (tri, quoi = vue.quoi) => sensTri[grilleDeTri(quoi)][tri] ?? 1;
 /// Le libellé d'un bouton d'ordre, qui dit le sens quand il est actif : « Z–A »,
 /// « Année ↑ »… Inactif, il garde son nom simple.
 function libelleTri(tri, actif) {
-  const base = { alpha: "A–Z", annee: "Année", alea: "Aléatoire", ajoutes: "Ajoutés" }[tri];
-  if (!actif || tri === "alea") return base;
+  const base = { alpha: "A–Z", annee: "Année", alea: "Aléatoire", ajoutes: "Ajoutés", son: "Son" }[tri];
+  if (!actif || tri === "alea" || tri === "son") return base;
   const sens = sensDe(tri);
   if (tri === "alpha") return sens === 1 ? "A–Z" : "Z–A";
   return `${base} ${sens === 1 ? "↑" : "↓"}`;
@@ -99,15 +99,44 @@ const triCourant = () => (vue.quoi === "artistes" ? ecoute.triArtistes : ecoute.
 /// Le repère alphabétique n'a de sens que si l'ordre affiché est celui des noms.
 const indexAlphaUtile = (quoi = vue.quoi) =>
   (quoi === "artistes" && ecoute.triArtistes === "alpha" && !ecoute.fils && !ecoute.toile) ||
-  (quoi === "albums" && ecoute.triAlbums === "alpha");
+  (quoi === "albums" && ecoute.triAlbums === "alpha" && !enEtagere());
 
 /// Le repère des années n'a de sens que si l'ordre affiché est celui des années.
-const indexAnneesUtile = (quoi = vue.quoi) => quoi === "albums" && ecoute.triAlbums === "annee";
+const indexAnneesUtile = (quoi = vue.quoi) => quoi === "albums" && ecoute.triAlbums === "annee" && !enEtagere();
 
 function rebrasserAlea(lignes) {
   const table = grainesAlea[vue.quoi === "artistes" ? "artistes" : "albums"];
   table.clear();
   for (const a of lignes) table.set(cleCarteGrille(a), Math.random());
+}
+
+/// La place de chaque album sur la carte du son et son rang de proche en proche
+/// (commande `etagere_son`) : clé d'album → `{ x, y, rang }`. `null` tant qu'elle
+/// n'est pas venue, ou quand la carte a été recalculée ; vide après un échec.
+let ordreSon = null;
+let ordreSonDemande = null;
+const placesSon = () => ordreSon;
+
+/// Demande l'ordre par le son s'il manque, et redessine la grille quand il
+/// arrive. À appeler partout où il sert : ne fait rien s'il est là ou en route.
+function chargerOrdreSon() {
+  if (ordreSon || ordreSonDemande) return;
+  const demande = invoke("etagere_son")
+    .catch((e) => {
+      remonter(e, "etagere_son");
+      return [];
+    })
+    .then((albums) => {
+      if (ordreSonDemande !== demande) return; // oublié entre-temps
+      ordreSon = new Map(albums.map((a, rang) => [cleAlbum(a), { x: a.x, y: a.y, rang }]));
+      rafraichirGrille();
+    });
+  ordreSonDemande = demande;
+}
+
+function oublierOrdreSon() {
+  ordreSon = null;
+  ordreSonDemande = null;
 }
 
 /// La barre d'ordre sert aux grilles d'albums et d'artistes du mode Écoute ;
@@ -117,6 +146,11 @@ function majBarreTri() {
   // « Année » et « Ajoutés » n'ont de sens que pour les albums.
   document.querySelector('[data-tri="annee"]').hidden = vue.quoi === "artistes";
   document.querySelector('[data-tri="ajoutes"]').hidden = vue.quoi === "artistes";
+  document.querySelector('[data-tri="son"]').hidden = vue.quoi === "artistes";
+  const etagere = document.getElementById("etagere");
+  etagere.hidden = !etagerePossible();
+  etagere.setAttribute("aria-pressed", String(ecoute.etagere));
+  etagere.classList.toggle("tri__opt--actif", ecoute.etagere);
   const herbier = document.getElementById("herbier");
   herbier.hidden = vue.quoi !== "artistes";
   herbier.setAttribute("aria-pressed", String(ecoute.herbier));
@@ -169,6 +203,10 @@ function trierAlbums(lignes) {
   if (ecoute.triAlbums === "annee") return [...lignes].sort(parValeur((a) => a.year, sensDe("annee")));
   if (ecoute.triAlbums === "ajoutes") {
     return [...lignes].sort(parValeur((a) => a.ajoute_le, sensDe("ajoutes")));
+  }
+  // Pas encore reçu : l'ordre des noms en attendant. Pas analysé : à la fin.
+  if (ecoute.triAlbums === "son") {
+    return ordreSon ? [...lignes].sort(parValeur((a) => ordreSon.get(cleAlbum(a))?.rang, 1)) : lignes;
   }
   if (ecoute.triAlbums === "alea") {
     const g = grainesAlea.albums;
@@ -264,6 +302,7 @@ $("familles-ecoute-tout").addEventListener("click", () => {
 async function familleARecalculee() {
   carte.familles = null;
   carte.familleVotes = null;
+  oublierOrdreSon();
   ecoute.famillesParAlbum = null;
   decouverte.famillesParArtiste = null;
   filtreFamilles.clear();
@@ -310,7 +349,7 @@ document.querySelectorAll("[data-couleur]").forEach((b) =>
 
 
 export {
-  chargerFamillesParAlbum, cleAlbum, dessinerFamillesEcoute, estRetenu, familleARecalculee,
+  chargerFamillesParAlbum, chargerOrdreSon, oublierOrdreSon, placesSon, cleAlbum, dessinerFamillesEcoute, estRetenu, familleARecalculee,
   filtrerEcoute, grilleDeTri, indexAlphaUtile, indexAnneesUtile, lignesCourantes, majBarreTri,
   majBlocFamillesEcoute, majSegmentsCouleur, rafraichirGrille, rebrasserAlea, SENS_ORIGINE, sensDe,
   sensTri, triCourant,

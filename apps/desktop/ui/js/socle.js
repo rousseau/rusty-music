@@ -155,6 +155,8 @@ async function pochette(path) {
 function viderPochettes() {
   pochettes.clear();
   pochettesPoids = 0;
+  // L'étagère retient les couleurs qu'elle en a tirées (`vues.js`).
+  document.dispatchEvent(new Event("pochettes-videes"));
 }
 
 /* ------------------------------------------------------------------- état */
@@ -191,7 +193,7 @@ const ecoute = {
   // Ordre de la grille d'albums. `alpha` est l'ordre rendu par le moteur
   // (`ORDER BY … COLLATE NOCASE`) — on le laisse tel quel. `annee`, `ajoutes` et
   // `alea` retrient une copie côté interface.
-  triAlbums: "alpha",
+  triAlbums: localStorage.getItem("rusty-music.etagere") === "1" ? "son" : "alpha",
   // Ordre de la grille d'artistes : `alpha` (celui du moteur) ou `alea` — pas
   // d'année, un artiste n'en a pas. Mémorisé à part de `ecoute.triAlbums`.
   triArtistes: "alpha",
@@ -203,6 +205,8 @@ const ecoute = {
   // La grille d'artistes en réseau d'influences (`js/toile.js`). Pas retenue
   // d'une session à l'autre : elle interroge Wikidata, ce doit être un geste.
   toile: false,
+  // La grille d'albums en étagère (`js/etagere.js`). Retenue par appareil.
+  etagere: localStorage.getItem("rusty-music.etagere") === "1",
   famillesParAlbum: null, // Map "nom\nartiste" → cluster dominant
   // Le filtre du rail (`#q`), plié (`plier`) : ce qui n'y répond pas s'estompe
   // dans la grille ou la liste affichée, rien n'est retiré (Règle 2). Vide =
@@ -221,6 +225,12 @@ const ecoute = {
 // mosaïque des pochettes de ses albums pour un artiste. Les pistes et la
 // recherche restent en liste.
 const vueEnGrille = (quoi = vue.quoi) => quoi === "albums" || quoi === "artistes";
+
+/// L'étagère remplace la grille des albums de **toute** la bibliothèque, en
+/// Écoute seulement : les quelques albums d'un artiste, ou le choix d'un
+/// morceau à pratiquer, gardent leurs cases.
+const etagerePossible = () => vue.quoi === "albums" && vue.retour === null && navigation.mode === "ecoute";
+const enEtagere = () => ecoute.etagere && etagerePossible();
 
 // Une liste de morceaux avec jauge de popularité : les pistes d'un album.
 const estListePistes = (quoi = vue.quoi) => quoi === "pistes";
@@ -265,5 +275,5 @@ document.addEventListener("click", (e) => {
 export {
   $, duree, ecoute, enStems, estListePistes, fileAttente, horloge, invoke, isoler, journal, LIGNE,
   navigation, ouvrirLien, plier, pochette, remonter, repondAuFiltre, signalerErreur, texteAvecLiens, txt,
-  viderPochettes, vue, vueEnGrille,
+  enEtagere, etagerePossible, viderPochettes, vue, vueEnGrille,
 };

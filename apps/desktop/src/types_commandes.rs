@@ -153,6 +153,7 @@ fn exporter_les_types_des_commandes() {
             prepare_graph,
             families,
             album_families,
+            etagere_son,
             artist_families,
             map_parameters,
             set_map_parameter,

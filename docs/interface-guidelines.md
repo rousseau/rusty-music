@@ -239,6 +239,13 @@ pochette, le titre, l'artiste et la raison posés dessus sont en `--txt`, que le
 recalage garantit déjà ; les rangées dessous gardent les fonds du thème. Rien
 n'y lit la couleur comme une famille : l'Accueil n'en affiche aucune.
 
+**Quatrième exception, 25 décembre 2026 : les tranches de l'étagère**
+(`js/etagere.js`). Une tranche prend la couleur dominante de sa pochette et une
+encre de même teinte (`paireTranche`), les mêmes dans les deux thèmes : c'est à
+elle qu'on reconnaît un disque dans un rayon. Les tranches seulement ; la bande
+du bas, qui résume la collection, garde les couleurs de familles.
+`scripts/contraste-interface.py` vérifie l'encre sur son fond, toutes teintes.
+
 ### 4. Stabilité des positions et de la mise en page
 Sélectionner un élément ne réorganise jamais ce qui l'entoure. Une liste ne
 saute pas au clic, l'anneau et la frise ne redistribuent pas leurs positions
@@ -294,6 +301,12 @@ morceau qui joue bouge » : il n'existe que lorsque rien ne joue, et s'efface
 dès qu'un morceau est chargé. Aucune boucle au repos, rien fenêtre cachée,
 rien avec `prefers-reduced-motion` (le trait reste plat). Second lieu, même
 règle : l'écran « séparer » de Pratiquer et Créer, où l'on attend un démixage.
+
+Enfin **l'étagère** (`js/etagere.js`) : la grille d'albums de toute la
+bibliothèque en tranches. Le rayon ne glisse que sous un geste (ouvrir un
+album, un repère, les flèches), d'un coup avec `prefers-reduced-motion`. À la
+Règle 4, elle fait une entorse voulue : ouvrir un album écarte ses voisins,
+comme on tire un disque du rayon ; leur ordre, lui, ne change jamais.
 
 ### 6. Les deux thèmes traités sérieusement
 Sombre et clair sont **dessinés** séparément — pas l'un dérivé

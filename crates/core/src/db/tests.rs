@@ -601,6 +601,35 @@ fn familles_des_albums_prend_le_cluster_majoritaire() {
 }
 
 #[test]
+fn positions_des_albums_prend_le_morceau_le_plus_central() {
+    let lib = Library::open_in_memory().unwrap();
+    let ajoute = |path: &str, album: &str, x: Option<f32>| {
+        let id = lib
+            .upsert(&TrackMeta {
+                path: path.into(),
+                album: Some(album.into()),
+                album_artist: Some("X".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        if let Some(x) = x {
+            lib.save_features(id, "clap", &[0.0], x, 2.0, 1).unwrap();
+        }
+    };
+    // Une plage à l'écart ne tire pas l'album vers elle.
+    ajoute("/m/a1.mp3", "A", Some(0.0));
+    ajoute("/m/a2.mp3", "A", Some(1.0));
+    ajoute("/m/a3.mp3", "A", Some(9.0));
+    // Rien de projeté : l'album n'y est pas.
+    ajoute("/m/b1.mp3", "B", None);
+    assert_eq!(
+        lib.positions_des_albums("clap").unwrap(),
+        vec![("A".to_string(), Some("X".to_string()), (1.0, 2.0))]
+    );
+    assert!(lib.positions_des_albums("autre").unwrap().is_empty());
+}
+
+#[test]
 fn album_embeddings_moyenne_les_empreintes_dun_meme_album() {
     let lib = Library::open_in_memory().unwrap();
     let ajoute = |path: &str, artiste: &str, album: &str, vecteur: &[f32]| {

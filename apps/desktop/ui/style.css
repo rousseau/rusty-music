@@ -1519,6 +1519,66 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
 .toile__note { margin: 10px 0 0; font-size: var(--t-legende); color: var(--mut); }
 .toile__canevas { display: block; width: 100%; }
 
+/* L'étagère (`js/etagere.js`) : la grille d'albums en tranches. Elle tient dans
+   la hauteur de la grille ; seul le rayon défile, de côté. Fond et encre d'une
+   tranche viennent de sa pochette (`paireTranche`), les mêmes dans les deux
+   thèmes ; en attendant, ceux du thème. */
+.etagere { position: absolute; inset: 0; display: flex; flex-direction: column; color: var(--txt); }
+.etagere button { font: inherit; color: inherit; background: none; border: none; padding: 0; text-align: start; cursor: pointer; }
+.etagere button:focus-visible, .etagere__rayon:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.etagere__rayon {
+  flex: 1 1 0; min-height: 0; max-height: 620px; margin-top: 14px;
+  overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+  border-bottom: 10px solid var(--line); cursor: grab;
+}
+.etagere__rayon::-webkit-scrollbar { display: none; }
+.etagere__rayon--tire { cursor: grabbing; user-select: none; }
+.etagere__long { position: relative; height: 100%; }
+.etagere .etagere__dos {
+  position: absolute; left: 0; bottom: 0; height: calc(100% - 12px); padding: 12px 0;
+  writing-mode: vertical-rl; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  overflow: hidden; border-radius: 2px 2px 0 0; background: var(--panel2); color: var(--txt);
+  box-shadow: inset 1.5px 0 0 rgb(255 255 255 / .14), inset -2.5px 0 3px rgb(0 0 0 / .24);
+}
+.etagere__dos:hover { filter: brightness(1.1); }
+.etagere__dos[aria-expanded="true"] { height: 100%; }
+.etagere .etagere__dos--estompe { opacity: .15; }
+.etagere__texte { flex: 0 1 auto; min-height: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.2; }
+.etagere__artiste { font-weight: 600; }
+.etagere__titre { font-family: var(--serif); font-size: 1.08em; }
+.etagere__annee { flex: none; font-family: var(--mono); font-size: 11px; line-height: 1; }
+
+.etagere__ouvert {
+  position: absolute; left: 0; bottom: 0; height: 100%; display: flex; overflow: hidden;
+  background: var(--panel); box-shadow: var(--ombre-2); cursor: auto;
+}
+.etagere .etagere__face {
+  flex: 0 1 auto; height: 100%; aspect-ratio: 1; max-width: 50%;
+  background: var(--tranche, var(--panel2)) center / contain no-repeat;
+}
+.etagere__infos { flex: 1 1 0; min-width: 0; padding: 18px 20px; overflow-y: auto; }
+.etagere .etagere__nom { display: block; margin-right: 32px; font: 500 var(--t-fil)/1.15 var(--serif); overflow-wrap: anywhere; }
+.etagere .etagere__par { display: block; margin-top: 4px; font-size: var(--t-intertitre); color: var(--accent); }
+.etagere__nom:hover, .etagere__par:hover { text-decoration: underline; text-underline-offset: 3px; }
+.etagere__meta { margin: 4px 0 12px; font-size: var(--t-second); color: var(--mut); }
+.etagere .etagere__lire { padding: 6px 14px; border-radius: var(--rayon-s); background: var(--accent); color: var(--sur-accent); font-size: var(--t-corps); }
+.etagere__pistes, .etagere__proches { list-style: none; margin: 12px 0 0; padding: 0; }
+.etagere .etagere__piste, .etagere .etagere__proche { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 5px 6px; border-radius: var(--rayon-xs); font-size: var(--t-corps); }
+.etagere .etagere__piste:hover, .etagere .etagere__proche:hover { background: var(--survol); }
+.etagere__no { flex: none; min-width: 20px; font-family: var(--mono); font-size: var(--t-legende); color: var(--mut); }
+.etagere__piste-titre { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.etagere__sous { margin: 18px 0 0; font-size: var(--t-second); font-weight: 500; color: var(--mut); }
+.etagere__proches { margin-top: 4px; }
+.etagere__proche-artiste { color: var(--mut); font-size: var(--t-second); }
+.etagere .etagere__ranger { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 50%; text-align: center; font-size: 20px; line-height: 1; color: var(--mut); }
+.etagere .etagere__ranger:hover { color: var(--txt); }
+
+.etagere__bande { flex: none; display: block; width: calc(100% - 2 * var(--gouttiere)); height: 30px; margin: 14px var(--gouttiere) 0; border-radius: var(--rayon-xs); cursor: pointer; touch-action: none; }
+.etagere__reperes { flex: none; position: relative; height: 22px; margin: 4px var(--gouttiere) 12px; }
+.etagere .etagere__repere { position: absolute; top: 0; translate: -50% 0; white-space: nowrap; font-size: var(--t-legende); line-height: 22px; color: var(--mut); }
+.etagere .etagere__repere:hover { color: var(--txt); }
+.etagere__vide { position: absolute; inset: 40% 0 auto; margin: 0; text-align: center; color: var(--mut); }
+
 /* ---------- carte (mode Explorer) ---------- */
 .carte { flex: 1; position: relative; min-height: 0; }
 .carte canvas { display: block; width: 100%; height: 100%; cursor: grab; }

@@ -3684,6 +3684,57 @@ test("L'herbier : la grille d'artistes en fleurs, un pétale par album, et retou
   await expect(bouton).toBeHidden();
 });
 
+test("L'étagère : les albums en tranches par le son, ouverts sur place, lus depuis le rayon", async ({ page }) => {
+  await versAlbums(page);
+  const bouton = page.locator("#etagere");
+  await expect(bouton).toBeVisible();
+  expect((await appels(page, "etagere_son")).length).toBe(0);
+  await bouton.click();
+  await expect(bouton).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-tri="son"]')).toHaveClass(/tri__opt--actif/);
+  const dos = page.locator(".etagere__dos");
+  await expect(dos).toHaveCount(3);
+  // De gauche à droite, l'ordre par le son (l'inverse de celui des albums dans les fixtures).
+  const rangees = () => dos.evaluateAll((l) =>
+    l.map((e) => [e.getBoundingClientRect().left, e.querySelector(".etagere__titre").textContent])
+      .sort((a, b) => a[0] - b[0]).map((x) => x[1]));
+  await expect.poll(rangees).toEqual(["Fumée", "Second banc", "Premier banc"]);
+
+  // Un clic ouvre l'album entre ses voisins, avec ses morceaux.
+  await dos.filter({ hasText: "Second banc" }).click();
+  await expect(page.locator(".etagere__nom")).toHaveText("Second banc");
+  await expect(page.locator(".etagere__piste").first()).toBeVisible();
+  await expect.poll(rangees).toEqual(["Fumée", "Second banc", "Premier banc"]);
+  // Lire un morceau ne quitte pas le rayon.
+  await page.locator(".etagere__piste").first().click();
+  await expect.poll(async () => (await appels(page, "play")).length).toBe(1);
+  await expect(page.locator(".etagere")).toBeVisible();
+  // Les flèches passent au voisin, Échap range.
+  await page.locator(".etagere__rayon").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".etagere__nom")).toHaveText("Premier banc");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".etagere__ouvert")).toHaveCount(0);
+
+  // Les autres ordres y valent aussi ; l'ordre par le son n'est demandé qu'une fois.
+  await page.click('[data-tri="alpha"]');
+  await expect.poll(rangees).toEqual(["Premier banc", "Second banc", "Fumée"]);
+  await expect(page.locator("#index-alpha")).toBeHidden();
+  expect((await appels(page, "etagere_son")).length).toBe(1);
+  // Les albums d'un artiste gardent leurs cases ; au retour, l'étagère est là.
+  await dos.filter({ hasText: "Fumée" }).click();
+  await page.click(".etagere__par");
+  await expect(page.locator(".etagere")).toBeHidden();
+  await expect(bouton).toBeHidden();
+  await page.click("#retour");
+  await expect(page.locator(".etagere")).toBeVisible();
+  // Retenue par appareil, et un clic la quitte.
+  expect(await page.evaluate(() => localStorage.getItem("rusty-music.etagere"))).toBe("1");
+  await bouton.click();
+  await expect(page.locator(".etagere")).toBeHidden();
+  await expect(page.locator("#grille .album")).toHaveCount(3);
+});
+
 test("Les fils du temps : la grille d'artistes en frise, un fil par artiste, une perle par album", async ({ page }) => {
   await page.click('[data-vuelib="artistes"]');
   const bouton = page.locator("#fils");

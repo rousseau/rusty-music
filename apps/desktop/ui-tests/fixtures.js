@@ -544,6 +544,8 @@ const fixtures = {
     { cluster: 0, effectif: 3, fiable: true, nom_affiche: "Essais", musicbrainz: "Essais", clap_texte: "Essais", lastfm: "" },
     { cluster: 1, effectif: 2, fiable: true, nom_affiche: "Orchestre", musicbrainz: "Orchestre", clap_texte: "Orchestre", lastfm: "" },
   ],
+  // L'étagère : le dernier album d'abord, pour que l'ordre se distingue de A–Z.
+  etagere_son: [...ALBUMS].reverse().map((a, i) => ({ name: a.name, artist: a.artist, x: i, y: 0 })),
   album_families: ALBUMS.map((a, i) => [a.name, a.artist, i < 2 ? 0 : 1]),
   artist_families: [
     ["Les Essais", 0],
