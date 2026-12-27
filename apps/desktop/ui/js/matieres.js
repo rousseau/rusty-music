@@ -102,29 +102,11 @@ const MATIERES = {
     mots: ["Un astre se lève", "Le même astre revient", "Un signe, une seule fois"],
     rampe: [[0, 240, 232, 210], [0.35, 240, 200, 80], [0.7, 216, 67, 42], [1, 22, 22, 22]],
   },
-  couteau: {
-    nom: "Couteau", peinture: "couteau", fond: "#C9D3DB", texte: "#1C2430", accent: "#C2432A",
-    encres: ["#34506E", "#C2432A", "#8A7A5A"],
-    mots: ["Un pan se pose", "Le même pan revient", "Une touche, une seule fois"],
-    rampe: [[0, 201, 211, 219], [0.4, 120, 150, 170], [0.75, 52, 80, 110], [1, 24, 30, 44]],
-  },
   croquis: {
     nom: "Croquis", peinture: "croquis", fond: "#E7D8B6", texte: "#4A2416", accent: "#A2452A",
     encres: ["#7A3320", "#A2452A", "#4A3A2A"],
     mots: ["Une étude commence", "La même étude, reprise", "Une note en marge"],
     rampe: [[0, 231, 216, 182], [0.4, 205, 160, 120], [0.75, 150, 74, 46], [1, 70, 32, 20]],
-  },
-  ecume: {
-    nom: "Écume", peinture: "ecume", fond: "#E9DDBF", texte: "#16233F", accent: "#27508C",
-    encres: ["#1D3A6B", "#27508C", "#C9785A"],
-    mots: ["Une vague se lève", "La même vague revient", "Une écume, puis plus rien"],
-    rampe: [[0, 233, 221, 191], [0.4, 150, 180, 190], [0.75, 39, 80, 140], [1, 18, 28, 60]],
-  },
-  impression: {
-    nom: "Impression", peinture: "impression", fond: "#D9D4CC", texte: "#2B2A3A", accent: "#B4542E",
-    encres: ["#4E6C8A", "#B4542E", "#5E7E50"],
-    mots: ["Une lumière se pose", "La même lumière revient", "Un reflet, une seule fois"],
-    rampe: [[0, 217, 212, 204], [0.4, 170, 180, 200], [0.75, 200, 120, 90], [1, 50, 48, 80]],
   },
   construction: {
     nom: "Construction", peinture: "construction", fond: "#E8E2D2", texte: "#1D1B18", accent: "#6B6457",
@@ -150,19 +132,19 @@ for (const [id, m] of Object.entries(MATIERES)) m.id = id;
 // peintes (`atelier.js`) : les mondes dessinés d'avance paraissaient
 // synthétiques. Ils restent au menu.
 const STYLES = [
-  [/jazz|blues|soul|swing|bossa|bop/i, "impression", "signes"],
+  [/jazz|blues|soul|swing|bossa|bop/i, "lavis", "signes"],
   [/[ée]lectro|techno|\bhouse|trance|ambient|synth|trip.hop|downtempo|drone|new age/i, "lavis", "construction"],
-  [/classi(cal|que)|baro(que|ck)|orchest|op[ée]ra|piano|chamber|chambre|soundtrack|bande originale|score|choral/i, "croquis", "couteau"],
-  [/folk|chanson|acousti|celt|country|songwriter|breton/i, "impression", "ecume"],
+  [/classi(cal|que)|baro(que|ck)|orchest|op[ée]ra|piano|chamber|chambre|soundtrack|bande originale|score|choral/i, "croquis", "construction"],
+  [/folk|chanson|acousti|celt|country|songwriter|breton/i, "croquis", "lavis"],
   [/m[ée]tal|industri|hardcore/i, "silhouettes", "coulures"],
-  [/rock|punk|grunge/i, "couteau", "coulures"],
-  [/latin|afr[io]|world|monde/i, "ecume", "signes"],
-  [/reggae|\bska\b|\bdub\b/i, "couteau", "signes"],
+  [/rock|punk|grunge/i, "silhouettes", "coulures"],
+  [/latin|afr[io]|world|monde/i, "lavis", "signes"],
+  [/reggae|\bska\b|\bdub\b/i, "lavis", "signes"],
   [/\bpop\b/i, "lavis", "signes"],
   [/\brap\b|hip.hop|funk|disco/i, "construction", "silhouettes"],
 ];
-const CALMES = ["lavis", "impression", "croquis"];
-const VIVES = ["coulures", "signes", "ecume"];
+const CALMES = ["lavis", "croquis", "construction"];
+const VIVES = ["coulures", "signes", "silhouettes"];
 
 /// La matière d'un album : `style`, le nom de sa famille ; `vif`, plus
 /// énergique que la moitié de la bibliothèque. Un style inconnu tire au sort,

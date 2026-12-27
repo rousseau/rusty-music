@@ -8394,3 +8394,14 @@ l'artiste allumé, la légende dit ce que sont les traits, les noms ne sont
 plus coupés au bord. Réglages dans le rail : liens par album (0 à 6), fond
 (0 à 100 %), même famille seulement ; les familles isolées dans la légende
 estompent les autres. Vu au cloud sur des données de synthèse seulement.
+
+## Dedans épuré — 26 déc. 2026
+
+Retours après essai : la phrase en haut à gauche « n'apporte rien » (elle
+n'est plus montrée, seulement dite aux lecteurs d'écran, et toute la toile
+est rendue à la peinture) ; Couteau, Écume et Impression sont retirées ; le
+pinceau de Lavis ne va plus de gauche à droite avec le temps, il erre, mené
+par l'énergie, la clarté, les temps forts et les passages. Restent six
+manières peintes. Un choix retenu pour une manière retirée retombe sur le
+choix de l'application. Croquis, Construction et Silhouettes sont jugées
+« toujours pareil » : à refondre après la recherche en cours.

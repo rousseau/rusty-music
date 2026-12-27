@@ -546,7 +546,9 @@
                     aria-label="Une toile que le morceau peint : chaque temps fort et chaque attaque y posent un geste"></canvas>
             <p id="dedans-cartel" class="dedans__cartel" title="Ce que la toile lit du morceau, en plus de son rythme : tonalité, tempo, année"></p>
             <div id="dedans-phrase" class="dedans__phrase">
-              <h2 id="dedans-titre"></h2>
+              <!-- La phrase du passage n'est plus montrée (26 déc. 2026 : « elle
+                   n'apporte rien ») ; elle reste dite aux lecteurs d'écran. -->
+              <h2 id="dedans-titre" class="sr-seul"></h2>
               <p id="dedans-ligne"></p>
               <button id="dedans-comparer" type="button"
                       title="Écouter le premier passage semblable, puis revenir à celui-ci. Les passages sont estimés d'après le son."></button>

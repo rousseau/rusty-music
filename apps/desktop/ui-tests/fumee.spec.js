@@ -3555,7 +3555,7 @@ test("Parcours : une ambiance par album, changée et retenue, que toutes les vue
   const auto = await vue.getAttribute("data-matiere");
   const retenus = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("rusty-music.matieres") ?? "{}")));
   const ids = await choix.locator("option").evaluateAll((o) => o.map((x) => x.value).filter(Boolean));
-  expect(ids).toHaveLength(18);
+  expect(ids).toHaveLength(15);
   // Chaque ambiance, dans « Dedans » : sans erreur de WebGL ni de dessin.
   await page.click('[data-parcours="dedans"]');
   for (const id of ids) {
@@ -3582,8 +3582,8 @@ test("Parcours : une ambiance par album, changée et retenue, que toutes les vue
   const selon = (style, vif, cle = "x") => page.evaluate(
     async (a) => (await import("/js/matieres.js")).matiereSelon(...a), [style, vif, cle],
   );
-  expect(await selon("Jazz modal", false)).toBe("impression");
-  expect(await selon("folk rock", true)).toBe("ecume");
+  expect(await selon("Jazz modal", false)).toBe("lavis");
+  expect(await selon("folk rock", true)).toBe("lavis");
   expect(await selon("Électro douce", false)).toBe("lavis");
   expect(await selon("Classical · Country & Folk", false)).toBe("croquis");
   expect(await selon("Hip Hop · Rap", true)).toBe("silhouettes");
@@ -3722,7 +3722,7 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   // tête de lecture (12 s), et chaque manière laisse des traces sans erreur.
   const peinte = page.locator("#dedans-toile");
   const ambiance = page.locator("#parcours-ambiance");
-  for (const id of ["coulures", "lavis", "signes", "couteau", "croquis", "ecume", "impression", "construction", "silhouettes"]) {
+  for (const id of ["coulures", "lavis", "signes", "croquis", "construction", "silhouettes"]) {
     await ambiance.selectOption(id);
     await expect(peinte).toBeVisible();
     await expect(page.locator("#dedans-jardin")).toBeHidden();
