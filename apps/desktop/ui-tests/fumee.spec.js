@@ -3763,7 +3763,7 @@ test("Dedans : une toile peinte d'avance suit la tête de lecture, et laisse les
   // Dix images unies, de plus en plus sombres ; la tête est à 12 s sur 180.
   await page.evaluate(() => {
     const f = window.__FIXTURES__;
-    f.toiles_du_morceau = () => [{ id: "essai-1", images: 10, papier: "#f4efe4", cartel: "Aquarelle" }];
+    f.toiles_du_morceau = () => [{ id: "essai-1", images: 10, papier: "#f4efe4", cartel: "Aquarelle", faites: 10 }];
     f.image_de_toile = async ({ rang }) => {
       const cv = Object.assign(document.createElement("canvas"), { width: 64, height: 64 }), c = cv.getContext("2d"), gris = 200 - rang * 15;
       c.fillStyle = `rgb(${gris},${gris},${gris})`;
@@ -3798,6 +3798,40 @@ test("Dedans : une toile peinte d'avance suit la tête de lecture, et laisse les
   await expect(toile).toHaveAttribute("data-maniere", "lavis");
   await ambiance.selectOption("");
   await expect(toile).toHaveAttribute("data-maniere", "toile-peinte");
+  expect(await erreursJs(page, erreurs)).toEqual([]);
+});
+
+test("Dedans : là où un atelier est posé, la toile se peint pendant l'écoute", async ({ page }) => {
+  // Le peintre n'a encore rien posé, puis il a peint trois images sur dix : la
+  // tête (12 s sur 180) est à la première, et la suite attend.
+  await page.evaluate(() => {
+    const f = window.__FIXTURES__;
+    window.__recus = [];
+    f.toile_en_direct = (demande) => {
+      window.__recus.push(demande);
+      const toile = { id: "direct-1", images: 200, faites: 3, papier: "#f4efe4", cartel: "Lavis" };
+      return { toile: window.__recus.length < 2 ? null : toile, dit: "Le peintre écoute." };
+    };
+    f.image_de_toile = async ({ rang }) => {
+      const cv = Object.assign(document.createElement("canvas"), { width: 64, height: 64 }), c = cv.getContext("2d"), gris = 200 - rang * 40;
+      c.fillStyle = `rgb(${gris},${gris},${gris})`;
+      c.fillRect(0, 0, 64, 64);
+      return (await new Promise((r) => cv.toBlob(r, "image/jpeg"))).arrayBuffer();
+    };
+  });
+  await lireUnAlbum(page);
+  await page.click('[data-vuelib="parcours"]');
+  await page.click('[data-parcours="dedans"]');
+  const toile = page.locator("#dedans-toile"), cartel = page.locator("#dedans-cartel");
+  await expect(toile).toHaveAttribute("data-maniere", "toile-peinte");
+  await expect(cartel).toHaveText("Le peintre écoute.");
+  // La tête est plus loin que lui : on montre sa dernière image, pas du vide.
+  await expect(cartel).toHaveText("Lavis");
+  await expect(toile).toHaveAttribute("data-image", "2");
+  const recus = await page.evaluate(() => window.__recus);
+  expect(recus[1]).toMatchObject({ morceau: PISTES[0].id, suivant: PISTES[1].id, ecoute: recus[0].ecoute });
+  expect(recus[1].positionS).toBeGreaterThan(11);
+  expect(await appels(page, "toiles_du_morceau")).toEqual([]);
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
 

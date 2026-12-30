@@ -685,6 +685,8 @@ const fixtures = {
   grille_lecture: { bpm: 120, phase_s: 0.25, nettete: 2.4 },
   // Pas de toile peinte d'avance (`toile-peinte.js`) : le cas ordinaire.
   toiles_du_morceau: [],
+  // Ni d'atelier où en peindre une pendant l'écoute (`atelier_direct.rs`).
+  toile_en_direct: null,
   // Sa forme (`dedans.js`) : A B A C sur 40 s. La tête (12 s) est au retour de A.
   forme_lecture: {
     duree_s: 40,

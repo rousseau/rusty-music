@@ -1202,6 +1202,12 @@ export const commands = {
 	 */
 	toiles_du_morceau: (titre: string, artiste: string, dureeMs: number | null) => __TAURI_INVOKE<ToilePeinte[]>("toiles_du_morceau", { titre, artiste, dureeMs }),
 	/**
+	 *  La toile peinte pour cette écoute ; `null` s'il n'y a pas d'atelier. Appelée
+	 *  toutes les secondes ou presque tant que la vue est ouverte : elle dit au
+	 *  peintre où en est la lecture. `ecoute` : un nombre neuf à chaque écoute.
+	 */
+	toile_en_direct: (ecoute: number, morceau: number, positionS: number | null, joue: boolean, suivant: number | null) => __TAURI_INVOKE<ToileEnDirect_Serialize | null>("toile_en_direct", { ecoute, morceau, positionS, joue, suivant }),
+	/**
 	 *  Les stems déjà calculés pour un morceau, s'il y en a.
 	 * 
 	 *  Permet de retrouver un démixage d'une session précédente sans le refaire —
@@ -5900,6 +5906,22 @@ export type TempoCible_Serialize = {
 	nettete: number | null,
 };
 
+export type ToileEnDirect = ToileEnDirect_Serialize | ToileEnDirect_Deserialize;
+
+export type ToileEnDirect_Deserialize = {
+	/**  `null` tant que la feuille n'est pas posée. */
+	toile?: ToilePeinte | null,
+	/**  Ce que fait le peintre, en quelques mots. */
+	dit: string,
+};
+
+export type ToileEnDirect_Serialize = {
+	/**  `null` tant que la feuille n'est pas posée. */
+	toile: ToilePeinte | null,
+	/**  Ce que fait le peintre, en quelques mots. */
+	dit: string,
+};
+
 export type ToilePeinte = {
 	/**  Le nom de son dossier, à rendre à [`image_de_toile`]. */
 	id: string,
@@ -5907,6 +5929,8 @@ export type ToilePeinte = {
 	/**  La couleur du papier, `#rrggbb`. */
 	papier: string,
 	cartel: string,
+	/**  Les images déjà peintes : `images` pour une toile finie. */
+	faites: number,
 };
 
 /**  La tonalité commune. */

@@ -8414,3 +8414,25 @@ des données, avec `toile.json` (`titre`, `artiste`, `duree_s`, `images`,
 `papier`, `cartel`) et `0000.jpg`, `0001.jpg`…, réparties également sur la
 durée. Le morceau est reconnu à son titre, son artiste (sans casse ni
 ponctuation) et sa durée (à 3 s près). Aucun modèle n'est lié ni lancé.
+
+## Peindre pendant l'écoute — 30 déc. 2026
+
+Essai, pour juger les toiles sur n'importe quel morceau, dans l'application.
+Le peintre reste une maquette hors du dépôt : l'application ne lie aucun modèle
+et n'exécute rien de plus, sauf si l'on pose à la main
+`atelier/atelier.json` dans le dossier des données (`{"commande": [...],
+"variables": {...}}`). Elle lance alors cette commande, avec le dossier
+`atelier/` en dernier argument, et lui parle par des fichiers :
+
+- `morceaux/<id>.json` (étiquettes, forme, paroles locales) et
+  `<id>.pochette`, écrits une fois ;
+- `demande.json` : l'écoute, le morceau, la position de la tête, le morceau
+  suivant ; réécrite toutes les 1,2 s tant que Dedans est ouvert ;
+- `etat.json`, écrit par le peintre : `{ecoute, toile, dit}`. La toile est un
+  dossier de `toiles/`, dont `toile.json` porte en plus `faites` (images déjà
+  peintes) et `finie`.
+
+Le peintre s'arrête seul quand plus rien n'est demandé ou quand l'application
+se ferme ; s'il tombe, il est relancé au plus toutes les 30 s. C'est une
+exception d'essai à « Rust uniquement » : si le procédé est gardé, il est à
+porter.

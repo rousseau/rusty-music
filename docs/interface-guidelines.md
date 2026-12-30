@@ -320,6 +320,11 @@ si l'on en a choisi une pour l'album. L'image suit la tête de lecture, au
 début comme après un saut ; plusieurs toiles pour un morceau : l'une est tirée
 au hasard à chaque écoute. Ni survol ni clic : la feuille n'est pas une frise.
 L'application ne lance aucun modèle, et sans toile rien ne change.
+**Peinte pendant l'écoute** (essai du même jour, `src/atelier_direct.rs`) : là
+où un atelier est posé à la main dans le dossier des données, chaque écoute a
+sa toile, peinte au fur et à mesure. La feuille est blanche d'abord, et le
+cartel dit ce que fait le peintre ; en retard sur la lecture, il laisse sa
+dernière image. Sans atelier, le cas ordinaire, aucun programme n'est lancé.
 
 **Décision du 26 décembre 2026 : la fresque** (`js/fresque.js`), sixième
 affichage du Parcours, à côté de Constellation : l'univers de l'artiste en

@@ -36,6 +36,7 @@ use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 const _UI_HASH: &str = env!("RUSTY_UI_HASH");
 
 mod a_propos;
+mod atelier_direct;
 mod bibliotheque;
 mod coach;
 mod coach_basse;
@@ -1174,6 +1175,7 @@ fn main() {
             forme_lecture,
             toiles::toiles_du_morceau,
             toiles::image_de_toile,
+            atelier_direct::toile_en_direct,
             start_superres,
             superres_state,
             superres_disponible,

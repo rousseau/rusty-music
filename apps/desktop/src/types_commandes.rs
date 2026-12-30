@@ -199,6 +199,7 @@ fn exporter_les_types_des_commandes() {
             grille_lecture,
             forme_lecture,
             toiles::toiles_du_morceau,
+            atelier_direct::toile_en_direct,
             stems_existants,
             stems_decompter,
             etat_transcription,
