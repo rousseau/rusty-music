@@ -53,6 +53,7 @@ import { fresque } from "./fresque.js";
 import { instantLigne, ligne, viser } from "./ligne.js";
 import { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe } from "./matieres.js";
 import { arbreInfluences } from "./racines.js";
+import { toilePeinte } from "./toile-peinte.js";
 import { versions } from "./versions.js";
 
 const CLE_AFFICHAGE = "rusty-music.parcours-affichage";
@@ -925,11 +926,15 @@ cv.addEventListener("click", (e) => {
 
 /// L'ambiance du morceau en cours : ses couleurs et sa police sur la vue, sa
 /// matière sur la barre de lecture. `null` tant que la carte n'est pas lue.
+/// Dans « Dedans » (`page`), un morceau peint d'avance montre sa toile, sauf si
+/// l'on a choisi une ambiance pour l'album.
 let ambianceDite = "";
-function ambiance(m) {
-  const matiere = m ? matiereDe(m.t, m.p, parcours.points, parcours.familles) : null;
+function ambiance(m, page) {
+  const album = m ? matiereDe(m.t, m.p, parcours.points, parcours.familles) : null;
+  const peinte = album && page === "dedans" ? toilePeinte(m.t) : null;
+  const matiere = peinte && !ambianceAlbum().choix ? peinte : album;
   accorderTransport(matiere);
-  const choix = $("parcours-ambiance"), { auto, choix: mien } = ambianceAlbum(), cle = matiere ? `${matiere.id}:${auto}:${mien}` : "";
+  const choix = $("parcours-ambiance"), { auto, choix: mien } = ambianceAlbum(), cle = matiere ? `${matiere.id}:${matiere.fond}:${auto}:${mien}:${!!peinte}` : "";
   if (cle === ambianceDite) return matiere;
   ambianceDite = cle;
   choix.hidden = !matiere;
@@ -939,7 +944,7 @@ function ambiance(m) {
   }
   vueEl.dataset.matiere = matiere.id;
   for (const [nom, c] of [["fond", matiere.fond], ["texte", matiere.texte], ["accent", matiere.accent]]) vueEl.style.setProperty(`--matiere-${nom}`, c);
-  choix.replaceChildren(new Option(`Selon l'album : ${MATIERES[auto].nom}`, ""), ...Object.values(MATIERES).map((x) => new Option(x.nom, x.id)));
+  choix.replaceChildren(new Option(peinte ? peinte.nom : `Selon l'album : ${MATIERES[auto].nom}`, ""), ...Object.values(MATIERES).map((x) => new Option(x.nom, x.id)));
   choix.value = mien ?? "";
   return matiere;
 }
@@ -955,7 +960,7 @@ function dessinerParcours() {
   $("parcours-vide").hidden = !!page;
   for (const [nom, el] of Object.entries(PAGES)) el.hidden = nom !== page;
   const ou = page ? ouEnEst(ms) : null;
-  const matiere = ambiance(page ? ms[ou.rang] : null);
+  const matiere = ambiance(page ? ms[ou.rang] : null, page);
   majLegende(page ? ms : null, ou);
   if (matiere && page !== "dedans" && decorPour !== matiere.id) {
     decorPour = matiere.id;

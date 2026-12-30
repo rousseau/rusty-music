@@ -198,6 +198,7 @@ fn exporter_les_types_des_commandes() {
             spectre_transport,
             grille_lecture,
             forme_lecture,
+            toiles::toiles_du_morceau,
             stems_existants,
             stems_decompter,
             etat_transcription,

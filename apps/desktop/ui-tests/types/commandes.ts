@@ -1197,6 +1197,11 @@ export const commands = {
 	 */
 	forme_lecture: (path: string) => __TAURI_INVOKE<FormeLecture | null>("forme_lecture", { path }),
 	/**
+	 *  Les toiles peintes d'avance pour ce morceau, reconnu à son titre, son
+	 *  artiste et sa durée ; vide s'il n'y en a pas.
+	 */
+	toiles_du_morceau: (titre: string, artiste: string, dureeMs: number | null) => __TAURI_INVOKE<ToilePeinte[]>("toiles_du_morceau", { titre, artiste, dureeMs }),
+	/**
 	 *  Les stems déjà calculés pour un morceau, s'il y en a.
 	 * 
 	 *  Permet de retrouver un démixage d'une session précédente sans le refaire —
@@ -5893,6 +5898,15 @@ export type TempoCible_Serialize = {
 	 *  de stem `drums`, ou il ne se décode pas.
 	 */
 	nettete: number | null,
+};
+
+export type ToilePeinte = {
+	/**  Le nom de son dossier, à rendre à [`image_de_toile`]. */
+	id: string,
+	images: number,
+	/**  La couleur du papier, `#rrggbb`. */
+	papier: string,
+	cartel: string,
 };
 
 /**  La tonalité commune. */
