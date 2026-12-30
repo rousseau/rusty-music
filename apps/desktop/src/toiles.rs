@@ -6,7 +6,8 @@
 //! `toile.json` (la [`Fiche`]) et ses images, `0000.jpg`, `0001.jpg`…,
 //! réparties sur la durée du morceau. Un morceau peut en avoir plusieurs, une
 //! par écoute peinte. L'application ne fait que les montrer
-//! (`ui/js/toile-peinte.js`) : elle ne lance aucun modèle.
+//! (`ui/js/toile-peinte.js`) : elle ne lance aucun modèle. Une toile peut aussi
+//! être peinte pendant l'écoute, par un programme à part : `atelier_direct.rs`.
 
 use super::*;
 use std::path::Path;
@@ -23,6 +24,15 @@ struct Fiche {
     papier: String,
     #[serde(default)]
     cartel: String,
+    /// Les images déjà peintes, quand la toile est en cours ; toutes, sinon.
+    faites: Option<u32>,
+    /// Fausse tant que le peintre n'a pas posé son dernier trait.
+    #[serde(default = "vrai")]
+    finie: bool,
+}
+
+fn vrai() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -34,6 +44,8 @@ pub(crate) struct ToilePeinte {
     /// La couleur du papier, `#rrggbb`.
     pub(crate) papier: String,
     pub(crate) cartel: String,
+    /// Les images déjà peintes : `images` pour une toile finie.
+    pub(crate) faites: u32,
 }
 
 /// Les noms comparés sans casse, ni ponctuation, ni espaces.
@@ -56,7 +68,31 @@ fn nom_valide(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Les toiles de ce morceau. Un dossier illisible est noté et sauté.
+fn lire_fiche(racine: &Path, id: &str) -> Option<Fiche> {
+    let texte = std::fs::read_to_string(racine.join(id).join("toile.json")).ok()?;
+    serde_json::from_str::<Fiche>(&texte)
+        .inspect_err(|e| tracing::warn!("toile {id} illisible : {e}"))
+        .ok()
+        .filter(|f| f.images > 0 && couleur_valide(&f.papier))
+}
+
+fn montrable(id: String, f: Fiche) -> ToilePeinte {
+    ToilePeinte {
+        id,
+        images: f.images,
+        papier: f.papier,
+        cartel: f.cartel,
+        faites: f.faites.unwrap_or(f.images).min(f.images),
+    }
+}
+
+/// La toile `id`, finie ou non ; `None` si elle n'existe pas encore.
+pub(crate) fn lire_toile(racine: &Path, id: &str) -> Option<ToilePeinte> {
+    let id = Some(id).filter(|id| nom_valide(id))?;
+    Some(montrable(id.to_owned(), lire_fiche(racine, id)?))
+}
+
+/// Les toiles finies de ce morceau. Un dossier illisible est noté et sauté.
 fn chercher(racine: &Path, titre: &str, artiste: &str, duree_s: f64) -> Vec<ToilePeinte> {
     let Ok(dossiers) = std::fs::read_dir(racine) else {
         return Vec::new(); // aucune toile : le cas ordinaire
@@ -69,19 +105,12 @@ fn chercher(racine: &Path, titre: &str, artiste: &str, duree_s: f64) -> Vec<Toil
                 .into_string()
                 .ok()
                 .filter(|id| nom_valide(id))?;
-            let texte = std::fs::read_to_string(d.path().join("toile.json")).ok()?;
-            let f: Fiche = serde_json::from_str(&texte)
-                .inspect_err(|e| tracing::warn!("toile {id} illisible : {e}"))
-                .ok()?;
-            let sienne = cle(&f.titre) == cle(titre)
+            let f = lire_fiche(racine, &id)?;
+            let sienne = f.finie
+                && cle(&f.titre) == cle(titre)
                 && cle(&f.artiste) == cle(artiste)
                 && (f.duree_s - duree_s).abs() <= ECART_DUREE_S;
-            (sienne && f.images > 0 && couleur_valide(&f.papier)).then_some(ToilePeinte {
-                id,
-                images: f.images,
-                papier: f.papier,
-                cartel: f.cartel,
-            })
+            sienne.then(|| montrable(id, f))
         })
         .collect();
     toiles.sort_by(|a, b| a.id.cmp(&b.id));
@@ -149,6 +178,8 @@ mod tests {
         poser(&racine, "autre-prise", &fiche(420.0, "#f4efe4"));
         poser(&racine, "papier-faux", &fiche(300.0, "url(x)"));
         poser(&racine, "abimee", "{");
+        let en_cours = fiche(300.0, "#f4efe4").replace('}', r#","faites":12,"finie":false}"#);
+        poser(&racine, "en-cours", &en_cours);
         let ids = |t: &str, a: &str| -> Vec<String> {
             chercher(&racine, t, a, 300.4)
                 .into_iter()
@@ -157,6 +188,10 @@ mod tests {
         };
         assert_eq!(ids("’round midnight", "BILL EVANS"), ["evans-1", "evans-2"]);
         assert!(ids("'Round Midnight", "Miles Davis").is_empty());
+        // En cours, elle ne se montre qu'à qui l'a demandée.
+        assert_eq!(lire_toile(&racine, "en-cours").unwrap().faites, 12);
+        assert_eq!(lire_toile(&racine, "evans-1").unwrap().faites, 240);
+        assert_eq!(lire_toile(&racine, "../evans-1"), None);
         std::fs::remove_dir_all(&racine).unwrap();
     }
 
