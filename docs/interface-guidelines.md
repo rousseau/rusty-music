@@ -313,6 +313,14 @@ main, le timbre la fait trembler, l'année patine le papier ; un cartel en bas
 à droite dit ce qui a été lu. La graine vient de la musique, pas du nom du
 fichier.
 
+**Décision du 30 décembre 2026 : la toile peinte d'avance** (essai,
+`js/toile-peinte.js`, `src/toiles.rs`). Un morceau dont un dessin a été peint
+hors de l'application le montre dans Dedans, à la place de son ambiance, sauf
+si l'on en a choisi une pour l'album. L'image suit la tête de lecture, au
+début comme après un saut ; plusieurs toiles pour un morceau : l'une est tirée
+au hasard à chaque écoute. Ni survol ni clic : la feuille n'est pas une frise.
+L'application ne lance aucun modèle, et sans toile rien ne change.
+
 **Décision du 26 décembre 2026 : la fresque** (`js/fresque.js`), sixième
 affichage du Parcours, à côté de Constellation : l'univers de l'artiste en
 cours, peint. Ses influences à gauche (Wikidata), ses albums en fleuve au

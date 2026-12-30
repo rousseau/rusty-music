@@ -3759,6 +3759,48 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
 
+test("Dedans : une toile peinte d'avance suit la tête de lecture, et laisse les ambiances au choix", async ({ page }) => {
+  // Dix images unies, de plus en plus sombres ; la tête est à 12 s sur 180.
+  await page.evaluate(() => {
+    const f = window.__FIXTURES__;
+    f.toiles_du_morceau = () => [{ id: "essai-1", images: 10, papier: "#f4efe4", cartel: "Aquarelle" }];
+    f.image_de_toile = async ({ rang }) => {
+      const cv = Object.assign(document.createElement("canvas"), { width: 64, height: 64 }), c = cv.getContext("2d"), gris = 200 - rang * 15;
+      c.fillStyle = `rgb(${gris},${gris},${gris})`;
+      c.fillRect(0, 0, 64, 64);
+      return (await new Promise((r) => cv.toBlob(r, "image/jpeg"))).arrayBuffer();
+    };
+  });
+  await lireUnAlbum(page);
+  await page.click('[data-vuelib="parcours"]');
+  await page.click('[data-parcours="dedans"]');
+  const toile = page.locator("#dedans-toile"), ambiance = page.locator("#parcours-ambiance");
+  await expect(toile).toBeVisible();
+  await expect(toile).toHaveAttribute("data-maniere", "toile-peinte");
+  await expect(toile).toHaveAttribute("data-image", "0");
+  await expect(page.locator("#dedans-cartel")).toHaveText("Aquarelle");
+  await expect(ambiance.locator("option").first()).toHaveText("Toile peinte");
+  const [demande] = await appels(page, "toiles_du_morceau");
+  expect(demande).toEqual({ titre: PISTES[0].title, artiste: PISTES[0].artist, dureeMs: PISTES[0].duration_ms });
+  // La feuille au milieu, le papier autour ; un clic ne déplace pas la tête.
+  const [centre, bord] = await toile.evaluate((cv) => {
+    const c = cv.getContext("2d"), px = (x, y) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3);
+    return [px(cv.width >> 1, cv.height >> 1), px(1, 1)];
+  });
+  expect(bord).toEqual([0xf4, 0xef, 0xe4]);
+  expect(centre[0]).toBeGreaterThan(180);
+  expect(centre[0]).toBeLessThan(203);
+  const sauts = (await appels(page, "seek")).length;
+  await toile.click();
+  expect((await appels(page, "seek")).length).toBe(sauts);
+  // Une ambiance choisie passe devant ; y renoncer rend la toile.
+  await ambiance.selectOption("lavis");
+  await expect(toile).toHaveAttribute("data-maniere", "lavis");
+  await ambiance.selectOption("");
+  await expect(toile).toHaveAttribute("data-maniere", "toile-peinte");
+  expect(await erreursJs(page, erreurs)).toEqual([]);
+});
+
 test("Le musée : la grille d'artistes en créatures, un appendice par album, et retour aux mosaïques", async ({ page }) => {
   await page.click('[data-vuelib="artistes"]');
   const bouton = page.locator("#musee");

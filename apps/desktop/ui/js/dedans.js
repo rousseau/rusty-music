@@ -16,6 +16,8 @@
 //    chose : ville, abysses, mer, papiers (`mondes.js`).
 //  - Neuf ambiances ne dessinent rien d'avance : le morceau peint une toile
 //    (`atelier.js`), avec les couleurs de sa pochette.
+//  - Un morceau peint d'avance montre sa toile (`toile-peinte.js`) ; elle n'est
+//    pas une frise : ni survol, ni clic.
 //  - Une phrase à la fois : trop expliquer gâche l'écoute.
 // Clic : aller à ce passage. « Réentendre la première fois » joue le premier
 // passage semblable, puis revient à celui-ci.
@@ -30,6 +32,7 @@ import { $, fileAttente, invoke, remonter } from "./socle.js";
 import { lecture, transport } from "./etat-lecture.js";
 import { couleursPochette, creerPeintre } from "./atelier.js";
 import { portrait } from "./portrait.js";
+import { montrerToile } from "./toile-peinte.js";
 import { deplacerLecture } from "./etabli-stems.js";
 import { presse } from "./matieres.js";
 import { MONDES } from "./mondes.js";
@@ -439,7 +442,7 @@ for (const c of [cv, toile]) {
   });
   c.addEventListener("pointerleave", () => { etat.survol = null; });
   c.addEventListener("click", proteger(async (e) => {
-    if (!etat.forme) return;
+    if (!etat.forme || etat.matiere?.toile) return;
     const r = c.getBoundingClientRect();
     etat.compare = null;
     await aller(passageA(instantA(e.clientX - r.left, r.width)).debut_s);
@@ -450,6 +453,20 @@ $("dedans-comparer").addEventListener("click", proteger(async () => {
   else if (etat.forme) await comparer(passageA(position()));
 }));
 
+/// La toile peinte d'avance n'attend pas la forme du morceau, et se passe de
+/// la phrase et du survol, qui supposent le temps de gauche à droite.
+function dessinerToilePeinte(piste, t) {
+  if (etat.cle !== "toile-peinte") {
+    etat.cle = "toile-peinte";
+    etat.compare = null;
+    cv.hidden = true;
+    toile.hidden = false;
+    $("dedans-titre").textContent = $("dedans-ligne").textContent = "";
+    $("dedans-comparer").hidden = $("dedans-survol").hidden = true;
+  }
+  montrerToile(toile, (t * 1000) / Math.max(1, piste.duration_ms ?? 1));
+}
+
 /// Dessine la vue pour le morceau `piste`, dans la matière `m` ; appelée à
 /// chaque image par la boucle du Parcours, tant que la vue est ouverte.
 /// `pochette` : son image, si elle est lue (les toiles peintes y prennent
@@ -458,10 +475,11 @@ function dedans(piste, m, pochette = null, point = null) {
   if (piste.path !== etat.chemin) charger(piste.path);
   etat.pochette = pochette;
   etat.portrait = portrait(piste, point);
-  const cartel = m.peinture ? etat.portrait.cartel : "";
+  const cartel = m.toile ? m.toile.cartel : m.peinture ? etat.portrait.cartel : "";
   if (cartelEl.textContent !== cartel) cartelEl.textContent = cartel;
   changer(m);
   const t = position();
+  if (m.toile) return dessinerToilePeinte(piste, t);
   if (etat.forme) suivreComparaison(t);
   majPhrase(t);
   majSurvol();

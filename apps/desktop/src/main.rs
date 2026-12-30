@@ -57,6 +57,7 @@ mod pratiquer;
 mod retour_basse;
 mod systeme;
 mod systeme_media;
+mod toiles;
 mod trackpad;
 mod tuiles;
 #[cfg(test)]
@@ -1171,6 +1172,8 @@ fn main() {
             spectre_transport,
             grille_lecture,
             forme_lecture,
+            toiles::toiles_du_morceau,
+            toiles::image_de_toile,
             start_superres,
             superres_state,
             superres_disponible,

@@ -8405,3 +8405,12 @@ par l'énergie, la clarté, les temps forts et les passages. Restent six
 manières peintes. Un choix retenu pour une manière retirée retombe sur le
 choix de l'application. Croquis, Construction et Silhouettes sont jugées
 « toujours pareil » : à refondre après la recherche en cours.
+
+## Toiles peintes d'avance — 30 déc. 2026
+
+Essai : montrer dans Parcours › Dedans des dessins peints hors de
+l'application, calés sur la lecture. Format : `toiles/<nom>/` dans le dossier
+des données, avec `toile.json` (`titre`, `artiste`, `duree_s`, `images`,
+`papier`, `cartel`) et `0000.jpg`, `0001.jpg`…, réparties également sur la
+durée. Le morceau est reconnu à son titre, son artiste (sans casse ni
+ponctuation) et sa durée (à 3 s près). Aucun modèle n'est lié ni lancé.
