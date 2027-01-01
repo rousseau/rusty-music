@@ -20,6 +20,7 @@ use tracing::debug;
 
 pub mod amelioration;
 pub mod aura;
+mod avance;
 pub mod gapless;
 mod garde;
 pub mod horloge;
@@ -76,16 +77,13 @@ pub enum Error {
 /// Un fichier Opus chargé en mémoire, ou `None` si ce n'en est pas un.
 ///
 /// rodio décode par symphonia, qui ne connaît pas Opus. Le cœur sait le faire ;
-/// il rend des échantillons entrelacés que `SamplesBuffer` transforme en source
+/// il rend des échantillons entrelacés que [`avance::Morceau`] transforme en source
 /// rodio ordinaire, jouable et mesurable comme les autres.
 ///
 /// **Le morceau entier tient en mémoire** — une soixantaine de mégaoctets pour
 /// quatre minutes en stéréo. C'est le prix d'un format que la chaîne de
 /// décodage en flux ne sait pas ouvrir, et il ne concerne que ces fichiers.
-pub(crate) fn opus_en_memoire(
-    path: &Path,
-    gain_lineaire: f32,
-) -> Result<Option<rodio::buffer::SamplesBuffer>> {
+fn opus_en_memoire(path: &Path, gain_lineaire: f32) -> Result<Option<avance::Morceau>> {
     if !path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("opus"))
@@ -104,16 +102,16 @@ pub(crate) fn opus_en_memoire(
 
 /// Applique la chaîne d'amélioration (gain de normalisation, rééchantillonnage
 /// vers la sortie, excitation si « E » est actif) au tampon décodé, puis le
-/// remet en source `rodio`. Point de passage unique des deux branches de
-/// [`ouvrir`].
+/// remet en source `rodio`, dont les prochaines secondes restent prêtes (voir
+/// [`avance`]). Point de passage unique des deux branches de [`ouvrir`].
 fn tampon_traite(
     mut echantillons: Vec<f32>,
     taux: u32,
     canaux: u16,
     gain_lineaire: f32,
-) -> rodio::buffer::SamplesBuffer {
+) -> avance::Morceau {
     let taux = amelioration::traiter(&mut echantillons, taux, canaux, gain_lineaire);
-    rodio::buffer::SamplesBuffer::new(
+    avance::Morceau::new(
         canaux.try_into().expect("au moins un canal"),
         taux.try_into().expect("fréquence non nulle"),
         echantillons,
@@ -131,7 +129,7 @@ fn tampon_traite(
 /// sait pas les décoder en flux). On applique maintenant la même recette à
 /// tous les formats, mais par choix.
 ///
-/// Le seek en profite aussi : sauter dans un `SamplesBuffer` est un calcul
+/// Le seek en profite aussi : sauter dans un morceau décodé est un calcul
 /// direct sur l'index, pas une reprise de décodage depuis la dernière image
 /// clé.
 ///
@@ -143,7 +141,7 @@ fn decoder_en_memoire(
     source: Box<dyn rodio::Source + Send>,
     gain_lineaire: f32,
     rognage: Option<&crate::gapless::Rognage>,
-) -> rodio::buffer::SamplesBuffer {
+) -> avance::Morceau {
     let canaux = source.channels().get();
     let taux = source.sample_rate().get();
     let mut echantillons: Vec<rodio::Sample> = source.collect();
@@ -1206,7 +1204,7 @@ impl Player {
         self.charges.clear();
         self.charger_precharge(i, source);
         self.prochain = i + 1;
-        // `SamplesBuffer` : le seek est un calcul d'index, pas une reprise de
+        // Morceau décodé : le seek est un calcul d'index, pas une reprise de
         // décodage. Une piste plus courte que `pos` (ne devrait pas arriver)
         // laisse simplement le seek échouer sans conséquence.
         let _ = self.deplacer_borne(pos);

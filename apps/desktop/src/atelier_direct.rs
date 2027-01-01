@@ -13,8 +13,9 @@
 //! - `atelier/etat.json`, écrit par le peintre : la toile qu'il peint pour cette
 //!   écoute, dans `toiles/`, et un mot sur ce qu'il fait.
 //!
-//! Le peintre s'arrête seul quand plus rien ne lui est demandé, ou quand
-//! l'application se ferme.
+//! Le peintre s'arrête seul quand plus rien ne lui est demandé, quand la musique
+//! s'arrête, ou quand l'application se ferme. La lecture passe avant lui : il
+//! n'est lancé que si un morceau joue, et en priorité basse.
 
 use super::*;
 use std::path::Path;
@@ -119,6 +120,22 @@ fn presenter(atelier: &Path, base: &Path, id: i64) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Ce que le peintre cède aux autres programmes, lecture comprise (`nice`, de 0
+/// à 20). Ses propres enfants en héritent.
+#[cfg(unix)]
+const CEDE: libc::c_int = 10;
+
+/// Met le programme `enfant` en priorité basse. Un refus ne l'empêche pas de
+/// peindre.
+#[cfg(unix)]
+fn ceder(enfant: &Child) {
+    // SAFETY : un appel système sans pointeur, sur un programme que l'on vient
+    // de lancer et que l'on n'a pas encore attendu : son numéro est bien à lui.
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS, enfant.id(), CEDE) } != 0 {
+        tracing::warn!(erreur = %std::io::Error::last_os_error(), "priorité du peintre inchangée");
+    }
+}
+
 /// Lance le peintre s'il ne tourne pas. Rend un mot s'il vient de s'arrêter.
 fn reveiller(atelier: &Path, reglage: &Atelier) -> Result<Option<String>, String> {
     let mut peintre = verrou(&PEINTRE);
@@ -144,6 +161,8 @@ fn reveiller(atelier: &Path, reglage: &Atelier) -> Result<Option<String>, String
         .stderr(journal)
         .spawn()
         .map_err(|e| format!("le peintre ne se lance pas : {e}"))?;
+    #[cfg(unix)]
+    ceder(&enfant);
     tracing::info!("peintre lancé ({})", enfant.id());
     *peintre = Some((enfant, Instant::now()));
     Ok(None)
@@ -188,7 +207,12 @@ pub(crate) fn toile_en_direct(
         &atelier.join("demande.json"),
         &serde_json::to_vec(&demande).map_err(echec)?,
     )?;
-    let arret = reveiller(&atelier, &reglage)?;
+    // Musique arrêtée : on garde sa toile, on ne le relance pas.
+    let arret = if joue {
+        reveiller(&atelier, &reglage)?
+    } else {
+        None
+    };
     let peintre = std::fs::read_to_string(atelier.join("etat.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<EtatPeintre>(&t).ok())
@@ -197,9 +221,14 @@ pub(crate) fn toile_en_direct(
         .as_ref()
         .and_then(|e| e.toile.as_deref())
         .and_then(|id| toiles::lire_toile(&donnees.join("toiles"), id));
-    let dit = arret
-        .or(peintre.map(|e| e.dit))
-        .unwrap_or_else(|| "Le peintre prépare ses outils.".into());
+    let dit = arret.or(peintre.map(|e| e.dit)).unwrap_or_else(|| {
+        if joue {
+            "Le peintre prépare ses outils."
+        } else {
+            "Le peintre attend la musique."
+        }
+        .into()
+    });
     Ok(Some(ToileEnDirect { toile, dit }))
 }
 
@@ -213,7 +242,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         // Il dort, puis s'en va ; `$0` est le dossier qu'on lui donne.
         let r: Atelier = serde_json::from_str(
-            r#"{"commande":["/bin/sh","-c","echo x >> \"$0/fois\"; echo $COULEUR; sleep 1"],"variables":{"COULEUR":"ocre"}}"#,
+            r#"{"commande":["/bin/sh","-c","echo x >> \"$0/fois\"; echo $COULEUR; sleep 1; nice > \"$0/cede\""],"variables":{"COULEUR":"ocre"}}"#,
         )
         .unwrap();
         assert_eq!(reveiller(&d, &r).unwrap(), None);
@@ -225,6 +254,8 @@ mod tests {
             std::fs::read_to_string(d.join("peintre.log")).unwrap(),
             "ocre\n"
         );
+        #[cfg(unix)]
+        assert_eq!(std::fs::read_to_string(d.join("cede")).unwrap(), "10\n");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
