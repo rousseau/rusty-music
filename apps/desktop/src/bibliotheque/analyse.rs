@@ -33,8 +33,10 @@ pub(crate) fn start_analysis(
         "une analyse est déjà en cours",
         Default::default(),
         move |etat| {
-            let issue = Library::open(&db)
-                .map_err(|e| e.to_string())
+            // Premier usage : la tour audio de CLAP arrive ici, plus au
+            // lancement (Bibliothèque → Modules).
+            let issue = modeles::assurer("clap-audio")
+                .and_then(|()| Library::open(&db).map_err(|e| e.to_string()))
                 .and_then(|lib| {
                     let fils = fils_pour_passe(&lib);
                     rusty_music_analysis::passe::empreintes(

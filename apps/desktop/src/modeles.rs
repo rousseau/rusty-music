@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Les modèles de l'application : lesquels sont là, d'où ils viennent, et
-//! leur téléchargement (Bibliothèque → Modèles).
+//! Les modules de l'application : ce que chaque fonction demande comme
+//! modèles, lesquels sont là, d'où ils viennent, et leur téléchargement
+//! (Bibliothèque → Modules).
 //!
-//! Le paquet ne livre que les petits poids (Pratiquer hors ligne, ADTOF qui
-//! n'a pas de source) ; les gros arrivent du réseau. Ceux sans lesquels
-//! l'application ne fait pas son travail de base (les deux tours de CLAP :
-//! empreintes de la bibliothèque, recherche en mots) sont téléchargés **dès
-//! le premier lancement** ([`demarrer`]) ; les autres au premier usage, comme
-//! avant, ou à la main depuis la liste.
+//! Un **module** est une fonction que l'on installe (la carte, le démixage,
+//! Lama…) ; il regroupe un ou plusieurs **modèles**, chacun fait d'un ou
+//! plusieurs fichiers de poids. Le paquet ne livre que les petits poids
+//! (Pratiquer hors ligne, ADTOF qui n'a pas de source) ; les gros arrivent du
+//! réseau, **au premier usage** de la fonction ou à la main depuis la liste.
+//! Rien ne se télécharge au lancement : les deux tours de CLAP (620 Mo)
+//! arrivent quand on analyse une bibliothèque ([`assurer`], tour audio) ou
+//! qu'on cherche en mots (tour texte).
 //!
 //! Tous les téléchargements passent par `rusty_music_core::modeles` : un
 //! poids demandé ici pendant qu'une passe le télécharge déjà n'est pas
-//! téléchargé deux fois, et une analyse lancée avant l'arrivée de CLAP
-//! l'attend au lieu d'échouer.
+//! téléchargé deux fois.
 
 use super::*;
 use rusty_music_core::modeles::{self as cm, Provenance};
@@ -32,8 +34,11 @@ struct Entree {
     libelle: &'static str,
     usage: &'static str,
     fichiers: Vec<Fichier>,
-    /// Téléchargé dès le premier lancement s'il manque.
-    au_demarrage: bool,
+    /// Le module (la fonction) auquel il appartient : un `id` de [`MODULES`].
+    module: &'static str,
+    /// « Installer » le module le télécharge ; les autres sont des variantes
+    /// ou des compléments, à prendre un par un.
+    par_defaut: bool,
     /// Pourquoi la liste ne propose pas de le télécharger, quand c'est le cas.
     remarque: Option<&'static str>,
 }
@@ -45,6 +50,62 @@ fn fichier(nom: &'static str, url: &'static str, octets: u64, sha256: &'static s
         octets,
         sha256: Some(sha256),
     }
+}
+
+/// Un module : une fonction de l'application et ce qu'elle apporte.
+#[derive(Clone, Copy, serde::Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub(crate) struct Module {
+    id: &'static str,
+    libelle: &'static str,
+    usage: &'static str,
+}
+
+/// Les modules, dans l'ordre de la liste. Chaque modèle du [`catalogue`] en
+/// nomme un.
+const MODULES: [Module; 6] = [
+    Module {
+        id: "carte",
+        libelle: "Carte de la bibliothèque",
+        usage: "Empreintes des morceaux : carte, familles, voisins (Explorer, Écouter)",
+    },
+    Module {
+        id: "mots",
+        libelle: "Recherche en mots",
+        usage: "Chercher des morceaux par une description (Explorer, Lama, greffe)",
+    },
+    Module {
+        id: "demixage",
+        libelle: "Démixage",
+        usage: "Séparer un morceau en stems (Pratiquer, Créer)",
+    },
+    Module {
+        id: "pratiquer",
+        libelle: "Partitions et temps",
+        usage: "Temps, sections, basse et batterie transcrites (Pratiquer)",
+    },
+    Module {
+        id: "hd",
+        libelle: "HD",
+        usage: "Super-résolution d'un morceau, bouton « HD » (Écouter)",
+    },
+    Module {
+        id: "lama",
+        libelle: "Lama local",
+        usage: "Comprendre une demande en mots sans Ollama (Explorer)",
+    },
+];
+
+/// Les modules de la liste : ceux qui ont au moins un modèle dans cette
+/// version (Lama local n'existe qu'avec la feature `lama-local`).
+#[tauri::command]
+#[cfg_attr(test, specta::specta)]
+pub(crate) fn modules_lister() -> Vec<Module> {
+    let c = catalogue();
+    MODULES
+        .into_iter()
+        .filter(|m| c.iter().any(|e| e.module == m.id))
+        .collect()
 }
 
 /// Tous les modèles que l'application peut demander.
@@ -73,7 +134,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "CLAP, écoute",
             usage: "Empreintes des morceaux : carte, familles, voisins, Lama",
             fichiers: vec![clap(clap::AUDIO)],
-            au_demarrage: true,
+            module: "carte",
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -81,7 +143,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "CLAP, mots",
             usage: "Recherche en mots dans Explorer et Lama",
             fichiers: vec![clap(clap::TEXTE)],
-            au_demarrage: true,
+            module: "mots",
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -89,7 +152,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "HTDemucs",
             usage: "Démixage en 4 stems (Pratiquer, Créer)",
             fichiers: vec![demix(Variante::Standard)],
-            au_demarrage: false,
+            module: "demixage",
+            par_defaut: false,
             remarque: None,
         },
         Entree {
@@ -97,7 +161,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "HTDemucs, 6 stems",
             usage: "Démixage avec guitare et piano",
             fichiers: vec![demix(Variante::SixStems)],
-            au_demarrage: false,
+            module: "demixage",
+            par_defaut: false,
             remarque: None,
         },
         Entree {
@@ -105,7 +170,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "HTDemucs affiné",
             usage: "Démixage plus fin, quatre fois plus lent",
             fichiers: vec![demix(Variante::Affinee)],
-            au_demarrage: false,
+            module: "demixage",
+            par_defaut: false,
             remarque: None,
         },
         Entree {
@@ -113,7 +179,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "BS-RoFormer SW",
             usage: "Démixage de qualité en 6 stems",
             fichiers: vec![demix(Variante::RoformerSw)],
-            au_demarrage: false,
+            module: "demixage",
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -121,7 +188,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "Beat This!",
             usage: "Temps et mesures (petit modèle)",
             fichiers: vec![pulsation(MEL), pulsation(Pulsation::Petit.poids())],
-            au_demarrage: false,
+            module: "pratiquer",
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -129,7 +197,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "Beat This!, complet",
             usage: "Temps et mesures, un peu plus justes",
             fichiers: vec![pulsation(Pulsation::Complet.poids())],
-            au_demarrage: false,
+            module: "pratiquer",
+            par_defaut: false,
             remarque: None,
         },
         Entree {
@@ -137,7 +206,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "Basic Pitch",
             usage: "Transcription de la basse",
             fichiers: vec![tr(tr::basic_pitch::POIDS)],
-            au_demarrage: false,
+            module: "pratiquer",
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -145,7 +215,8 @@ fn catalogue() -> Vec<Entree> {
             libelle: "All-in-one",
             usage: "Sections d'un morceau (couplet, refrain…)",
             fichiers: tr::sections::POIDS.iter().map(|p| tr(*p)).collect(),
-            au_demarrage: false,
+            module: "pratiquer",
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -158,7 +229,8 @@ fn catalogue() -> Vec<Entree> {
                 octets: 1_811_789,
                 sha256: None,
             }],
-            au_demarrage: false,
+            module: "pratiquer",
+            par_defaut: true,
             remarque: Some("livré avec l'application, sans source en ligne"),
         },
         Entree {
@@ -171,7 +243,8 @@ fn catalogue() -> Vec<Entree> {
                 octets: tr::muscriptor::OCTETS,
                 sha256: None,
             }],
-            au_demarrage: false,
+            module: "pratiquer",
+            par_defaut: false,
             remarque: Some(
                 "conditions à accepter sur Hugging Face : se télécharge depuis Pratiquer",
             ),
@@ -186,7 +259,8 @@ fn catalogue() -> Vec<Entree> {
                 rusty_music_superres::POIDS_OCTETS,
                 rusty_music_superres::POIDS_SHA256,
             )],
-            au_demarrage: false,
+            module: "hd",
+            par_defaut: true,
             remarque: None,
         },
     ];
@@ -201,7 +275,8 @@ fn catalogue() -> Vec<Entree> {
                 explorer::modele_local::OCTETS,
                 explorer::modele_local::SHA256,
             )],
-            au_demarrage: false,
+            module: "lama",
+            par_defaut: true,
             remarque: None,
         });
     }
@@ -224,7 +299,10 @@ pub(crate) struct ModeleEtat {
     /// « Supprimer » libère.
     octets_supprimables: u64,
     telechargeable: bool,
-    au_demarrage: bool,
+    /// L'`id` de son module ([`modules_lister`]).
+    module: &'static str,
+    /// Pris par « Installer » sur le module.
+    par_defaut: bool,
     remarque: Option<&'static str>,
 }
 
@@ -263,7 +341,8 @@ fn etat_de(e: &Entree) -> ModeleEtat {
         etat,
         octets_supprimables,
         telechargeable: e.fichiers.iter().all(|f| f.url.is_some()),
-        au_demarrage: e.au_demarrage,
+        module: e.module,
+        par_defaut: e.par_defaut,
         remarque: e.remarque,
     }
 }
@@ -389,24 +468,37 @@ pub(crate) fn modeles_supprimer(id: String) -> Result<u64, String> {
     Ok(liberes)
 }
 
-/// Au lancement : télécharge en fond les modèles requis qui manquent.
-/// Silencieux quand tout est là ; sans réseau, la passe échoue et la liste
-/// le dit, l'application marche sans (l'analyse attendra un prochain essai).
-pub(crate) fn demarrer(app: tauri::AppHandle) {
-    let manquants: Vec<Entree> = catalogue()
+/// Au premier usage : télécharge, dans le fil qui appelle, ce qui manque du
+/// modèle `id`. Sans effet quand tout est là. Un fichier déjà en route
+/// (demandé depuis la liste) n'est pas téléchargé deux fois : on l'attend.
+///
+/// C'est ce qui remplace le téléchargement des deux tours de CLAP au premier
+/// lancement : l'analyse demande `clap-audio`, la recherche en mots
+/// `clap-texte`.
+pub(crate) fn assurer(id: &str) -> Result<(), String> {
+    // Compilée sans les modèles (CI), l'application n'a pas d'encodeur à
+    // nourrir : inutile de rapporter 620 Mo.
+    if rusty_music_analysis::SANS_MODELES && id.starts_with("clap-") {
+        return Ok(());
+    }
+    let e = catalogue()
         .into_iter()
-        .filter(|e| e.au_demarrage && e.fichiers.iter().any(|f| cm::trouver(f.nom).is_none()))
-        .collect();
-    if manquants.is_empty() {
-        return;
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("modèle inconnu : {id}"))?;
+    for f in &e.fichiers {
+        if cm::trouver_ou_attendre(f.nom).is_some() {
+            continue;
+        }
+        let Some(url) = f.url else { continue };
+        tracing::info!(
+            modele = e.id,
+            fichier = f.nom,
+            "premier usage : téléchargement"
+        );
+        cm::telecharger(f.nom, url, f.octets / 10 * 9, f.sha256, |_, _| {})
+            .map_err(|err| format!("{} ne se télécharge pas : {err}", e.libelle))?;
     }
-    tracing::info!(
-        modeles = ?manquants.iter().map(|e| e.id).collect::<Vec<_>>(),
-        "premier lancement : téléchargement des modèles requis"
-    );
-    if let Err(e) = telecharger_entrees(app, manquants) {
-        tracing::warn!(error = %e, "téléchargement des modèles requis non lancé");
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -422,19 +514,41 @@ mod tests {
         assert_eq!(ids.len(), c.len());
     }
 
-    /// Ce qui se télécharge au démarrage a une source et une empreinte, et
-    /// n'est plus dans le paquet : c'est tout l'intérêt.
+    /// Chaque modèle nomme un module de la liste, et chaque module a de
+    /// quoi s'installer : au moins un modèle pris par défaut.
     #[test]
-    fn les_modeles_du_demarrage_viennent_du_reseau() {
+    fn chaque_modele_a_son_module() {
+        let c = catalogue();
+        for e in &c {
+            assert!(
+                MODULES.iter().any(|m| m.id == e.module),
+                "{} : module inconnu « {} »",
+                e.id,
+                e.module
+            );
+        }
+        for m in modules_lister() {
+            assert!(
+                c.iter().any(|e| e.module == m.id && e.par_defaut),
+                "{} : aucun modèle par défaut",
+                m.id
+            );
+        }
+    }
+
+    /// Les deux tours de CLAP se téléchargent au premier usage : elles ont une
+    /// source et une empreinte, et ne sont pas dans le paquet.
+    #[test]
+    fn clap_vient_du_reseau() {
         let ressources: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let ressources = ressources["bundle"]["resources"].as_object().unwrap();
-        for e in catalogue().iter().filter(|e| e.au_demarrage) {
+        for e in catalogue().iter().filter(|e| e.id.starts_with("clap-")) {
             for f in &e.fichiers {
                 assert!(f.url.is_some() && f.sha256.is_some(), "{}", f.nom);
                 assert!(
                     !ressources.contains_key(&format!("../../models/{}", f.nom)),
-                    "{} : téléchargé au démarrage, il n'a rien à faire dans le paquet",
+                    "{} : téléchargé au premier usage, il n'a rien à faire dans le paquet",
                     f.nom
                 );
             }

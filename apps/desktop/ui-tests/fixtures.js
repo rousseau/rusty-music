@@ -250,22 +250,28 @@ const fixtures = {
   lama_disponibilite: { local: "absent", etat: "pret", modeles: ["gemma4:e4b"], detail: null },
   lama_telecharger: null,
   lama_telechargement_state: { en_cours: false, faits: 0, total: 0, resultat: null },
-  // Bibliothèque → Modèles : CLAP téléchargé, HTDemucs absent, ADTOF livré.
+  // Bibliothèque → Modules : la carte installée, le démixage absent,
+  // Pratiquer livré.
+  modules_lister: [
+    { id: "carte", libelle: "Carte de la bibliothèque", usage: "Empreintes des morceaux" },
+    { id: "demixage", libelle: "Démixage", usage: "Séparer un morceau en stems" },
+    { id: "pratiquer", libelle: "Partitions et temps", usage: "Temps, sections, basse, batterie" },
+  ],
   modeles_lister: [
     {
       id: "clap-audio", libelle: "CLAP, écoute", usage: "Empreintes des morceaux",
       octets: 117145344, etat: "telecharge", octets_supprimables: 117145344,
-      telechargeable: true, au_demarrage: true, remarque: null,
+      telechargeable: true, module: "carte", par_defaut: true, remarque: null,
     },
     {
       id: "htdemucs", libelle: "HTDemucs", usage: "Démixage en 4 stems",
       octets: 84030696, etat: "absent", octets_supprimables: 0,
-      telechargeable: true, au_demarrage: false, remarque: null,
+      telechargeable: true, module: "demixage", par_defaut: true, remarque: null,
     },
     {
       id: "adtof", libelle: "ADTOF", usage: "Transcription de la batterie",
       octets: 1811789, etat: "paquet", octets_supprimables: 0,
-      telechargeable: false, au_demarrage: false,
+      telechargeable: false, module: "pratiquer", par_defaut: true,
       remarque: "livré avec l'application, sans source en ligne",
     },
   ],

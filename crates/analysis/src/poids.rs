@@ -5,7 +5,7 @@
 //! (`build.rs`) : aucun dépôt d'origine ne les sert. Ils sont donc publiés,
 //! sous la licence de CLAP (Apache-2.0), sur
 //! [`rousseau/clap-htsat-unfused-burn`](https://huggingface.co/rousseau/clap-htsat-unfused-burn),
-//! à une révision épinglée, et téléchargés au premier lancement de
+//! à une révision épinglée, et téléchargés au premier usage par
 //! l'application plutôt que livrés dans son paquet (590 Mo de moins dans le
 //! `.dmg`).
 //!

@@ -32,6 +32,10 @@ pub use rusty_music_core::alea;
 pub use encodeur::{Embedder, LOT};
 pub use encodeur_texte::EmbedderTexte;
 
+/// Vrai quand le crate est compilé sans les deux tours de CLAP (bouchons,
+/// `--features sans-modeles`) : rien à charger, donc rien à télécharger.
+pub const SANS_MODELES: bool = cfg!(feature = "sans-modeles");
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("poids du modèle introuvables : {0}")]

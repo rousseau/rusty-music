@@ -39,7 +39,7 @@ command -v cargo-tauri >/dev/null 2>&1 || {
 
 # CLAP (ONNX) pour le build, qui en tire le code et les `.bpk` ; les petits
 # modèles de Pratiquer pour le paquet. Les autres (HTDemucs, AERO…) ne sont
-# pas livrés : l'application les télécharge (Bibliothèque → Modèles).
+# pas livrés : l'application les télécharge (Bibliothèque → Modules).
 echo "→ modèles et plan de ville"
 ./scripts/telecharger-modeles.sh clap
 ./scripts/telecharger-modeles.sh pratiquer

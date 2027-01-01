@@ -3,14 +3,14 @@
 //!
 //! Chaque modèle que l'app peut demander est soit **embarqué** (`bundle >
 //! resources` de `tauri.conf.json`), soit **téléchargé** (au premier
-//! lancement ou au premier usage, `rusty_music_core::modeles::telecharger`,
+//! usage ou depuis Bibliothèque → Modules, `rusty_music_core::modeles::telecharger`,
 //! avec son adresse, sa taille et son empreinte). La liste complète, et ce
-//! que l'utilisateur en voit, est dans `modeles.rs` (Bibliothèque → Modèles).
+//! que l'utilisateur en voit, est dans `modeles.rs` (Bibliothèque → Modules).
 //! Inventaire du 24 nov. 2026 :
 //!
 //! | modèle | fichier | sort |
 //! |---|---|---|
-//! | CLAP audio et texte | `clap-audio-encoder-b5.bpk`, `clap-text-encoder.bpk` | téléchargés **au premier lancement** (`rousseau/clap-htsat-unfused-burn`) |
+//! | CLAP audio et texte | `clap-audio-encoder-b5.bpk`, `clap-text-encoder.bpk` | téléchargés au premier usage : l'analyse pour la tour audio, la recherche en mots pour la tour texte (`rousseau/clap-htsat-unfused-burn`) |
 //! | ADTOF (batterie) | `adtof_frame_rnn.onnx` | embarqué — converti à la main, aucune source à télécharger |
 //! | HTDemucs (4 et 6 stems, affinée) | `htdemucs*.safetensors` | téléchargés au premier usage |
 //! | BS-RoFormer SW | `BS-Rofo-SW-Fixed.ckpt` | téléchargé à la source |

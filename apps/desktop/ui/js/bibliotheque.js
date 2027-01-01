@@ -1713,9 +1713,11 @@ $("vider-cache").addEventListener("click", async () => {
   await majCache();
 });
 
-/// Bibliothèque → Modèles : chaque modèle, sa taille, d'où il vient, et de
-/// quoi le télécharger ou le supprimer. Les deux tours de CLAP arrivent
-/// seules au premier lancement (`modeles::demarrer`) ; l'avancement s'écrit
+/// Bibliothèque → Modules : une ligne par fonction de l'application (la
+/// carte, le démixage, Lama…), ce qu'elle pèse, ce qui en est installé, et de
+/// quoi l'installer ou la supprimer ; ses modèles un par un en dessous, pour
+/// choisir une variante. Rien n'arrive au lancement : un module absent se
+/// télécharge au premier usage de sa fonction, ou d'ici. L'avancement s'écrit
 /// aussi dans le titre de la section, lisible sans la déplier.
 const ETAT_MODELE = {
   telecharge: "téléchargé",
@@ -1732,45 +1734,125 @@ function taille(octets) {
 }
 
 let suiviModeles = null;
+/// Les modules dont le détail est déplié : gardé d'un rafraîchissement à l'autre.
+const modulesOuverts = new Set();
+
+function present(m) {
+  return m.etat !== "absent" && m.etat !== "partiel";
+}
+
+/// Ce qu'« Installer » prendrait : les modèles par défaut du module qui
+/// manquent et qui se téléchargent d'ici.
+function aInstaller(modeles) {
+  return modeles.filter((m) => m.par_defaut && m.telechargeable && !present(m));
+}
+
+function boutonMince(texte, action) {
+  const b = document.createElement("button");
+  b.className = "bouton bouton--mince";
+  b.textContent = texte;
+  b.addEventListener("click", action);
+  return b;
+}
+
+function ligneModele(m, passe) {
+  const el = document.createElement("div");
+  el.className = "racine module__modele";
+  const nom = document.createElement("span");
+  nom.className = "modele__nom";
+  nom.textContent = m.libelle;
+  const usage = document.createElement("span");
+  usage.className = "modele__usage";
+  usage.textContent = m.remarque ? `${m.usage} — ${m.remarque}` : m.usage;
+  nom.append(usage);
+  const cpt = document.createElement("span");
+  cpt.className = "racine__cpt";
+  cpt.textContent = `${taille(m.octets)} · ${ETAT_MODELE[m.etat] ?? m.etat}`;
+  el.append(nom, cpt);
+  const enCours = passe.en_cours && passe.id === m.id;
+  if (m.octets_supprimables > 0) {
+    const b = boutonMince("Supprimer", () => supprimerModeles(m.libelle, [m]));
+    b.disabled = enCours;
+    el.append(b);
+  } else if (m.telechargeable && !present(m)) {
+    const b = boutonMince(enCours ? "En cours…" : "Télécharger", () => telechargerModeles([m.id]));
+    b.disabled = passe.en_cours;
+    el.append(b);
+  }
+  return el;
+}
+
+function ligneModule(module, modeles, passe) {
+  const bloc = document.createElement("div");
+  bloc.className = "module";
+  const el = document.createElement("div");
+  el.className = "racine";
+  const nom = document.createElement("span");
+  nom.className = "modele__nom module__nom";
+  nom.textContent = module.libelle;
+  const usage = document.createElement("span");
+  usage.className = "modele__usage";
+  usage.textContent = module.usage;
+  nom.append(usage);
+
+  const presents = modeles.filter(present);
+  const octetsPresents = presents.reduce((n, m) => n + m.octets, 0);
+  const manquants = aInstaller(modeles);
+  const defauts = modeles.filter((m) => m.par_defaut);
+  const supprimables = modeles.filter((m) => m.octets_supprimables > 0);
+  const cpt = document.createElement("span");
+  cpt.className = "racine__cpt";
+  if (!presents.length) {
+    cpt.textContent = `${taille(defauts.reduce((n, m) => n + m.octets, 0))} · absent`;
+  } else if (defauts.every(present)) {
+    cpt.textContent = `${taille(octetsPresents)} · installé`;
+  } else {
+    cpt.textContent = `${taille(octetsPresents)} · incomplet`;
+  }
+  el.append(nom, cpt);
+
+  const enCours = passe.en_cours && modeles.some((m) => m.id === passe.id);
+  if (manquants.length) {
+    const total = manquants.reduce((n, m) => n + m.octets, 0);
+    const b = boutonMince(
+      enCours ? "En cours…" : `Installer (${taille(total)})`,
+      () => telechargerModeles(manquants.map((m) => m.id)),
+    );
+    b.disabled = passe.en_cours;
+    el.append(b);
+  } else if (supprimables.length) {
+    const b = boutonMince("Supprimer", () => supprimerModeles(module.libelle, supprimables));
+    b.disabled = enCours;
+    el.append(b);
+  }
+  bloc.append(el);
+
+  const detail = document.createElement("details");
+  detail.className = "module__detail";
+  detail.open = modulesOuverts.has(module.id);
+  detail.addEventListener("toggle", () => {
+    if (detail.open) modulesOuverts.add(module.id);
+    else modulesOuverts.delete(module.id);
+  });
+  const titre = document.createElement("summary");
+  titre.className = "lien module__titre";
+  titre.textContent = modeles.length > 1 ? `${modeles.length} modèles` : "1 modèle";
+  detail.append(titre, ...modeles.map((m) => ligneModele(m, passe)));
+  bloc.append(detail);
+  return bloc;
+}
 
 async function majModeles() {
-  const [modeles, passe] = await Promise.all([
+  const [modules, modeles, passe] = await Promise.all([
+    invoke("modules_lister"),
     invoke("modeles_lister"),
     invoke("modeles_telechargement_state"),
   ]);
   const liste = $("modeles-liste");
   liste.replaceChildren();
-  for (const m of modeles) {
-    const el = document.createElement("div");
-    el.className = "racine";
-    const nom = document.createElement("span");
-    nom.className = "modele__nom";
-    nom.textContent = m.libelle;
-    const usage = document.createElement("span");
-    usage.className = "modele__usage";
-    usage.textContent = m.remarque ? `${m.usage} — ${m.remarque}` : m.usage;
-    nom.append(usage);
-    const cpt = document.createElement("span");
-    cpt.className = "racine__cpt";
-    cpt.textContent = `${taille(m.octets)} · ${ETAT_MODELE[m.etat] ?? m.etat}`;
-    el.append(nom, cpt);
-    const enCours = passe.en_cours && passe.id === m.id;
-    if (m.octets_supprimables > 0) {
-      const b = document.createElement("button");
-      b.className = "bouton bouton--mince";
-      b.textContent = "Supprimer";
-      b.disabled = enCours;
-      b.addEventListener("click", () => supprimerModele(m));
-      el.append(b);
-    } else if (m.telechargeable && (m.etat === "absent" || m.etat === "partiel")) {
-      const b = document.createElement("button");
-      b.className = "bouton bouton--mince";
-      b.textContent = enCours ? "En cours…" : "Télécharger";
-      b.disabled = passe.en_cours;
-      b.addEventListener("click", () => telechargerModele(m.id));
-      el.append(b);
-    }
-    liste.append(el);
+  for (const module of modules) {
+    const siens = modeles.filter((m) => m.module === module.id);
+    if (siens.length) liste.append(ligneModule(module, siens, passe));
   }
   peindreAvancementModeles(passe);
   if (passe.en_cours) suivreModeles();
@@ -1796,33 +1878,35 @@ function peindreAvancementModeles(passe) {
 function suivreModeles() {
   if (suiviModeles) return;
   suiviModeles = attendreFin("modeles_telechargement_state", 500, peindreAvancementModeles)
-    .catch((e) => remonter(e, "téléchargement des modèles"))
+    .catch((e) => remonter(e, "téléchargement des modules"))
     .finally(() => {
       suiviModeles = null;
-      majModeles().catch((e) => remonter(e, "modèles"));
+      majModeles().catch((e) => remonter(e, "modules"));
     });
 }
 
-async function telechargerModele(id) {
+async function telechargerModeles(ids) {
   try {
-    await invoke("modeles_telecharger", { ids: [id] });
+    await invoke("modeles_telecharger", { ids });
   } catch (e) {
-    remonter(e, "téléchargement d'un modèle");
+    remonter(e, "téléchargement d'un module");
     return;
   }
   await majModeles();
 }
 
-async function supprimerModele(m) {
+/// Supprime des modèles téléchargés : un seul, ou tous ceux d'un module.
+async function supprimerModeles(libelle, modeles) {
+  const octets = modeles.reduce((n, m) => n + m.octets_supprimables, 0);
   const ok = confirm(
-    `Supprimer ${m.libelle} (${taille(m.octets_supprimables)}) ?\n\n` +
+    `Supprimer ${libelle} (${taille(octets)}) ?\n\n` +
       "Il sera retéléchargé la prochaine fois qu'il servira.",
   );
   if (!ok) return;
   try {
-    await invoke("modeles_supprimer", { id: m.id });
+    for (const m of modeles) await invoke("modeles_supprimer", { id: m.id });
   } catch (e) {
-    remonter(e, "suppression d'un modèle");
+    remonter(e, "suppression d'un module");
   }
   await majModeles();
 }

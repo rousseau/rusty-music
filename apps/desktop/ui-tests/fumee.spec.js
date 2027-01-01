@@ -4092,3 +4092,25 @@ test("Le portrait du morceau : tonalité, tempo, année et timbre, lus par les t
   }
   expect(await erreursJs(page, erreurs)).toEqual([]);
 });
+
+test("Modules : une ligne par fonction, « Installer » prend les modèles par défaut, le détail montre chaque modèle", async ({ page }) => {
+  await page.click('button.mode[data-mode="bibliotheque"]');
+  await page.locator("#bloc-modeles > summary").click();
+  const modules = page.locator("#modeles-liste .module");
+  await expect(modules).toHaveCount(3);
+  // Installé : sa taille et « Supprimer » ; absent : « Installer » avec ce que cela pèse.
+  await expect(modules.nth(0).locator(".module__nom")).toContainText("Carte de la bibliothèque");
+  await expect(modules.nth(0).locator("> .racine .racine__cpt")).toHaveText("117 Mo · installé");
+  await expect(modules.nth(0).locator("> .racine button")).toHaveText("Supprimer");
+  await expect(modules.nth(1).locator("> .racine .racine__cpt")).toHaveText("84 Mo · absent");
+  await expect(modules.nth(1).locator("> .racine button")).toHaveText("Installer (84 Mo)");
+  // Livré avec l'application : rien à installer ni à supprimer.
+  await expect(modules.nth(2).locator("> .racine button")).toHaveCount(0);
+  // Le détail, replié d'abord, montre les modèles un par un.
+  await expect(modules.nth(1).locator(".module__modele")).toBeHidden();
+  await modules.nth(1).locator("summary").click();
+  await expect(modules.nth(1).locator(".module__modele .modele__nom")).toContainText("HTDemucs");
+  if (process.env.CAPTURE_MODULES) await page.locator("#bloc-modeles").screenshot({ path: process.env.CAPTURE_MODULES });
+  await modules.nth(1).locator("> .racine button").click();
+  expect(await appels(page, "modeles_telecharger")).toEqual([{ ids: ["htdemucs"] }]);
+});

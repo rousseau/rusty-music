@@ -173,8 +173,8 @@ fn telecharger_dans_avec_jeton(
     std::fs::create_dir_all(dossier)?;
     let destination = dossier.join(nom);
 
-    // Le même fichier déjà en route (le téléchargement du premier lancement,
-    // et l'utilisateur qui le demande aussi depuis les réglages, ou une passe
+    // Le même fichier déjà en route (une passe qui le télécharge à son premier usage,
+    // et l'utilisateur qui le demande aussi depuis les réglages, ou une autre
     // qui en a besoin) : on attend celui-là plutôt que d'écrire à deux dans le
     // même `.partiel`.
     let _vol = match Vol::prendre(&destination) {

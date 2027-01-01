@@ -212,8 +212,7 @@ struct Etat {
     lama_local: Mutex<Cache<Arc<rusty_music_lama::llm_local::ModeleLocal>>>,
     /// Avancement du téléchargement de ce modèle.
     lama_telechargement: Mutex<EtatTelechargementLama>,
-    /// Téléchargement des modèles depuis Bibliothèque → Modèles, et celui
-    /// du premier lancement (`modeles::demarrer`).
+    /// Téléchargement des modèles depuis Bibliothèque → Modules.
     modeles: Mutex<modeles::EtatModeles>,
     /// Basic Pitch (transcription), chargé au premier usage puis gardé —
     /// 230 Ko de poids, une session ONNX Runtime.
@@ -642,10 +641,6 @@ fn main() {
 
             // Le serveur Wi-Fi du compagnon iOS, si un iPhone a été appairé.
             wifi::demarrer(app.handle());
-
-            // Premier lancement : les poids de CLAP ne sont plus dans le
-            // paquet, ils arrivent du réseau (`modeles.rs`).
-            modeles::demarrer(app.handle().clone());
 
             explorer::essai_balade(app.handle());
             greffon::essai_greffon(app.handle());
@@ -1144,6 +1139,7 @@ fn main() {
             lama_disponibilite,
             lama_telecharger,
             lama_telechargement_state,
+            modeles::modules_lister,
             modeles::modeles_lister,
             modeles::modeles_telecharger,
             modeles::modeles_telechargement_state,
