@@ -203,7 +203,7 @@ données, affiché en tête du mode Bibliothèque :
 | Linux | `~/.local/share/fm.rustymusic.desktop/` |
 
 Les modèles optionnels (démixage de qualité, transcription, Lama…) se
-téléchargent depuis le mode Bibliothèque → Modèles, ou au premier usage ;
+téléchargent depuis le mode Bibliothèque → Modules, ou au premier usage ;
 voir la section « Modèles » plus bas. `RUSTY_MUSIC_MODELS` désigne un autre
 dossier de modèles.
 

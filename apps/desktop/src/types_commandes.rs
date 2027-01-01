@@ -100,6 +100,7 @@ fn exporter_les_types_des_commandes() {
             decouvrir_state,
             tuiles_state,
             lama_telechargement_state,
+            modeles::modules_lister,
             modeles::modeles_lister,
             modeles::modeles_telecharger,
             modeles::modeles_telechargement_state,

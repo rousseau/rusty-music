@@ -496,6 +496,11 @@ export const commands = {
 	en_cours: boolean,
 	resultat: string | null,
 }) & (Compte)>("lama_telechargement_state"),
+	/**
+	 *  Les modules de la liste : ceux qui ont au moins un modèle dans cette
+	 *  version (Lama local n'existe qu'avec la feature `lama-local`).
+	 */
+	modules_lister: () => __TAURI_INVOKE<Module[]>("modules_lister"),
 	/**  La liste des modèles et leur état. */
 	modeles_lister: () => __TAURI_INVOKE<ModeleEtat_Serialize[]>("modeles_lister"),
 	/**
@@ -4509,7 +4514,10 @@ export type ModeleEtat_Deserialize = {
 	 */
 	octets_supprimables: number,
 	telechargeable: boolean,
-	au_demarrage: boolean,
+	/**  L'`id` de son module ([`modules_lister`]). */
+	module: string,
+	/**  Pris par « Installer » sur le module. */
+	par_defaut: boolean,
 	remarque?: string | null,
 };
 
@@ -4531,8 +4539,18 @@ export type ModeleEtat_Serialize = {
 	 */
 	octets_supprimables: number,
 	telechargeable: boolean,
-	au_demarrage: boolean,
+	/**  L'`id` de son module ([`modules_lister`]). */
+	module: string,
+	/**  Pris par « Installer » sur le module. */
+	par_defaut: boolean,
 	remarque: string | null,
+};
+
+/**  Un module : une fonction de l'application et ce qu'elle apporte. */
+export type Module = {
+	id: string,
+	libelle: string,
+	usage: string,
 };
 
 /**  Un morceau délaissé, et ce qui le dit. */

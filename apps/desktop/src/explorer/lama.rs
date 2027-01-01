@@ -389,6 +389,7 @@ pub(crate) fn path_texte(
     let parties = {
         let mut garde = verrou(&etat.texte_modele);
         if garde.valeur.is_none() {
+            modeles::assurer("clap-texte")?;
             garde.valeur = Some(rusty_music_analysis::EmbedderTexte::charger(None).map_err(echec)?);
         }
         let encodeur = garde.valeur.as_ref().expect("encodeur texte chargé");

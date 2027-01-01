@@ -2535,10 +2535,18 @@ body:has(#file:not([hidden])) .en-cours { right: var(--largeur-droite); }
                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .racine__cpt { font-family: var(--mono); font-size: var(--t-legende); color: var(--mut); flex: none; }
 
-/* Bibliothèque → Modèles : une ligne par modèle, son rôle en dessous de son
-   nom, sa taille et son état à droite, puis son action. */
+/* Bibliothèque → Modules : une ligne par module, son rôle en dessous de son
+   nom, sa taille et son état à droite, puis son action ; ses modèles, de la
+   même forme, repliés en dessous et en retrait. */
 .modele__nom { flex: 1; min-width: 0; }
-.modele__usage { display: block; font-size: var(--t-legende); color: var(--mut); }
+.modele__usage { display: block; font-size: var(--t-legende); color: var(--mut); font-weight: 400; }
+.module { border-bottom: 1px solid var(--line); }
+.module > .racine { border-bottom: 0; padding-bottom: 4px; }
+.module__nom { font-weight: 600; }
+.module__detail { padding: 0 0 10px 18px; }
+.module__titre { font-size: var(--t-legende); cursor: pointer; }
+.module__modele { padding: 8px 0; }
+.module__modele:last-child { border-bottom: 0; }
 .replie__compte { font-family: var(--mono); font-size: var(--t-legende); color: var(--mut); font-weight: 400; margin-left: 6px; }
 
 .bouton {

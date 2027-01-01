@@ -96,6 +96,13 @@ impl EmbedderTexte {
     /// Nom du fichier de poids, tel qu'il est embarqué dans une application.
     pub const POIDS: &'static str = "clap-text-encoder.bpk";
 
+    /// Vrai si les poids de ce build sont sur la machine (`RM_POIDS_CLAP_TEXT_ENCODER`,
+    /// la machine qui a compilé) : [`Self::charger`] les prend d'abord, il
+    /// n'y a alors rien à télécharger.
+    pub fn poids_du_build() -> bool {
+        std::path::Path::new(env!("RM_POIDS_CLAP_TEXT_ENCODER")).is_file()
+    }
+
     /// Charge les poids et le tokeniseur.
     ///
     /// Même ordre de recherche que [`crate::Embedder::charger`] pour les

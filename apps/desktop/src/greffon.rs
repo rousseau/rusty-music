@@ -475,6 +475,7 @@ pub(crate) fn chercher_greffon(
         Some(i) => {
             let mut garde = verrou(&etat.texte_modele);
             if garde.valeur.is_none() {
+                modeles::assurer("clap-texte")?;
                 garde.valeur =
                     Some(rusty_music_analysis::EmbedderTexte::charger(None).map_err(echec)?);
             }
