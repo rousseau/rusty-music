@@ -50,8 +50,9 @@ import { deplacerLecture } from "./etabli-stems.js";
 import { constellation } from "./constellation.js";
 import { dedans } from "./dedans.js";
 import { fresque } from "./fresque.js";
-import { instantLigne, ligne, viser } from "./ligne.js";
+import { instantLigne, ligne, outilDe, viser } from "./ligne.js";
 import { MATIERES, ambianceAlbum, choisirMatiere, decor, matiereDe } from "./matieres.js";
+import { portrait } from "./portrait.js";
 import { arbreInfluences } from "./racines.js";
 import { toilePeinte } from "./toile-peinte.js";
 import { versions } from "./versions.js";
@@ -886,7 +887,9 @@ function nomEnImage(nom, matiere) {
 
 function trait(m, ou, matiere) {
   $("ligne-titre").textContent = txt(m.t.album, txt(m.t.title, "(sans titre)"));
-  $("ligne-artiste").textContent = [m.artiste, m.annee].filter(Boolean).join(" · ");
+  const sait = portrait(m.t, m.p), genre = nomFamille(m.p);
+  $("ligne-artiste").textContent = m.artiste;
+  $("ligne-cartel").textContent = [outilDe(genre).nom, sait.cartel].filter(Boolean).join(" · ");
   const r = cv.getBoundingClientRect();
   if (r.width < 10 || r.height < 10) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -903,7 +906,7 @@ function trait(m, ou, matiere) {
   const img = image(m.t.path);
   ligne(g, r.width, r.height, {
     piste: m.t, f: (ou.dans + avance) / m.duree, img: img === false ? nomEnImage(m.artiste, matiere) : img, spectre: spectreCourant,
-    bpm: m.p?.bpm, vif: m.p?.energy ?? 0.5, m: matiere, calme: reduit.matches, joue: transport.veutJouer,
+    portrait: sait, genre, m: matiere, calme: reduit.matches, joue: transport.veutJouer,
   });
 }
 
