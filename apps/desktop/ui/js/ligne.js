@@ -9,6 +9,10 @@
 //    retour hachure la forme à grands gestes ; doux, il ne fait que la doubler.
 //    Un geste par temps (le tempo) ; aigu, il se casse, grave, il s'arrondit. Un
 //    passage qui revient ramène le même geste.
+//  - Avec quoi, c'est ce qu'on sait du morceau (`portrait.js`, tout facultatif) :
+//    le genre choisit l'outil, l'année vieillit l'encre, la tonalité teinte le
+//    fil entre les contours, le mode avive ou éteint les couleurs, un timbre
+//    bruité fait trembler la main.
 // Deux morceaux d'un même album donnent donc deux dessins de la même image.
 //
 // Au survol, la suite du trait se devine ; un clic sur le trait va à cet
@@ -222,19 +226,42 @@ function oreille(forme, spectre) {
 
 /* ------------------------------------------------------------- le trait */
 
-/// Une couleur de la pochette, avivée, et tenue assez loin du papier pour se
+// L'outil, selon le genre. `plein` : ce que le sens du trait ajoute à sa
+// largeur (pleins et déliés) ; `force` : ce que le son y ajoute.
+const OUTILS = {
+  plume: { nom: "à la plume", large: 0.85, plein: 0.7, force: 1 },
+  pinceau: { nom: "au pinceau", large: 0.6, plein: 3.2, force: 0.8 },
+  feutre: { nom: "au feutre", large: 1.9, plein: 0, force: 0.8 },
+  stylo: { nom: "au stylo technique", large: 1.35, plein: 0, force: 0.25 },
+};
+const GENRES = [
+  [/jazz|blues|soul|swing|bossa|bop|latin|afr[io]|world|monde|reggae|\bska\b|\bdub\b/i, "pinceau"],
+  [/rock|punk|grunge|m[ée]tal|hardcore|\brap\b|hip.hop|funk|disco|\bpop\b/i, "feutre"],
+  [/[ée]lectro|techno|\bhouse|trance|synth|trip.hop|downtempo|ambient|industri/i, "stylo"],
+];
+/// L'outil d'un genre ; la plume pour tous les autres, et sans genre connu.
+const outilDe = (genre) => OUTILS[GENRES.find(([motif]) => motif.test(genre ?? ""))?.[1] ?? "plume"];
+
+/// Une teinte en degrés, en trois nombres de 0 à 255.
+const deTeinte = (h, s, l) => [0, 8, 4].map((n) => {
+  const k = (n + h / 30) % 12;
+  return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+});
+
+/// Une couleur de la pochette, avivée de `vive`, et tenue assez loin du papier pour se
 /// lire : plus sombre sur un papier clair, plus claire sur un papier sombre.
-function lisible(c, fond) {
+function lisible(c, fond, vive = 1.6) {
   const l = (v) => v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11, moyen = l(c), papier = l(fond), clair = papier > 127;
-  c = c.map((v) => borne(moyen + (v - moyen) * 1.6, 0, 255));
+  c = c.map((v) => borne(moyen + (v - moyen) * vive, 0, 255));
   for (let k = 0; k < 12 && (clair ? l(c) > papier - 88 : l(c) < papier + 88); k++) c = c.map((v) => (clair ? v * 0.9 : v + (255 - v) * 0.1));
   return c;
 }
+const css = (c) => `rgb(${c.map(Math.round).join(" ")})`;
 const rvb = (c) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16));
 
 /// Le dessin entier, d'avance : `P`, les points du trait dans l'ordre, chacun
 /// avec son instant, son épaisseur et sa couleur.
-function tracer(W, H, { lue, forme, spectre, bpm, vif, m, graine }) {
+function tracer(W, H, { lue, forme, spectre, portrait, genre, m, graine }) {
   // Le dessin remplit sa place, même si l'image n'occupe qu'un coin de la pochette.
   const etroit = W < 620, xs = lue.contours.flatMap((c) => c.pts.map((p) => p[0])), ys = lue.contours.flatMap((c) => c.pts.map((p) => p[1]));
   const bornes = (v) => v.reduce(([a, b], x) => [Math.min(a, x), Math.max(b, x)], [1, 0]), [x0, x1] = bornes(xs), [y0, y1] = bornes(ys);
@@ -273,15 +300,32 @@ function tracer(W, H, { lue, forme, spectre, bpm, vif, m, graine }) {
     // Le côté où l'image a de la matière, le même pour toute la traite.
     t.cote += saille(p.x - p.ty * 0.02, p.y + p.tx * 0.02) - saille(p.x + p.ty * 0.02, p.y - p.tx * 0.02);
   });
+  const { bpm, annee, note, mineur, nervosite } = portrait, vif = portrait.energie ?? 0.5, outil = outilDe(genre);
+  // L'encre d'avant l'an 2000 brunit, et manque par endroits.
+  const age = annee ? borne((2000 - annee) / 45) : 0, sombre = fond[0] * 0.3 + fond[1] * 0.59 + fond[2] * 0.11 < 128;
+  const encre = css(rvb(m.texte).map((v, k) => entre(v, rvb(sombre ? "#D0A06A" : "#7A4520")[k], 0.85 * age)));
+  // Le fil : la tonalité sur le cycle des quintes, comme dans l'atelier.
+  const fil = note == null ? encre : css(lisible(deTeinte(((note * 7) % 12) * 30, mineur ? 0.45 : 0.8, 0.5), fond, 1));
+  const vive = mineur == null ? 1.6 : mineur ? 1 : 1.9;
   // Un geste par temps, une fois le trait assez long pour ça ; doux, un par mesure.
   let temps = ((forme?.duree_s ?? 200) * (bpm > 30 ? bpm : 100)) / 60;
   while (L.length / temps < 7) temps /= 2;
   while (L.length / temps > 16) temps *= 2;
-  const P = [{ x: -6, y: Y + base[0].y * S, f: 0, e: 1.4, c: m.texte }], grain = borne(Math.min(large, haut) / 430, 0.8, 1.6);
+  const P = [{ x: -6, y: Y + base[0].y * S, f: 0, e: 2, c: fil }], grain = borne(Math.min(large, haut) / 430, 0.8, 1.6);
   let phase = 0, l = 0;
   L.forEach((p, i) => {
     const f = entre(0.012, 1, p.t / tout), { fort, aigu, famille } = entend(f), elan = borne(fort * entre(0.12, 1.2, vif));
-    let { x, y } = p, c = m.texte, e = p.sorte === "lien" ? 1 : entre(1.1, 3.6, elan ** 1.7);
+    let { x, y } = p, c = fil, e = 1.6;
+    if (p.sorte === "encre" && i) {
+      const sec = Math.sin(i * 0.021 + graine) + Math.sin(i * 0.0473 + graine * 2) + Math.sin(i * 0.113);
+      c = encre;
+      // Le plein : le trait qui descend vers la gauche, comme pour un droitier.
+      e = (outil.large + outil.plein * Math.abs(p.tx - p.ty) * 0.7 * entre(0.5, 1, fort) + 2.4 * outil.force * elan ** 1.7) * (sec < -2.6 + 2.1 * age ? 0.3 : 1);
+      // Un tremblement sans période, qui va et vient : régulier, il ferait des perles.
+      const v = (nervosite ?? 0) * 0.0022 * (Math.sin(i * 0.41 + 3 * Math.sin(i * 0.053)) + Math.sin(i * 0.173 + graine)) * (1 + Math.sin(i * 0.019 + graine));
+      x -= p.ty * v;
+      y += p.tx * v;
+    }
     phase += (temps / L.length) * entre(0.3, 1, borne(elan * 2));
     if (p.sorte === "retour") {
       const t = tours[p.tour], cote = t.cote >= 0 ? 1 : -1, g = graine + famille * 17.3, geste = Math.floor(alea(g) * 3), u = phase % 1;
@@ -297,8 +341,8 @@ function tracer(W, H, { lue, forme, spectre, bpm, vif, m, graine }) {
       x += nx * l * h + p.tx * penche;
       y += ny * l * h + p.ty * penche;
       const k = borne(Math.floor(y * n), 0, n - 1) * n + borne(Math.floor(x * n), 0, n - 1);
-      c = `rgb(${lisible(lue.canaux.map((v) => v[k]), fond).map((v) => Math.round(v / 16) * 16).join(" ")})`;
-      e = entre(1, 1.9, elan);
+      c = `rgb(${lisible(lue.canaux.map((v) => v[k]), fond, vive).map((v) => Math.round(v / 16) * 16).join(" ")})`;
+      e = entre(1, 1.9, elan) * entre(1, outil.large, 0.4);
     }
     P.push({ x: X + x * S, y: Y + y * S, f, e: e * grain, c });
   });
@@ -346,18 +390,18 @@ function tirer(g, P, a, b, ou = (p) => [p.x, p.y]) {
 }
 
 /// Dessine le trait jusqu'à `f`, la part jouée. `piste`, le morceau ; `img`, sa
-/// pochette (ou `null`) ; `spectre`, celui de la barre de lecture ; `bpm` et
-/// `vif` (0 à 1), son tempo et son énergie ; `joue`, vrai si le son avance.
-function ligne(g, W, H, { piste, f, img, spectre, bpm, vif = 0.5, m, calme, joue }) {
+/// pochette (ou `null`) ; `spectre`, celui de la barre de lecture ; `portrait`,
+/// ce qu'on sait de lui (`portrait.js`) ; `genre`, le nom de sa famille ; `joue`, vrai si le son avance.
+function ligne(g, W, H, { piste, f, img, spectre, portrait, genre, m, calme, joue }) {
   if (etat.chemin !== piste.path) charger(piste.path);
   const h = performance.now(), dt = Math.min(0.1, (h - etat.vue) / 1000);
   if (h - etat.vue > 1000) etat.plume = 0; // la vue s'ouvre : la plume rattrape le morceau
   etat.vue = h;
   if (etat.attend || !img) return false;
   if (etat.lue?.img !== img) etat.lue = lire(img);
-  const dpr = g.canvas.width / W, cle = `${piste.path}:${W}:${H}:${m.id}:${!!etat.forme}:${spectre?.largeur ?? 0}:${bpm}`;
+  const dpr = g.canvas.width / W, cle = `${piste.path}:${W}:${H}:${m.id}:${!!etat.forme}:${spectre?.largeur ?? 0}:${portrait.signe}:${portrait.energie}:${genre}`;
   if (etat.cle !== cle || etat.dessin?.lue !== etat.lue) {
-    etat.dessin = { lue: etat.lue, ...tracer(W, H, { lue: etat.lue, forme: etat.forme, spectre, bpm, vif, m, graine: graineDe(piste.path) }) };
+    etat.dessin = { lue: etat.lue, ...tracer(W, H, { lue: etat.lue, forme: etat.forme, spectre, portrait, genre, m, graine: graineDe(piste.path) }) };
     etat.cle = cle;
     etat.toile = document.createElement("canvas");
     etat.toile.width = g.canvas.width;
@@ -431,4 +475,4 @@ function instantLigne(x, y) {
 }
 const viser = (f) => { etat.survol = f; };
 
-export { instantLigne, ligne, viser };
+export { instantLigne, ligne, outilDe, viser };
