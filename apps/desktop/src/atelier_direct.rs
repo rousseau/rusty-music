@@ -242,7 +242,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         // Il dort, puis s'en va ; `$0` est le dossier qu'on lui donne.
         let r: Atelier = serde_json::from_str(
-            r#"{"commande":["/bin/sh","-c","echo x >> \"$0/fois\"; echo $COULEUR; sleep 1; nice > \"$0/cede\""],"variables":{"COULEUR":"ocre"}}"#,
+            r#"{"commande":["/bin/sh","-c","echo x >> \"$0/fois\"; echo $COULEUR; sleep 1; ps -o nice= -p $$ > \"$0/cede\""],"variables":{"COULEUR":"ocre"}}"#,
         )
         .unwrap();
         assert_eq!(reveiller(&d, &r).unwrap(), None);
@@ -255,7 +255,10 @@ mod tests {
             "ocre\n"
         );
         #[cfg(unix)]
-        assert_eq!(std::fs::read_to_string(d.join("cede")).unwrap(), "10\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("cede")).unwrap().trim(),
+            "10"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
