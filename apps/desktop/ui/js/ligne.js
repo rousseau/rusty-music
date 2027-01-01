@@ -399,7 +399,7 @@ function ligne(g, W, H, { piste, f, img, spectre, portrait, genre, m, calme, jou
   etat.vue = h;
   if (etat.attend || !img) return false;
   if (etat.lue?.img !== img) etat.lue = lire(img);
-  const dpr = g.canvas.width / W, cle = `${piste.path}:${W}:${H}:${m.id}:${!!etat.forme}:${spectre?.largeur ?? 0}:${portrait.signe}:${genre}`;
+  const dpr = g.canvas.width / W, cle = `${piste.path}:${W}:${H}:${m.id}:${!!etat.forme}:${spectre?.largeur ?? 0}:${portrait.signe}:${portrait.energie}:${genre}`;
   if (etat.cle !== cle || etat.dessin?.lue !== etat.lue) {
     etat.dessin = { lue: etat.lue, ...tracer(W, H, { lue: etat.lue, forme: etat.forme, spectre, portrait, genre, m, graine: graineDe(piste.path) }) };
     etat.cle = cle;
