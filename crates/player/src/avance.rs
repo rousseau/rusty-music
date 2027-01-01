@@ -50,8 +50,15 @@ impl Partage {
         &self.echantillons[debut..fin]
     }
 
+    /// De quoi toucher chaque page de la fenêtre. Le dernier échantillon compte :
+    /// le bloc ne commence pas forcément au début d'une page.
+    fn reperes(&self) -> impl Iterator<Item = &Sample> {
+        let fenetre = self.fenetre();
+        fenetre.iter().step_by(PAS).chain(fenetre.last())
+    }
+
     fn preparer(&self) {
-        for e in self.fenetre().iter().step_by(PAS) {
+        for e in self.reperes() {
             std::hint::black_box(*e);
         }
     }
@@ -264,6 +271,8 @@ mod tests {
         a.try_seek(Duration::from_secs(45)).unwrap();
         assert_eq!(a.partage.fenetre().first(), Some(&9001.0));
         assert_eq!(a.partage.fenetre().last(), Some(&9999.0));
+        // La dernière page est touchée, même sans être alignée sur le pas.
+        assert_eq!(a.partage.reperes().last(), Some(&9999.0));
     }
 
     #[test]
