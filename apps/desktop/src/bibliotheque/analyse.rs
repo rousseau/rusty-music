@@ -34,9 +34,18 @@ pub(crate) fn start_analysis(
         Default::default(),
         move |etat| {
             // Premier usage : la tour audio de CLAP arrive ici, plus au
-            // lancement (Bibliothèque → Modules).
-            let issue = modeles::assurer("clap-audio")
-                .and_then(|()| Library::open(&db).map_err(|e| e.to_string()))
+            // lancement (Bibliothèque → Modules), et seulement s'il reste un
+            // morceau à analyser : sinon la passe ne charge pas le modèle.
+            let issue = Library::open(&db)
+                .map_err(|e| e.to_string())
+                .and_then(|lib| {
+                    let a_faire = rusty_music_analysis::passe::empreintes_a_faire(&lib, force)
+                        .map_err(|e| e.to_string())?;
+                    if a_faire {
+                        modeles::assurer("clap-audio")?;
+                    }
+                    Ok(lib)
+                })
                 .and_then(|lib| {
                     let fils = fils_pour_passe(&lib);
                     rusty_music_analysis::passe::empreintes(

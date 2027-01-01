@@ -109,6 +109,17 @@ pub fn empreintes(
     passe_clap(lib, pistes, false, modele, travailleurs, avancement)
 }
 
+/// Vrai si [`empreintes`] aurait au moins un morceau à traiter : sinon elle ne
+/// charge pas le modèle, et rien ne sert de le faire venir.
+pub fn empreintes_a_faire(lib: &Library, force: bool) -> Result<bool, Error> {
+    let pistes = if force {
+        lib.all_for_analysis(1)?
+    } else {
+        lib.pending_analysis(MODELE, 1)?
+    };
+    Ok(!pistes.is_empty())
+}
+
 /// Retrouve la fenêtre représentative des morceaux analysés avant qu'on la
 /// retienne (`docs/plan-balade.md`, P4). Même chaîne que [`empreintes`] —
 /// les mêmes fenêtres passent dans CLAP —, mais seule la fenêtre est écrite :

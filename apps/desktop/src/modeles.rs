@@ -36,8 +36,10 @@ struct Entree {
     fichiers: Vec<Fichier>,
     /// Le module (la fonction) auquel il appartient : un `id` de [`MODULES`].
     module: &'static str,
-    /// « Installer » le module le télécharge ; les autres sont des variantes
-    /// ou des compléments, à prendre un par un.
+    /// « Installer » le module le télécharge : ce que ses fonctions demandent
+    /// sans qu'on ait rien choisi (HTDemucs pour Créer et BS-RoFormer pour
+    /// Pratiquer, Beat This! complet pour les temps). Les autres sont des
+    /// variantes, à prendre une par une.
     par_defaut: bool,
     /// Pourquoi la liste ne propose pas de le télécharger, quand c'est le cas.
     remarque: Option<&'static str>,
@@ -153,7 +155,7 @@ fn catalogue() -> Vec<Entree> {
             usage: "Démixage en 4 stems (Pratiquer, Créer)",
             fichiers: vec![demix(Variante::Standard)],
             module: "demixage",
-            par_defaut: false,
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -198,7 +200,7 @@ fn catalogue() -> Vec<Entree> {
             usage: "Temps et mesures, un peu plus justes",
             fichiers: vec![pulsation(Pulsation::Complet.poids())],
             module: "pratiquer",
-            par_defaut: false,
+            par_defaut: true,
             remarque: None,
         },
         Entree {
@@ -478,7 +480,14 @@ pub(crate) fn modeles_supprimer(id: String) -> Result<u64, String> {
 pub(crate) fn assurer(id: &str) -> Result<(), String> {
     // Compilée sans les modèles (CI), l'application n'a pas d'encodeur à
     // nourrir : inutile de rapporter 620 Mo.
-    if rusty_music_analysis::SANS_MODELES && id.starts_with("clap-") {
+    // Sur la machine qui a compilé, les encodeurs prennent d'abord les poids
+    // de leur build (`OUT_DIR`) : ceux-là suffisent.
+    let du_build = match id {
+        "clap-audio" => rusty_music_analysis::Embedder::poids_du_build(),
+        "clap-texte" => rusty_music_analysis::EmbedderTexte::poids_du_build(),
+        _ => false,
+    };
+    if du_build || (rusty_music_analysis::SANS_MODELES && id.starts_with("clap-")) {
         return Ok(());
     }
     let e = catalogue()

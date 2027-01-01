@@ -87,6 +87,13 @@ impl Embedder {
     /// Nom du fichier de poids, tel qu'il est embarqué dans une application.
     pub const POIDS: &'static str = "clap-audio-encoder-b5.bpk";
 
+    /// Vrai si les poids de ce build sont sur la machine (`RM_POIDS_CLAP_AUDIO_ENCODER_B5`,
+    /// la machine qui a compilé) : [`Self::charger`] les prend d'abord, il
+    /// n'y a alors rien à télécharger.
+    pub fn poids_du_build() -> bool {
+        std::path::Path::new(env!("RM_POIDS_CLAP_AUDIO_ENCODER_B5")).is_file()
+    }
+
     /// Charge les poids.
     ///
     /// Ordre de recherche, et **cet ordre compte** : le chemin explicite s'il
