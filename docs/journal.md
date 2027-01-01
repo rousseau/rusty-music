@@ -8436,3 +8436,29 @@ Le peintre s'arrête seul quand plus rien n'est demandé ou quand l'application
 se ferme ; s'il tombe, il est relancé au plus toutes les 30 s. C'est une
 exception d'essai à « Rust uniquement » : si le procédé est gardé, il est à
 porter.
+
+## La lecture passe avant le dessin — 1er janv. 2027
+
+Essai dans l'application sur un morceau de métal : un seul passage peint
+en 4 min 33, et le son qui craque. Le Mac compilait et calculait en 3D en même
+temps ; le peintre y ajoutait ses trois modèles. Mesuré ensuite sur ce Mac
+(24 Go, sonde CoreAudio silencieuse, rappels de 512 trames), avec le peintre et
+un calcul 3D : trois rappels en retard en 3 min 31, le pire de 215 ms, et
+14 → 26 Go échangés avec le disque. Un morceau décodé de 96 Mo, lu une seule
+fois, y coûte 345 lectures de plus de 2 ms (la pire 14,3 ms, pour une échéance
+de 11,6) ; un tampon de deux secondes, toujours en usage, 5. Sans le peintre, en
+une minute : aucun retard, aucune lecture lente. Le peintre seul, sans calcul
+3D, n'a pas été mesuré.
+
+- **Lecture** (`crates/player/src/avance.rs`) : un fil ordinaire relit quatre
+  fois par seconde les dix prochaines secondes de chaque morceau confié à la
+  sortie. C'est lui qui attend une page partie sur le disque, pas le fil audio.
+  Le morceau décodé n'est plus recopié à l'ouverture (`SamplesBuffer` le
+  faisait).
+- **Peintre** (`atelier_direct.rs`) : lancé en priorité basse (`nice` 10), et
+  seulement si un morceau joue. Il repartait musique arrêtée.
+- Le tampon de sortie reste à 512 trames : 46 ms n'auraient pas couvert un trou
+  de 215, et le vinyle comme les stems ont besoin de la sortie courte.
+- Côté maquette, hors du dépôt : un seul modèle en mémoire à la fois, calcul
+  interrompu quand l'écoute change, attente quand le Mac est occupé, plus de
+  toile peinte d'avance.
