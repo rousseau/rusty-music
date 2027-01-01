@@ -3678,6 +3678,12 @@ test("Parcours : un album lancé ouvre son parcours ; chaque affichage agit sur 
   await page.click('[data-parcours="pochette"]');
   await expect(page.locator("#ligne-canevas")).toBeVisible();
   await expect(page.locator("#ligne-titre")).toHaveText(PISTES[0].album);
+  // Ce que la plume lit du morceau, dit sous le dessin : l'outil vient du genre.
+  await expect(page.locator("#ligne-cartel")).toHaveText("à la plume · 100 bpm · 1999");
+  expect(await page.evaluate(async () => {
+    const { outilDe } = await import("/js/ligne.js");
+    return ["Jazz", "Electronic · Trip Hop", "Alternative Metal · Industrial", "Classical", ""].map((genre) => outilDe(genre).nom);
+  })).toEqual(["au pinceau", "au stylo technique", "au feutre", "à la plume", "à la plume"]);
   await page.waitForTimeout(200);
   const nSauts = async () => (await appels(page, "seek")).length, avantTrait = await nSauts();
   const toile = await page.locator("#ligne-canevas").boundingBox();
